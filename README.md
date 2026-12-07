@@ -41,7 +41,7 @@ The same goes for Cloudflare WARP over MASQUE: Xray reaches it with `masqueSetti
 
 ## 🚀 Quick Start
 
-Build from source on Linux. Needs git, bash, python3 and the Go version upstream builds with (1.27.4 for `v1.15.0-alpha.14`).
+Build from source on Linux. Needs git, bash, python3 and the Go version upstream builds with (1.27.4 for `v1.15.0-alpha.17`).
 
 ```bash
 git clone https://github.com/10ta/sing-box-ut
@@ -54,7 +54,7 @@ scripts/build.sh work sing-box
 `prepare.sh` assembles the source in `work/` from the sing-box tag in `upstream.ref` and the sing-box-lx commit in `lx.ref`. The last command prints the version, which ends in `-ut`:
 
 ```text
-sing-box version 1.15.0-alpha.14-ut
+sing-box version 1.15.0-alpha.17-ut
 ```
 
 ## 📦 Installation
@@ -106,7 +106,7 @@ PASS
 
 ```bash
 env GOOS=windows GOARCH=arm64 scripts/build.sh work sing-box.exe
-scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.14-ut sing-box_amd64.deb
+scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 ```
 
 ## 🔧 Configuration
@@ -409,8 +409,8 @@ A tried change becomes a commit on `main` and a release only when the unit tests
 
 | Release | Built for |
 |---|---|
-| `v1.15.0-alpha.14-ut` | the first build of a sing-box tag |
-| `v1.15.0-alpha.14-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
+| `v1.15.0-alpha.17-ut` | the first build of a sing-box tag |
+| `v1.15.0-alpha.17-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
 
 ### When an update fails
 
@@ -521,7 +521,7 @@ All four test packages report `ok`. To change the download, `quic_params` or WAR
 
 ## 🔀 Upstream & Differences
 
-Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag in `upstream.ref` (`v1.15.0-alpha.14` at the time of writing), with files from [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) at the commit in `lx.ref`.
+Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag in `upstream.ref` (`v1.15.0-alpha.17` at the time of writing), with files from [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) at the commit in `lx.ref`.
 
 | Aspect | sing-box | sing-box-lx | This repository |
 |---|---|---|---|

@@ -22,7 +22,7 @@ func (c *http3ClientImpl) dialQUICUT(ctx context.Context, rawConn net.Conn) (*qu
 		err      error
 	)
 	if c.ut.ConnectionIDLength == 0 {
-		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig)
+		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
 	} else {
 		quicConn, err = c.dialQUICTransportUT(ctx, rawConn)
 	}

@@ -55,10 +55,10 @@ index b0d17ca..b90182e 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index 1570faa..ab1569a 100644
+index 9577c02..90f3e84 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
-@@ -41,11 +41,13 @@ type http3ClientImpl struct {
+@@ -40,11 +40,13 @@ type http3ClientImpl struct {
  	access        sync.Mutex
  	conn          *http3Conn
  	dial          *dialOffer
@@ -73,7 +73,7 @@ index 1570faa..ab1569a 100644
  }
  
  func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
-@@ -77,8 +79,9 @@ func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atom
+@@ -76,8 +78,9 @@ func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atom
  		headers:       headers,
  		authorization: authorization,
  		quicConfig:    quicConfig,
@@ -84,16 +84,16 @@ index 1570faa..ab1569a 100644
  	}, nil
  }
  
-@@ -114,7 +117,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -113,7 +116,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	var quicConn *quic.Conn
  	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
  	if err == nil {
--		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig)
+-		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
 +		quicConn, err = c.dialQUICUT(ctx, rawConn) // ut: was qtls.DialEarly
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -142,7 +145,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -141,7 +144,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  		quicConn.CloseWithError(0, "")
  		return nil, net.ErrClosed
  	}
@@ -102,7 +102,7 @@ index 1570faa..ab1569a 100644
  	return c.conn, nil
  }
  
-@@ -169,7 +172,7 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -166,7 +169,7 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  		if extendedConnect {
  			select {
  			case <-conn.ReceivedSettings():
@@ -111,7 +111,7 @@ index 1570faa..ab1569a 100644
  					err = errHTTP3ExtendedConnectUnsupported
  				}
  			case <-conn.Context().Done():
-@@ -276,11 +279,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
+@@ -271,11 +274,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
  	if err != nil {
  		return nil, err
  	}

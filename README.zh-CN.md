@@ -41,7 +41,7 @@ Xray 的 XHTTP 可以把上行发到一台服务器、下行发到另一台（`d
 
 ## 🚀 快速开始
 
-在 Linux 上从源码构建。需要 git、bash、python3，以及上游构建所用的 Go 版本（`v1.15.0-alpha.14` 对应 1.27.4）。
+在 Linux 上从源码构建。需要 git、bash、python3，以及上游构建所用的 Go 版本（`v1.15.0-alpha.17` 对应 1.27.4）。
 
 ```bash
 git clone https://github.com/10ta/sing-box-ut
@@ -54,7 +54,7 @@ scripts/build.sh work sing-box
 `prepare.sh` 用 `upstream.ref` 里的 sing-box tag 和 `lx.ref` 里的 sing-box-lx 提交，在 `work/` 里拼出源码。最后一条命令打印版本号，以 `-ut` 结尾：
 
 ```text
-sing-box version 1.15.0-alpha.14-ut
+sing-box version 1.15.0-alpha.17-ut
 ```
 
 ## 📦 安装
@@ -106,7 +106,7 @@ PASS
 
 ```bash
 env GOOS=windows GOARCH=arm64 scripts/build.sh work sing-box.exe
-scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.14-ut sing-box_amd64.deb
+scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 ```
 
 ## 🔧 配置
@@ -409,8 +409,8 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.14-ut sing-box_amd64.deb
 
 | Release | 对应的构建 |
 |---|---|
-| `v1.15.0-alpha.14-ut` | 一个 sing-box tag 的第一次构建 |
-| `v1.15.0-alpha.14-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
+| `v1.15.0-alpha.17-ut` | 一个 sing-box tag 的第一次构建 |
+| `v1.15.0-alpha.17-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
 
 ### 更新失败时
 
@@ -521,7 +521,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 
 ## 🔀 上游与差异
 
-用 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 在 `upstream.ref` 里的 tag 构建（撰写时为 `v1.15.0-alpha.14`），文件取自 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 在 `lx.ref` 里的那个提交。
+用 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 在 `upstream.ref` 里的 tag 构建（撰写时为 `v1.15.0-alpha.17`），文件取自 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 在 `lx.ref` 里的那个提交。
 
 | 方面 | sing-box | sing-box-lx | 本仓库 |
 |---|---|---|---|

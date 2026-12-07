@@ -186,3 +186,9 @@
 | 网络或外部服务 | 解析失败、连接重置、5xx、限流 | 先重跑 |
 
 - **以后怎么避免**：`patches/BASE` 记下补丁生成时的上游 tag 和 lx 提交，`prepare.sh` 在补丁打不上时把这两个版本的对象取进来，用 `git apply --3way` 重试。上下文漂移（最常见的失败）就不会再卡住每日更新，只留一条重新生成补丁的警告。用本地假上游测过：`0001` 和最后一个补丁的上下文漂移都能合并（最后一个补丁合并后 `git diff` 仍只显示它）；重叠修改照常失败并列出文件。上游自己用另一种写法实现了同一处改动（这次的 ①）、上游 API 变化（②）仍要人来改，能做的是让 issue 一眼看出是哪一类。
+
+## 2026-12-07：升级到 alpha.17（issue #3、#4）
+- **原因**：alpha.16 起上游给 QUIC 拨号加了 `codec quic.PacketCodec` 参数（`qtls.DialEarly(ctx, conn, tls, quic, codec)`，ECH 的各个 Dial 也一样），HTTP/3 客户端里那一行变成 `…, c.quicConfig, nil)`。`0004` 正好替换这一行，三方合并只能报冲突。
+- **改动**：`0004` 的上下文跟上新写法；`overlay/transport/http/client_h3_ut.go` 里的 `qtls.DialEarly` 补上 `nil`（和上游一样不用 codec；WARP 自建 `quic.Transport` 的那条路径不受影响）。`patches/BASE` 的上游改成 alpha.17。`0001` 碰到的五个上游文件在 alpha.14→17 之间没变，lx 也没变，`0002`、`0003` 不用动。Go 仍是 1.27.4。
+- Android 客户端的 dev 分支又被重写了（alpha.14–16 的 `Bump version` 提交都没了），alpha.17 的 `c9ca21f` 已记进 `android-client.ref`。
+- **之后在这台机器上不再编译、不再跑测试**（机器太弱：构建把 1.1 GB 的 /tmp 塞满）。在本地打补丁、vet 和单元测试（含 WARP 端到端）在 /tmp 满之前已经通过；构建、互通测试、示例检查、APK 都交给 CI。
