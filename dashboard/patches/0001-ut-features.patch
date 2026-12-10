@@ -1,0 +1,180 @@
+diff --git a/src/App.tsx b/src/App.tsx
+index 3dc3b01..0858fb3 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -106,6 +106,7 @@ import { OpenConnectView } from "./views/OpenConnectView";
+ import { OpenVPNView } from "./views/OpenVPNView";
+ import styles from "./App.module.css";
+ import { cx } from "./lib/cx";
++import { BackgroundUT } from "./ut/BackgroundUT"; // ut:
+ 
+ export type Route =
+   | { page: "overview" }
+@@ -390,6 +391,7 @@ export function App(props: { desktop?: DesktopHost } = {}) {
+       <DesktopHostContext.Provider value={desktop}>
+         {desktop !== null ? <DesktopApp host={desktop} /> : <WebApp />}
+         <GlobalErrorDialog />
++        <BackgroundUT />{/* ut: */}
+       </DesktopHostContext.Provider>
+     </I18nProvider>
+   );
+diff --git a/src/api/daemon.ts b/src/api/daemon.ts
+index f73b601..cd60b6d 100644
+--- a/src/api/daemon.ts
++++ b/src/api/daemon.ts
+@@ -27,6 +27,7 @@ import {
+ } from "./bidirectional";
+ import { serverConnectUrl, type Server } from "./config";
+ import { StreamStore } from "./stream";
++import { TEST_URL_HEADER, loadTestUrl } from "../ut/settings"; // ut:
+ 
+ export const STATUS_HISTORY_LENGTH = 30;
+ const LOG_MAX_ENTRIES = 3000;
+@@ -418,7 +419,7 @@ export class DaemonApi {
+   }
+ 
+   async urlTest(outboundTag: string): Promise<void> {
+-    await this.client.uRLTest({ outboundTag });
++    await this.client.uRLTest({ outboundTag }, { headers: { [TEST_URL_HEADER]: loadTestUrl() } }); // ut: dashboard test URL
+   }
+ 
+   async selectOutbound(groupTag: string, outboundTag: string): Promise<void> {
+diff --git a/src/views/GroupsView.tsx b/src/views/GroupsView.tsx
+index 94ce5d0..4dbe965 100644
+--- a/src/views/GroupsView.tsx
++++ b/src/views/GroupsView.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from "react";
++import type { MouseEvent } from "react"; // ut: was useState
+ 
+ import { proxyDisplayType, urlTestDelayTone } from "../api/format";
+ import { useStream } from "../api/stream";
+@@ -9,10 +9,15 @@ import { useI18n } from "../app/i18n";
+ import { Icon } from "../components/Icon";
+ import { PageHeader } from "../components/PageHeader";
+ import { StreamStates } from "../components/StreamBanner";
+-import { Badge, Card, IconButton, MenuItem, Spinner, useContextMenu } from "../components/ui";
++import { Badge, Card, IconButton, Spinner } from "../components/ui"; // ut: no context menu
+ import type { Group, GroupItem } from "../gen/daemon/started_service_pb";
+ import styles from "./GroupsView.module.css";
+ import { cx } from "../lib/cx";
++import { hasTextSelection, isBlankTarget, usePendingUntilChange, useSecondaryAction } from "../ut/pointer"; // ut:
++
++// ut: how long a test may show as running without a result arriving.
++const ITEM_TEST_TIMEOUT = 8000;
++const GROUP_TEST_TIMEOUT = 20000;
+ 
+ export function GroupsView() {
+   const api = useApi();
+@@ -40,7 +45,7 @@ function GroupCard(props: { group: Group }) {
+   const api = useApi();
+   const { t } = useI18n();
+   const group = props.group;
+-  const [testing, setTesting] = useState(false);
++  const [testing, startTesting] = usePendingUntilChange(group.items.map((item) => item.urlTestTime).join(), GROUP_TEST_TIMEOUT); // ut: until results arrive
+   const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
+   const [selected, setPendingSelection] = usePendingValue(group.selected);
+ 
+@@ -51,12 +56,17 @@ function GroupCard(props: { group: Group }) {
+   };
+ 
+   const runURLTest = () => {
+-    setTesting(true);
+-    api
+-      .urlTest(group.tag)
+-      .catch(showError)
+-      .finally(() => setTesting(false));
++    startTesting(); // ut:
++    api.urlTest(group.tag).catch(showError); // ut: the kernel tests nested groups too
+   };
++  // ut: right click / long press on the card's blank area tests the group,
++  // a left click there expands or collapses it.
++  const blankAction = useSecondaryAction(runURLTest, isBlankTarget); // ut:
++  const onBlankClick = (event: MouseEvent<HTMLDivElement>) => { // ut:
++    if (isBlankTarget(event) && !hasTextSelection()) { // ut:
++      toggleExpand(); // ut:
++    } // ut:
++  }; // ut:
+ 
+   const selectItem = (item: GroupItem) => {
+     if (!group.selectable || item.tag === selected) {
+@@ -70,7 +80,7 @@ function GroupCard(props: { group: Group }) {
+   };
+ 
+   return (
+-    <div className={cx(styles.groupCard, expanded && styles.expanded)}>
++    <div className={cx(styles.groupCard, expanded && styles.expanded)} {...blankAction} onClick={onBlankClick}>{/* ut: */}
+       <Card
+         title={
+           <>
+@@ -127,13 +137,13 @@ function GroupCard(props: { group: Group }) {
+ 
+ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void }) {
+   const api = useApi();
+-  const { t } = useI18n();
+   const item = props.item;
+-  const menu = useContextMenu(
+-    <MenuItem icon="speed" onSelect={() => api.urlTest(item.tag).catch(showError)}>
+-      {t("URL test")}
+-    </MenuItem>,
+-  );
++  // ut: right click / long press tests this node at once, without a menu.
++  const [testing, startTesting] = usePendingUntilChange(String(item.urlTestTime), ITEM_TEST_TIMEOUT); // ut:
++  const testAction = useSecondaryAction(() => { // ut:
++    startTesting(); // ut:
++    api.urlTest(item.tag).catch(showError); // ut:
++  }); // ut:
+ 
+   return (
+     <>
+@@ -141,19 +151,19 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
+         type="button"
+         className={cx(styles.groupItem, props.selected && styles.selected)}
+         onClick={props.onSelect}
+-        {...menu.triggerProps}
++        {...testAction} // ut:
+       >
+         <span className={styles.itemTag}>{item.tag}</span>
+         <span className={styles.itemMeta}>
+           <span>{proxyDisplayType(item.type)}</span>
+-          {item.urlTestDelay > 0 && (
++          {testing && <Spinner />}{/* ut: */}
++          {!testing && item.urlTestDelay > 0 && ( // ut: !testing
+             <span className={cx(styles.delayText, styles[urlTestDelayTone(item.urlTestDelay)])}>
+               {item.urlTestDelay}ms
+             </span>
+           )}
+         </span>
+       </button>
+-      {menu.element}
+     </>
+   );
+ }
+diff --git a/src/views/SettingsView.tsx b/src/views/SettingsView.tsx
+index 61278c5..dba9d92 100644
+--- a/src/views/SettingsView.tsx
++++ b/src/views/SettingsView.tsx
+@@ -36,6 +36,7 @@ import { parseCustomTheme, type Scheme, type TerminalThemeEntry } from "../lib/t
+ import { openUpdateDialog, useUpdatesState } from "./UpdateViews";
+ import styles from "./SettingsView.module.css";
+ import { cx } from "../lib/cx";
++import { PreferencesUT } from "../ut/PreferencesUT"; // ut:
+ 
+ export function SettingsView() {
+   const { t } = useI18n();
+@@ -282,6 +283,7 @@ function AppSettingsContent({
+                 </button>
+               )}
+             </div>
++            <PreferencesUT />{/* ut: */}
+             <UpdateSettingsSection host={host} />
+             <div>
+               <div className="list-section-title">Tailscale</div>
+@@ -709,6 +711,7 @@ export function PreferencesView(props: {
+             <LanguageSelect />
+           </div>
+         </div>
++        <PreferencesUT />{/* ut: */}
+         <div>
+           <div className="list-section-title">Tailscale</div>
+           <div className="nav-list">

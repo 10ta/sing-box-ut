@@ -201,6 +201,17 @@
 - **CI 结构**：`windows-client-source` 在 Linux 上跑 `prepare.sh`（要 bash 和 python3）和 `desktop-client.sh`，把整棵树连 `.git` 打成 tar 包（版本号来自 git）；`windows-client` 在 windows-latest 上照上游 `build_windows_client` 编 x64、arm64。不阻塞发布，失败不补编，`apk` 模式不跑。文件名 `SFW_<版本>_windows_<架构>.exe`：字段格式不变，换个产品名，免得和命令行版混淆。
 - **未验证**：Windows 任务本身（第一次 CI 运行才知道）和安装包在真机上的表现。应用和服务的版本号是上游的（`1.15.0-alpha.17`），不是 `-ut.N`。
 
+## 2026-12-10：面板改用上游 sing-box-dashboard，以补丁形式加功能
+- **需求**：原来用 zashboard 的 fork（上游已归档，靠 clash_api）。改用 `services[].api.dashboard`（上游 SagerNet/sing-box-dashboard，React，通过 gRPC-web 连内核 daemon），从 zashboard 搬四个功能，按优先级：右键节点直接测速、右键组空白处整组递归测速；背景图片、卡片透明度、背景模糊和遮罩；测速地址可在面板里设置（默认 `https://cp.cloudflare.com`）；左键组空白处展开 / 收起。
+- **补丁还是另开 fork（和用户一起定的：补丁）**：fork 加定时 merge 合并能力更强，但会多一条流水线，还得自己判断哪个面板提交对应哪个内核。补丁沿用内核的路线和发布流程；第 3 条本来就要改内核，放在一个仓库里两边能同步；SFW 也能用同一个补丁。约定照搬内核：逻辑放 `dashboard/overlay/src/ut/` 的新文件，上游文件只留接缝，加的行标 `// ut:`。
+- **面板版本**：面板的 proto 必须和内核一致。gh-pages 还是 10 月 main 的 `3e4bf08`；alpha.17 的桌面客户端 `b4cfebe` 把子模块钉在 dev 的 `ed54661`。所以面板提交 = `desktop-client.sh` 选中的那个客户端提交里的子模块，不另设 pin，跟着 sing-box tag 一起动。代价：两个内核版本之间的面板修复不会单独跟进。
+- **测速地址写死在内核里**：`common/urltest/urltest.go` 里 link 为空就用 gstatic；`URLTestRequest` 只有 `outboundTag`。要改内核（`0005`）。没有给 proto 加字段：那样补丁里得带重新生成的 `started_service.pb.go`（描述符二进制），上游每改一次 proto 都会冲突，3-way 也合并不了。改为请求头 `X-UT-URLTest-URL`，内核从 gRPC metadata 读，和上游读 `accept-language` 的做法（`daemon/locale.go`）一样。CORS 白名单加上这个头。官方内核忽略这个头；跨域连官方内核时预检会拒绝，测速失败（同源不受影响）。
+- **urltest 组（用户选择：用自己的 url）**：它根据测速结果自动选节点，结果必须和它自己的定时检测一致，所以面板地址只用于单个节点和 selector 组。想换地址就在 urltest 出站里配 `url`。
+- **递归测速**：不用面板一层层去调，内核 `protocol/group/urltest.go` 的 `urlTestBatch.test` 本来就会进入嵌套的 selector（嵌套的 urltest 组跑它自己的检测）；结果通过 `SubscribeGroups` 流实时推回来。面板只调一次 `urlTest(group)`，转圈显示到结果到达（测试时间变化）或超时。
+- **背景**：不逐个列组件 class（CSS modules 的类名带哈希）。在 `<html>` 上把主题色存成 `--ut-base-*`，在 `<body>` 上把 `--card/--surface/--inset` 重定义成 `color-mix(... 透明)`，`--bg` 设成透明，这样所有表面自动变透明，变量也不会引用自己。菜单和对话框保持不透明。模糊作用在背景图本身（`filter`），遮罩用主题的页面底色（深色主题变暗，浅色主题变亮）。图片加载成功后才启用。本地图片以 Blob 存 IndexedDB，不放偏好存储（SFW 里偏好存储在宿主那边）。
+- **发布地址（用户选择：分支归档）**：release 全是 prerelease，`/releases/latest/download` 不能用；固定 tag 的滚动 release 如果哪天排到列表第一个，会让 `upsing.sh`（取列表里第一个 release）坏掉。所以 `release` 任务把构建产物作为一个孤儿提交强推到 `dashboard-pages` 分支，`download_url` 用 `https://github.com/10ta/sing-box-ut/archive/refs/heads/dashboard-pages.zip`，和上游 gh-pages 的用法相同。每个 release 里也附带 `sing-box-dashboard_<版本>.zip`。面板失败不阻塞发布，旧的分支内容继续提供服务。
+- **未验证**：本机不编译，以上全部没编译过（Go 测试、tsc、eslint、stylelint、vitest、vite build 都等第一次 CI）。在本机核对过：补丁能干净打到 `ed54661`（也能打到旧的 main `3e4bf08`）、workflow 能解析、Telegram 预览、README 代码块检查。浏览器里的实际效果等用户试。
+
 ## 2026-12-10（续）：SFW 补编，SFA / SFW 显示 -ut 版本号
 - **补编**：每日更新原来只给最新 release 补 APK。现在缺 APK 或缺 SFW 都补：`build.yml` 的模式 `apk` 改名 `backfill`，新输入 `backfill` 写要补的东西（`apk`、`sfw`），`android` 和 `windows-client-source` 按它决定跑不跑；补上后在 release 说明末尾追加"Added later"。只有该 release 的提交里有 `scripts/desktop-client.sh` 才补 SFW（更早的 release 没有构建它的脚本）。
 - **版本号**：用户装上 SFW 后，侧栏和 Core → Version 都显示 `1.15.0-alpha.17`。侧栏是应用版本，来自 `clients/desktop/version.json`；Core 是服务的 `C.Version`，`build_boxdd` 用 `git describe --tags` 取（Android 的 libbox 也一样，所以 SFA 的内核版本号也是上游的）。新增 `scripts/set-version.sh`：在拉完客户端之后，把 HEAD 上的 tag 换成 `v<release 版本>`（上游 tag 是轻量 tag，两个轻量 tag 同指一个提交时 describe 选哪个不可靠，所以删掉而不是并存），并改 `version.json`。客户端只检查"运行中的服务"和"安装包自带的服务"版本一致，两者都是我们的，不受影响；`1.15.0-alpha.17-ut.7` 是合法 semver，命令行版一直用这个格式。

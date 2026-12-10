@@ -4,7 +4,7 @@
 #   MODE                           release | candidate | backfill
 #   PROMOTED                       candidate: true | false (main moved)
 #   RELEASE_TAG, UPSTREAM_REF, LX_REF, SUBJECT, ISSUE_URL, EVENT, REPO_URL, RUN_URL
-#   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_PROMOTE, R_RELEASE   job results
+#   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_DASHBOARD, R_PROMOTE, R_RELEASE   job results
 #   DRY_RUN=1                      print the message instead of sending it
 # Telegram HTML formatting: unlike its Markdown, version strings such as
 # 1.15.0-alpha.13 need no escaping there. Free text is escaped below.
@@ -27,6 +27,10 @@ later=(); added=()
 if [ "$R_ANDROID" = success ]; then added+=(APK); else later+=(APK); fi
 if [ "${R_WINDOWS_CLIENT:-skipped}" = success ]; then added+=("Windows 客户端"); else later+=("Windows 客户端"); fi
 join() { local IFS="、"; echo "$*"; }
+# The dashboard is not backfilled: without it the dashboard-pages branch keeps
+# the previous one, and the title says so.
+dash_note=""
+[ "${R_DASHBOARD:-skipped}" = success ] || [ "$MODE" = backfill ] || dash_note="，面板未更新"
 
 core_ok=1
 for result in "$R_TEST" "$R_BINARIES" "$R_INTEROP"; do
@@ -47,6 +51,9 @@ case $MODE in
       title="✅ <b>已自动更新并发布</b>"
     else
       title="⚠️ <b>已自动更新并发布</b>，$(join "${later[@]}")之后自动补"
+    fi
+    if [ -n "$dash_note" ] && [ "${PROMOTED:-}" = true ] && [ "$R_RELEASE" = success ]; then
+      title="${title/✅/⚠️}$dash_note"
     fi ;;
   *)
     if [ "$core_ok" = 0 ]; then
@@ -59,6 +66,9 @@ case $MODE in
       title="✅ <b>已发布</b>"
     else
       title="⚠️ <b>已发布</b>，$(join "${later[@]}")之后自动补"
+    fi
+    if [ -n "$dash_note" ] && [ "$core_ok" = 1 ] && [ "$R_RELEASE" = success ]; then
+      title="${title/✅/⚠️}$dash_note"
     fi ;;
 esac
 
@@ -81,7 +91,8 @@ else
 $(icon "$R_BINARIES") Linux / Windows 二进制
 $(icon "$R_INTEROP") Xray 互通
 $(icon "$R_ANDROID") Android APK
-$(icon "${R_WINDOWS_CLIENT:-skipped}") Windows 客户端 (SFW)"
+$(icon "${R_WINDOWS_CLIENT:-skipped}") Windows 客户端 (SFW)
+$(icon "${R_DASHBOARD:-skipped}") 面板 (dashboard)"
   [ "$MODE" != candidate ] || jobs+="
 $(icon "$R_PROMOTE") 晋升到 main"
   jobs+="

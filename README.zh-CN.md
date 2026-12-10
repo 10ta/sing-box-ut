@@ -13,6 +13,7 @@
 - VLESS encryption（`mlkem768x25519plus`）、X-Padding 混淆、XMUX、uTLS 指纹。
 - HTTP/3 的拥塞控制可选 BBR 或 Brutal（Xray `finalmask.quicParams` 的 `force-brutal`）。
 - `masque-client` 端点支持走 MASQUE（HTTP/3）连接 Cloudflare WARP 和 Zero Trust，同样可用 Brutal 或 BBR。只对本地模拟的 Cloudflare 边缘测过，还没对 Cloudflare 本身测过。
+- 上游的网页面板，加上右键测速、可设置的测速地址和自定义背景，由 sing-box 的 `api` 服务提供。
 
 ## 目录
 
@@ -59,7 +60,7 @@ sing-box version 1.15.0-alpha.17-ut
 
 ## 📦 安装
 
-编译好的文件挂在每个 [release](https://github.com/10ta/sing-box-ut/releases) 上，每次构建一个 prerelease：`<tag>-ut`，同一个 sing-box tag 之后的构建依次为 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序，升级时总会选到最新的那个。所有文件都按 `sing-box_<版本>_<系统>_<架构>.<扩展名>` 命名，只有 Windows 客户端安装包叫 `SFW_<版本>_windows_<架构>.exe`。
+编译好的文件挂在每个 [release](https://github.com/10ta/sing-box-ut/releases) 上，每次构建一个 prerelease：`<tag>-ut`，同一个 sing-box tag 之后的构建依次为 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序，升级时总会选到最新的那个。所有文件都按 `sing-box_<版本>_<系统>_<架构>.<扩展名>` 命名，只有 Windows 客户端安装包叫 `SFW_<版本>_windows_<架构>.exe`，面板叫 `sing-box-dashboard_<版本>.zip`。
 
 | 文件 | 用途 |
 |---|---|
@@ -68,6 +69,7 @@ sing-box version 1.15.0-alpha.17-ut
 | `sing-box_<version>_windows_amd64.zip`、`…_arm64.zip` | Windows：一个文件夹，里面是 `sing-box.exe` 和 naive 出站需要的 `libcronet.dll`（两者要放在一起） |
 | `sing-box_<version>_android_arm64.apk` | Android：sing-box for Android（SFA），内核换成打过补丁的，适用于 arm64-v8a 设备。应用和内核显示的都是 `-ut` 版本号 |
 | `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：sing-box for Windows（SFW，上游的图形客户端）安装包，后台服务是打过补丁的内核。应用和内核显示的都是 `-ut` 版本号 |
+| `sing-box-dashboard_<version>.zip` | `api` 服务用的网页面板，见[面板](#面板dashboard)。`dashboard-pages` 分支上也有 |
 
 Android 应用沿用官方的 application id，所以不能和官方 SFA 同时安装，两者之间切换要先卸载。文件名以 `_throwaway-key` 结尾的 APK 是用一次性密钥签的，不能覆盖升级。
 
@@ -380,6 +382,38 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 
 不开 `warp` 时，`masque-client` 的行为和上游完全一样，唯一的新增是 `quic_params`。
 
+### 面板（dashboard）
+
+每个 release 还会构建上游的网页面板 [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)，由 sing-box 自己的 `api` 服务提供，不再需要 Clash API 或外部面板。在上游基础上加了：
+
+- 右键节点卡片（触屏长按）：直接测这个节点，不弹菜单。
+- 右键组卡片的空白处：测整组。内核会逐层进入嵌套的组。
+- 左键组卡片的空白处：展开或收起。
+- **设置 → 偏好**（`#/settings/preferences`）：背景图片（URL 或本地文件），以及卡片不透明度、背景模糊和遮罩；还有测速地址，默认 `https://cp.cloudflare.com`。
+
+测速地址用于单个节点和 selector 组。`urltest` 组仍用它自己配置里的 `url`，因为它要根据这些结果选节点；没配 `url` 时用 sing-box 的默认值 `https://www.gstatic.com/generate_204`。面板通过请求头 `X-UT-URLTest-URL` 发送这个地址。官方内核会忽略这个头、用默认地址；如果从别的源（origin）跨域连接官方内核，它会拒绝这个头（CORS），测速失败。
+
+把 `api` 服务的面板指向 `dashboard-pages` 分支，每个 release 都会更新它（GitHub 不能直连时加上 `http_client`）：
+
+```json
+"services": [
+  {
+    "type": "api",
+    "tag": "dashboard-in",
+    "listen": "0.0.0.0",
+    "listen_port": 9010,
+    "dashboard": {
+      "enabled": true,
+      "path": "dashboard",
+      "download_url": "https://github.com/10ta/sing-box-ut/archive/refs/heads/dashboard-pages.zip",
+      "update_interval": "1d"
+    }
+  }
+]
+```
+
+然后打开 `http://<主机>:9010/dashboard/`。想固定版本，就改用某个 release 里的 `sing-box-dashboard_<版本>.zip`。面板取自同一 sing-box 版本的 Windows 客户端所带的那个提交，所以它的 API 和内核一致；SFW 里也有同样的改动。
+
 ### 没有对应项的 Xray 设置
 
 | Xray 客户端设置 | 这里 |
@@ -479,8 +513,10 @@ flowchart LR
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
-│   └── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
+│   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
+│   └── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
+├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── scripts/
 │   ├── prepare.sh            # assembles the source tree
 │   ├── lx-files.py           # applies lx-files.txt to a list of lx paths
@@ -489,6 +525,7 @@ flowchart LR
 │   ├── package-deb.sh        # packs a .deb
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
+│   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
@@ -513,11 +550,11 @@ flowchart LR
 
 ```bash
 cd work
-go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/...
-go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/
+go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./daemon/
+go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/ ./daemon/
 ```
 
-四个测试包都显示 `ok`。要改下行、`quic_params` 或 WARP 的逻辑，先改 `work/` 里的文件，再按 [AGENTS.md](AGENTS.md) 的说明重新生成对应的补丁。加进 lx 文件的行都带 `// ut:` 标记；新代码放在 `*_ut.go` 文件里。
+五个测试包都显示 `ok`。要改下行、`quic_params` 或 WARP 的逻辑，先改 `work/` 里的文件，再按 [AGENTS.md](AGENTS.md) 的说明重新生成对应的补丁。加进 lx 文件的行都带 `// ut:` 标记；新代码放在 `*_ut.go` 文件里。
 
 ## 🚧 局限与路线
 
@@ -526,6 +563,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - Linux 和 Windows 的构建带上游的全部功能，包括 naive 出站。自己手动编出的二进制要启动 naive 出站，需要把 `libcronet.so` 放在它旁边、`LD_LIBRARY_PATH` 里或 `/usr/lib` 下（`scripts/fetch-cronet.sh work linux amd64 .`）。
 - 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
+- 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。
 
 ## 🔀 上游与差异
 
@@ -538,6 +576,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 | 下行走另一台服务器 | ❌ | ❌ | ✅ |
 | HTTP/3 拥塞控制（BBR、Brutal） | ❌ | ❌ | ✅ |
 | 走 MASQUE 连接 Cloudflare WARP | ❌ | ✅ | ✅ 仅 HTTP/3 |
+| 面板：右键测速、测速地址、背景 | ❌ | ❌ | ✅ |
 | sing-box-lx 的其他改动 | ❌ | ✅ | ❌ |
 
 与两者的同步都是自动的，见[更新与维护](#-更新与维护)。

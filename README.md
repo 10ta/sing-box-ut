@@ -13,6 +13,7 @@ What works today, each XHTTP item tested against a real Xray server:
 - VLESS encryption (`mlkem768x25519plus`), X-Padding obfuscation, XMUX, uTLS fingerprints.
 - BBR or Brutal congestion control over HTTP/3 (`force-brutal` in Xray's `finalmask.quicParams`).
 - Cloudflare WARP and Zero Trust over MASQUE (HTTP/3) in the `masque-client` endpoint, Brutal or BBR included. Tested against a local stand-in for Cloudflare's edge, not yet against Cloudflare itself.
+- Upstream's web dashboard with right-click URL tests, a configurable test URL and a custom background, served by sing-box's `api` service.
 
 ## Contents
 
@@ -59,7 +60,7 @@ sing-box version 1.15.0-alpha.17-ut
 
 ## 📦 Installation
 
-Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-ut/releases), one prerelease per build: `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly, so the newest one always wins an upgrade. Every file is named `sing-box_<version>_<os>_<arch>.<ext>`, except the Windows client installer, `SFW_<version>_windows_<arch>.exe`.
+Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-ut/releases), one prerelease per build: `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly, so the newest one always wins an upgrade. Every file is named `sing-box_<version>_<os>_<arch>.<ext>`, except the Windows client installer, `SFW_<version>_windows_<arch>.exe`, and the dashboard, `sing-box-dashboard_<version>.zip`.
 
 | File | For |
 |---|---|
@@ -68,6 +69,7 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 | `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: one folder with `sing-box.exe` and `libcronet.dll` for the naive outbound (keep them together) |
 | `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices. The app and its core report the `-ut` version |
 | `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core. The app and its core report the `-ut` version |
+| `sing-box-dashboard_<version>.zip` | The web dashboard for the `api` service, see [Dashboard](#dashboard). Also on the `dashboard-pages` branch |
 
 The Android app keeps the official application id, so it cannot be installed next to the official SFA, and switching between the two needs an uninstall first. An APK whose name ends in `_throwaway-key` was signed with a one-off key and cannot be updated in place.
 
@@ -380,6 +382,38 @@ What `warp` changes, checked when the configuration loads:
 
 Without `warp`, `masque-client` behaves exactly as upstream's; `quic_params` is the only addition there.
 
+### Dashboard
+
+Each release also builds upstream's web dashboard, [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard), which sing-box's own `api` service serves; no Clash API or external panel is needed. Added to it:
+
+- Right click a node card (long press on touch): tests that node at once, without a menu.
+- Right click the blank area of a group card: tests the whole group. The core goes through nested groups level by level.
+- Left click the blank area of a group card: expands or collapses it.
+- **Settings → Preferences** (`#/settings/preferences`): a background image (URL or local file) with card opacity, background blur and a mask; and the test URL, `https://cp.cloudflare.com` by default.
+
+The test URL applies to single nodes and selector groups. A `urltest` group keeps the `url` from its own configuration, since it picks its node from those results; without one it uses sing-box's default, `https://www.gstatic.com/generate_204`. The dashboard sends the URL in an `X-UT-URLTest-URL` request header. An official core ignores the header and uses its default; reached from another origin, an official core rejects the header (CORS) and the test fails.
+
+Point the `api` service at the `dashboard-pages` branch, which every release updates (add `http_client` if GitHub is not reachable directly):
+
+```json
+"services": [
+  {
+    "type": "api",
+    "tag": "dashboard-in",
+    "listen": "0.0.0.0",
+    "listen_port": 9010,
+    "dashboard": {
+      "enabled": true,
+      "path": "dashboard",
+      "download_url": "https://github.com/10ta/sing-box-ut/archive/refs/heads/dashboard-pages.zip",
+      "update_interval": "1d"
+    }
+  }
+]
+```
+
+Then open `http://<host>:9010/dashboard/`. For a fixed version, use a release's `sing-box-dashboard_<version>.zip` instead. The dashboard is built from the commit that the Windows client of the same sing-box version bundles, so its API matches the core; SFW carries the same changes.
+
 ### Xray settings without a counterpart
 
 | Xray client setting | Here |
@@ -479,8 +513,10 @@ flowchart LR
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
-│   └── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
+│   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
+│   └── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
+├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── scripts/
 │   ├── prepare.sh            # assembles the source tree
 │   ├── lx-files.py           # applies lx-files.txt to a list of lx paths
@@ -489,6 +525,7 @@ flowchart LR
 │   ├── package-deb.sh        # packs a .deb
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
+│   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
@@ -513,11 +550,11 @@ Run the unit tests of the patched packages in a prepared tree:
 
 ```bash
 cd work
-go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/...
-go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/
+go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./daemon/
+go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/ ./daemon/
 ```
 
-All four test packages report `ok`. To change the download, `quic_params` or WARP logic, edit the files in `work/`, then regenerate that patch as described in [AGENTS.md](AGENTS.md). Lines added to lx files are marked `// ut:`; new code goes in `*_ut.go` files.
+All five test packages report `ok`. To change the download, `quic_params` or WARP logic, edit the files in `work/`, then regenerate that patch as described in [AGENTS.md](AGENTS.md). Lines added to lx files are marked `// ut:`; new code goes in `*_ut.go` files.
 
 ## 🚧 Limitations & Roadmap
 
@@ -526,6 +563,7 @@ All four test packages report `ok`. To change the download, `quic_params` or WAR
 - The Linux and Windows builds carry upstream's full feature set, naive outbound included. A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
 - The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW).
 - Client only. sing-box-lx has no XHTTP server.
+- The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.
 
 ## 🔀 Upstream & Differences
 
@@ -538,6 +576,7 @@ Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag 
 | Download through another server | ❌ | ❌ | ✅ |
 | HTTP/3 congestion control (BBR, Brutal) | ❌ | ❌ | ✅ |
 | Cloudflare WARP over MASQUE | ❌ | ✅ | ✅ HTTP/3 only |
+| Dashboard: right-click tests, test URL, background | ❌ | ❌ | ✅ |
 | Everything else in sing-box-lx | ❌ | ✅ | ❌ |
 
 Sync with both is automatic, see [Update & Maintenance](#-update--maintenance).

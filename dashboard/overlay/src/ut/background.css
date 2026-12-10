@@ -1,0 +1,31 @@
+/*
+ * ut: translucent surfaces over a custom background (BackgroundUT.tsx sets
+ * data-ut-bg and --ut-card-alpha on <html> once the image has loaded).
+ *
+ * The theme's colours are captured on <html> and the translucent versions are
+ * defined on <body>, so a token never refers to itself, and every surface that
+ * uses var(--card) / var(--surface) / var(--inset) follows without listing
+ * component classes. The page colour (--bg) becomes transparent: the image
+ * shows between cards. Menus and dialogs stay opaque to remain readable.
+ */
+html[data-ut-bg] {
+  --ut-base-bg: var(--bg);
+  --ut-base-card: var(--card);
+  --ut-base-surface: var(--surface);
+  --ut-base-inset: var(--inset);
+}
+
+html[data-ut-bg] body {
+  --bg: transparent;
+  --card: color-mix(in srgb, var(--ut-base-card) var(--ut-card-alpha), transparent);
+  --surface: color-mix(in srgb, var(--ut-base-surface) var(--ut-card-alpha), transparent);
+  --inset: color-mix(in srgb, var(--ut-base-inset) var(--ut-card-alpha), transparent);
+}
+
+html[data-ut-bg] .menu {
+  background: var(--ut-base-card);
+}
+
+html[data-ut-bg] :is(.dialog, .drawer) {
+  background: var(--ut-base-bg);
+}

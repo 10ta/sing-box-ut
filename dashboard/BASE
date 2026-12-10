@@ -1,0 +1,6 @@
+# The SagerNet/sing-box-dashboard commit dashboard/patches/*.patch were
+# generated on: the dashboard submodule of the desktop client (desktop-client.ref,
+# or its "Bump version" commit) for the sing-box version in upstream.ref.
+# scripts/dashboard.sh fetches it to retry a patch with a 3-way merge when the
+# dashboard moved on. Update it whenever the patches are regenerated.
+DASHBOARD_REF=ed54661d6d61699bae24eeddaf83594c05e9c868

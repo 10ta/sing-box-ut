@@ -28,6 +28,7 @@ on:
     paths:
       - patches/**
       - overlay/**
+      - dashboard/**
       - scripts/**
       - test/**
       - lx-files.txt
@@ -209,7 +210,7 @@ jobs:
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp"
-          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/..."
+          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./daemon/ ./service/api/"
           # $packages is a list on purpose.
           # shellcheck disable=SC2086
           go vet -tags "$tags" $packages
@@ -460,6 +461,11 @@ jobs:
         # installer's from version.json; both become this release's.
         if: hashFiles('scripts/set-version.sh') != ''
         run: scripts/set-version.sh work "${{ needs.resolve.outputs.version }}"
+      - name: Patch the dashboard
+        # The client bundles the dashboard from this submodule. A backfill of a
+        # release made before dashboard/ existed keeps upstream's dashboard.
+        if: hashFiles('scripts/dashboard.sh') != ''
+        run: scripts/dashboard.sh work/clients/desktop/dashboard
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
@@ -571,6 +577,61 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  dashboard:
+    name: Dashboard
+    needs: resolve
+    if: needs.resolve.outputs.mode != 'backfill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - name: Prepare source
+        env:
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
+          LX_REF: ${{ needs.resolve.outputs.lx_ref }}
+        run: scripts/prepare.sh work
+      - name: Fetch the desktop client
+        # Its dashboard submodule is the dashboard commit for this sing-box version.
+        run: scripts/desktop-client.sh work
+      - name: Patch the dashboard
+        run: scripts/dashboard.sh work/clients/desktop/dashboard
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: work/clients/desktop/dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: work/clients/desktop/dashboard/pnpm-lock.yaml
+      - name: Build
+        working-directory: work/clients/desktop/dashboard
+        run: |
+          set -euo pipefail
+          # Upstream's CI steps, in its order.
+          pnpm install --frozen-lockfile
+          pnpm generate
+          pnpm lint
+          pnpm lint:css
+          pnpm test
+          pnpm build
+      - name: Pack
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # Flat zip: the api service's dashboard downloader takes it with or without a top folder.
+          (cd work/clients/desktop/dashboard/dist && zip -qr "$GITHUB_WORKSPACE/dist/sing-box-dashboard_${VERSION}.zip" .)
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-dashboard
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
   promote:
     name: Promote to main
     needs: [resolve, test, binaries, interop]
@@ -611,8 +672,8 @@ jobs:
 
   release:
     name: Publish prerelease
-    needs: [resolve, test, binaries, interop, android, windows-client, promote]
-    # Android and the Windows client may fail without blocking the other artifacts.
+    needs: [resolve, test, binaries, interop, android, windows-client, dashboard, promote]
+    # Android, the Windows client and the dashboard may fail without blocking the other artifacts.
     if: >-
       always() && needs.resolve.outputs.publish == 'true' && (
         (needs.resolve.outputs.mode == 'release'
@@ -643,6 +704,7 @@ jobs:
           BODY: ${{ needs.resolve.outputs.body }}
           ANDROID: ${{ needs.android.result }}
           WINDOWS_CLIENT: ${{ needs.windows-client.result }}
+          DASHBOARD: ${{ needs.dashboard.result }}
         run: |
           set -euo pipefail
           ls -la dist
@@ -673,9 +735,35 @@ jobs:
             else
               echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
             fi
+            echo
+            if [ "$DASHBOARD" = success ]; then
+              echo "Dashboard (\`sing-box-dashboard_*.zip\`): included, and published to the \`dashboard-pages\` branch that \`services[].dashboard.download_url\` can point to."
+            else
+              echo "Dashboard: not built in this run; the \`dashboard-pages\` branch keeps the previous one."
+            fi
           } > notes.md
           gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
             --target "$TARGET" --repo "$GITHUB_REPOSITORY"
+      - name: Publish the dashboard branch
+        # One orphan commit with the built dashboard, force-pushed, the way
+        # upstream publishes gh-pages:
+        # https://github.com/<repo>/archive/refs/heads/dashboard-pages.zip
+        # A push made with GITHUB_TOKEN starts no workflow.
+        if: needs.resolve.outputs.mode != 'backfill' && needs.dashboard.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          pages=$(mktemp -d)
+          unzip -q dist/sing-box-dashboard_*.zip -d "$pages"
+          cd "$pages"
+          git init -q -b dashboard-pages
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Dashboard of $TAG"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/dashboard-pages
+          echo "dashboard-pages: $(git rev-parse HEAD) ($TAG)"
       - name: Close the failure issue of this update
         if: needs.resolve.outputs.mode == 'candidate'
         env:
@@ -724,7 +812,7 @@ jobs:
 
   notify:
     name: Notify
-    needs: [resolve, test, binaries, interop, android, windows-client, promote, release, report]
+    needs: [resolve, test, binaries, interop, android, windows-client, dashboard, promote, release, report]
     # A backfill only reports when it attached something; everything else always reports.
     if: >-
       always() && (
@@ -756,6 +844,7 @@ jobs:
           R_INTEROP: ${{ needs.interop.result }}
           R_ANDROID: ${{ needs.android.result }}
           R_WINDOWS_CLIENT: ${{ needs.windows-client.result }}
+          R_DASHBOARD: ${{ needs.dashboard.result }}
           R_PROMOTE: ${{ needs.promote.result }}
           R_RELEASE: ${{ needs.release.result }}
         run: scripts/notify-telegram.sh

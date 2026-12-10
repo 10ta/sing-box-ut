@@ -1,0 +1,41 @@
+diff --git a/daemon/started_service.go b/daemon/started_service.go
+index e09f674..57ecdff 100644
+--- a/daemon/started_service.go
++++ b/daemon/started_service.go
+@@ -723,6 +723,10 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
+ 	}
+ 	boxService := s.instance
+ 	s.serviceAccess.RUnlock()
++	link, err := urlTestLinkUT(ctx) // ut: the dashboard's test URL; "" keeps the default
++	if err != nil {                 // ut:
++		return nil, err // ut:
++	} // ut:
+ 	outboundTag := request.OutboundTag
+ 	outbound, isLoaded := boxService.outboundManager.Outbound(outboundTag)
+ 	if !isLoaded {
+@@ -738,10 +742,10 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
+ 			itOutbound, _ := boxService.outboundManager.Outbound(it)
+ 			return itOutbound
+ 		}))
+-		go group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, "", 0, true)
++		go group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, link, 0, true) // ut: link
+ 	} else {
+ 		go func() {
+-			t, err := urltest.URLTest(boxService.ctx, "", outbound)
++			t, err := urltest.URLTest(boxService.ctx, link, outbound) // ut: link
+ 			if err != nil {
+ 				historyStorage.DeleteURLTestHistory(outboundTag)
+ 			} else {
+diff --git a/service/api/web_bridge.go b/service/api/web_bridge.go
+index 39c2568..71b1517 100644
+--- a/service/api/web_bridge.go
++++ b/service/api/web_bridge.go
+@@ -34,7 +34,7 @@ func newHTTPHandler(logger log.ContextLogger, grpcServer *grpc.Server, options o
+ 	corsHandler := cors.New(cors.Options{
+ 		AllowedOrigins:      allowedOrigins,
+ 		AllowedMethods:      []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+-		AllowedHeaders:      []string{"Content-Type", "Authorization", "X-Grpc-Web", "X-User-Agent", "Grpc-Timeout"},
++		AllowedHeaders:      []string{"Content-Type", "Authorization", "X-Grpc-Web", "X-User-Agent", "Grpc-Timeout", "X-UT-URLTest-URL"}, // ut: daemon/urltest_ut.go
+ 		ExposedHeaders:      []string{"Grpc-Status", "Grpc-Message", "Grpc-Status-Details-Bin"},
+ 		AllowPrivateNetwork: options.AccessControlAllowPrivateNetwork,
+ 		MaxAge:              300,
