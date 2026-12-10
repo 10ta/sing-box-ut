@@ -222,3 +222,13 @@
 - **SFW 里背景图加载失败**：SFW 页面的 CSP 是 `img-src 'self' data:`，挡掉了远程图片和本地文件的 `blob:` 地址。SFW 是我们自己编的，`scripts/desktop-csp.sh` 把 img-src 放宽到 `blob: http: https:`（只放宽图片；`connect-src` 本来就允许 http/https）。上游那一行改了，脚本会直接失败，不会悄悄跳过。
 - **网页版没有新功能、版本号不对**：服务器上的文件和上游 gh-pages 的完全一样（`index-CvdWH0XG.js`），`dashboard-pages` 分支本身没问题（`index-Cw3Gbn9Y.js`）。侧栏显示的是内核的版本：那台机器跑的还是旧的 `1.15.0-alpha.17-ut`。另外上游内核不看 `download_url` 有没有变：启动时把 `.etag` 的修改时间当成上次更新时间，要等 `update_interval`（默认 1 天）过完才重新下载。`0006` 让内核记下文件来自哪个 URL（`.download-url`），URL 一变就立刻重新下载（不带旧的 ETag）。
 - **issue 没自动关**：push 到 main 构建失败开的是 `构建失败：<提交>` issue，原来只有候选更新的 `自动更新失败：` 会被关掉。现在 release 模式发布成功后，会把所有还开着的 `构建失败：` issue 关掉。
+
+## 2026-12-11（续）：网页面板测速慢（ut.5）
+- **现象**：网页版右键测速要 2–10 秒才出结果，同一内核下 zashboard 是秒回；右键组只发 1 个 POST，约 10 秒后整组结果一起出来；Network 里偶尔有一个 URLTest 请求一直 pending、0 字节。
+- **原因一：浏览器连接数**。上游面板的订阅（`SubscribeServiceStatus`、`SubscribeGroups` 等）是 gRPC-web 的 fetch 长连接，走 HTTP/1.1 时每个订阅占一个连接；浏览器对同一主机最多 6 个，所有标签页共用，刚刷新的页面的旧连接也会占一会儿。占满后 URLTest 只能排队。zashboard 用 REST + WebSocket，没有这个问题。排除过的：内核推送节流 250ms、桥接每条消息都 flush、测速地址本身（cp.cloudflare.com 46ms）。
+- **修复一**：面板在浏览器里把服务端流改走 `api` 服务本来就支持的 `grpc-websockets`（上游只拿它做双向流），见 `dashboard/overlay/src/ut/transport.ts`。要点：先发头部帧，再发一个数据帧，最后发半关闭字节 `1`——不发的话 grpc-go 读完请求后还会等下一条数据，流就卡住。一元调用（URLTest 等）还走 gRPC-web。WebSocket 5 秒内连不上（代理不转发升级）就对这次调用退回 gRPC-web。SFW 用自己的 transport，不受影响。
+- **原因二：内核整批存结果**。`protocol/group/urltest.go` 的 `urlTestOutbounds` 把所有节点测完（`b.Wait()`）才 `UpdateURLTestHistory`，最慢的节点要么回应要么等满 `C.TCPTimeout`（15 秒），在那之前面板什么都看不到。
+- **修复二**：`overlay/protocol/group/urltest_ut.go` 复制了这段遍历（嵌套 selector 用面板的地址，嵌套 urltest 组用自己的 `url`），但每个节点测完就 `StoreURLTestHistory` / `DeleteURLTestHistory`，各自触发推送。只在面板的 URLTest 里用（`0005` 改了两处调用）；urltest 组的定时检测、后台检测仍是上游的整批逻辑。
+- **转圈**：右键组时，组里每个节点卡片都转圈，直到它自己的测速时间变了；所有节点都有结果、或 16 秒内没有任何新结果（之前没有结果、这次又失败的节点，时间不会变），转圈就结束。
+- **刷新时弹出 NetworkError**：刷新会中止还在进行的 URLTest 请求，fetch 报错后弹了错误框。现在页面卸载时（`beforeunload` / `pagehide`）不再为测速请求弹框。
+- **未验证**：本机不编译，Go vet / 测试、tsc、eslint、vitest 都等 CI；然后要在浏览器里看：订阅走 WebSocket（Network 里是 101）、测速秒回、组内逐个出结果。

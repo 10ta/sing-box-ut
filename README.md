@@ -387,9 +387,10 @@ Without `warp`, `masque-client` behaves exactly as upstream's; `quic_params` is 
 Each release also builds upstream's web dashboard, [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard), which sing-box's own `api` service serves; no Clash API or external panel is needed. Added to it:
 
 - Right click a node card (long press on touch): tests that node at once, without a menu.
-- Right click the blank area of a group card: tests the whole group. The core goes through nested groups level by level.
+- Right click the blank area of a group card: tests the whole group. The core goes through nested groups level by level. Every node of the group spins until its own result arrives; results come in node by node (an official core shows a group's results only once its slowest node has answered or timed out after 15 s).
 - Left click the blank area of a group card: expands or collapses it.
 - **Settings → Preferences** (`#/settings/preferences`): a background image (URL or local file) with card opacity, background blur and a mask; and the test URL, `https://cp.cloudflare.com` by default.
+- In a browser, the dashboard's live updates (groups, status, logs, …) run over WebSocket instead of HTTP requests that stay open. Browsers allow six HTTP/1.1 connections per host across all tabs, and these updates used to fill them, so a URL test waited seconds before it was even sent. Behind a proxy that does not pass WebSocket, each update falls back to the old way.
 
 The test URL applies to single nodes and selector groups. A `urltest` group keeps the `url` from its own configuration, since it picks its node from those results; without one it uses sing-box's default, `https://www.gstatic.com/generate_204`. The dashboard sends the URL in an `X-UT-URLTest-URL` request header. An official core ignores the header and uses its default; reached from another origin, an official core rejects the header (CORS) and the test fails.
 
@@ -514,7 +515,7 @@ flowchart LR
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
-│   ├── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   ├── 0005-urltest-url.patch         # dashboard URL tests: its test URL, results node by node
 │   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
@@ -552,12 +553,12 @@ Run the unit tests of the patched packages in a prepared tree:
 
 ```bash
 cd work
-go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/...
+go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/masque/ ./protocol/vless/...
 go vet -unsafeptr=false -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./daemon/
-go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/ ./daemon/
+go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/masque/ ./daemon/
 ```
 
-All five test packages report `ok`. To change the download, `quic_params` or WARP logic, edit the files in `work/`, then regenerate that patch as described in [AGENTS.md](AGENTS.md). Lines added to lx files are marked `// ut:`; new code goes in `*_ut.go` files.
+All six test packages report `ok`. To change the download, `quic_params` or WARP logic, edit the files in `work/`, then regenerate that patch as described in [AGENTS.md](AGENTS.md). Lines added to lx files are marked `// ut:`; new code goes in `*_ut.go` files.
 
 ## 🚧 Limitations & Roadmap
 

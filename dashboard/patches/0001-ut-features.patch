@@ -19,18 +19,35 @@ index 3dc3b01..0858fb3 100644
      </I18nProvider>
    );
 diff --git a/src/api/daemon.ts b/src/api/daemon.ts
-index f73b601..cd60b6d 100644
+index f73b601..2a186ff 100644
 --- a/src/api/daemon.ts
 +++ b/src/api/daemon.ts
-@@ -27,6 +27,7 @@ import {
+@@ -27,6 +27,8 @@ import {
  } from "./bidirectional";
  import { serverConnectUrl, type Server } from "./config";
  import { StreamStore } from "./stream";
 +import { TEST_URL_HEADER, loadTestUrl } from "../ut/settings"; // ut:
++import { withWebSocketStreams } from "../ut/transport"; // ut:
  
  export const STATUS_HISTORY_LENGTH = 30;
  const LOG_MAX_ENTRIES = 3000;
-@@ -418,7 +419,7 @@ export class DaemonApi {
+@@ -138,6 +140,7 @@ export class DaemonApi {
+     this.client = createClient(
+       StartedService,
+       this.bidirectionalTransport ??
++        withWebSocketStreams( // ut: subscriptions over WebSocket, leaving HTTP connections to calls
+         createGrpcWebTransport({
+           baseUrl: serverConnectUrl(config.url),
+           interceptors: [
+@@ -150,6 +153,7 @@ export class DaemonApi {
+             },
+           ],
+         }),
++        config, language), // ut:
+     );
+     this.serviceStatus = new StreamStore<ServiceStatusData>(
+       () => ({ status: null }),
+@@ -418,7 +422,7 @@ export class DaemonApi {
    }
  
    async urlTest(outboundTag: string): Promise<void> {
@@ -40,7 +57,7 @@ index f73b601..cd60b6d 100644
  
    async selectOutbound(groupTag: string, outboundTag: string): Promise<void> {
 diff --git a/src/views/GroupsView.tsx b/src/views/GroupsView.tsx
-index 94ce5d0..4dbe965 100644
+index 94ce5d0..4899646 100644
 --- a/src/views/GroupsView.tsx
 +++ b/src/views/GroupsView.tsx
 @@ -1,4 +1,4 @@
@@ -49,7 +66,7 @@ index 94ce5d0..4dbe965 100644
  
  import { proxyDisplayType, urlTestDelayTone } from "../api/format";
  import { useStream } from "../api/stream";
-@@ -9,10 +9,15 @@ import { useI18n } from "../app/i18n";
+@@ -9,10 +9,12 @@ import { useI18n } from "../app/i18n";
  import { Icon } from "../components/Icon";
  import { PageHeader } from "../components/PageHeader";
  import { StreamStates } from "../components/StreamBanner";
@@ -58,24 +75,21 @@ index 94ce5d0..4dbe965 100644
  import type { Group, GroupItem } from "../gen/daemon/started_service_pb";
  import styles from "./GroupsView.module.css";
  import { cx } from "../lib/cx";
-+import { hasTextSelection, isBlankTarget, usePendingUntilChange, useSecondaryAction } from "../ut/pointer"; // ut:
-+
-+// ut: how long a test may show as running without a result arriving.
-+const ITEM_TEST_TIMEOUT = 8000;
-+const GROUP_TEST_TIMEOUT = 20000;
++import { hasTextSelection, isBlankTarget, useSecondaryAction } from "../ut/pointer"; // ut:
++import { ITEM_TEST_TIMEOUT, showTestError, useGroupTest, usePendingUntilChange } from "../ut/testing"; // ut:
  
  export function GroupsView() {
    const api = useApi();
-@@ -40,7 +45,7 @@ function GroupCard(props: { group: Group }) {
+@@ -40,7 +42,7 @@ function GroupCard(props: { group: Group }) {
    const api = useApi();
    const { t } = useI18n();
    const group = props.group;
 -  const [testing, setTesting] = useState(false);
-+  const [testing, startTesting] = usePendingUntilChange(group.items.map((item) => item.urlTestTime).join(), GROUP_TEST_TIMEOUT); // ut: until results arrive
++  const groupTest = useGroupTest(group.items); // ut: every node spins until its result arrives
    const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
    const [selected, setPendingSelection] = usePendingValue(group.selected);
  
-@@ -51,12 +56,17 @@ function GroupCard(props: { group: Group }) {
+@@ -51,12 +53,17 @@ function GroupCard(props: { group: Group }) {
    };
  
    const runURLTest = () => {
@@ -84,8 +98,8 @@ index 94ce5d0..4dbe965 100644
 -      .urlTest(group.tag)
 -      .catch(showError)
 -      .finally(() => setTesting(false));
-+    startTesting(); // ut:
-+    api.urlTest(group.tag).catch(showError); // ut: the kernel tests nested groups too
++    groupTest.start(); // ut:
++    api.urlTest(group.tag).catch(showTestError); // ut: the kernel tests nested groups too
    };
 +  // ut: right click / long press on the card's blank area tests the group,
 +  // a left click there expands or collapses it.
@@ -98,7 +112,7 @@ index 94ce5d0..4dbe965 100644
  
    const selectItem = (item: GroupItem) => {
      if (!group.selectable || item.tag === selected) {
-@@ -70,7 +80,7 @@ function GroupCard(props: { group: Group }) {
+@@ -70,7 +77,7 @@ function GroupCard(props: { group: Group }) {
    };
  
    return (
@@ -107,9 +121,31 @@ index 94ce5d0..4dbe965 100644
        <Card
          title={
            <>
-@@ -127,13 +137,13 @@ function GroupCard(props: { group: Group }) {
+@@ -83,8 +90,8 @@ function GroupCard(props: { group: Group }) {
+         actions={
+           <>
+             <Badge>{group.items.length}</Badge>
+-            <IconButton title={t("URL test")} onClick={runURLTest} disabled={testing}>
+-              {testing ? <Spinner /> : <Icon name="speed" />}
++            <IconButton title={t("URL test")} onClick={runURLTest} disabled={groupTest.testing}>{/* ut: */}
++              {groupTest.testing ? <Spinner /> : <Icon name="speed" />}
+             </IconButton>
+             <IconButton
+               title={expanded ? t("Collapse") : t("Expand")}
+@@ -103,6 +110,7 @@ function GroupCard(props: { group: Group }) {
+                 item={item}
+                 selected={item.tag === selected}
+                 onSelect={() => selectItem(item)}
++                groupTesting={groupTest.isTesting(item.tag)} // ut:
+               />
+             ))}
+           </div>
+@@ -125,15 +133,16 @@ function GroupCard(props: { group: Group }) {
+   );
+ }
  
- function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void }) {
+-function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void }) {
++function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void; groupTesting: boolean }) { // ut: groupTesting
    const api = useApi();
 -  const { t } = useI18n();
    const item = props.item;
@@ -119,15 +155,16 @@ index 94ce5d0..4dbe965 100644
 -    </MenuItem>,
 -  );
 +  // ut: right click / long press tests this node at once, without a menu.
-+  const [testing, startTesting] = usePendingUntilChange(String(item.urlTestTime), ITEM_TEST_TIMEOUT); // ut:
++  const [ownTest, startTesting] = usePendingUntilChange(String(item.urlTestTime), ITEM_TEST_TIMEOUT); // ut:
++  const testing = ownTest || props.groupTesting; // ut:
 +  const testAction = useSecondaryAction(() => { // ut:
 +    startTesting(); // ut:
-+    api.urlTest(item.tag).catch(showError); // ut:
++    api.urlTest(item.tag).catch(showTestError); // ut:
 +  }); // ut:
  
    return (
      <>
-@@ -141,19 +151,19 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
+@@ -141,19 +150,19 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
          type="button"
          className={cx(styles.groupItem, props.selected && styles.selected)}
          onClick={props.onSelect}

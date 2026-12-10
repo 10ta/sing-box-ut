@@ -1,5 +1,5 @@
 diff --git a/daemon/started_service.go b/daemon/started_service.go
-index e09f674..57ecdff 100644
+index e09f674..2ba8e98 100644
 --- a/daemon/started_service.go
 +++ b/daemon/started_service.go
 @@ -723,6 +723,10 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
@@ -13,12 +13,19 @@ index e09f674..57ecdff 100644
  	outboundTag := request.OutboundTag
  	outbound, isLoaded := boxService.outboundManager.Outbound(outboundTag)
  	if !isLoaded {
-@@ -738,10 +742,10 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
+@@ -732,16 +736,16 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
+ 	urlTest, isURLTest := outbound.(*group.URLTest)
+ 	outboundGroup, isOutboundGroup := outbound.(adapter.OutboundGroup)
+ 	if isURLTest {
+-		go urlTest.CheckOutbounds()
++		go urlTest.CheckOutboundsUT() // ut: results as they arrive
+ 	} else if isOutboundGroup {
+ 		outbounds := common.FilterNotNil(common.Map(outboundGroup.All(), func(it string) adapter.Outbound {
  			itOutbound, _ := boxService.outboundManager.Outbound(it)
  			return itOutbound
  		}))
 -		go group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, "", 0, true)
-+		go group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, link, 0, true) // ut: link
++		go group.URLTestOutboundsUT(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, link) // ut: link, results as they arrive
  	} else {
  		go func() {
 -			t, err := urltest.URLTest(boxService.ctx, "", outbound)

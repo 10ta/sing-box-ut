@@ -1,7 +1,7 @@
 // ut: gestures of the groups page: right click / long press runs an action
 // directly (no menu), and "blank area" tells a click on a card's background
 // from one on its buttons and node cards.
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 
 const LONG_PRESS_DELAY = 500;
 const LONG_PRESS_MOVE_LIMIT = 10;
@@ -98,21 +98,4 @@ export function useSecondaryAction(action: () => void, accept?: (event: MouseEve
       }
     },
   };
-}
-
-// URLTest returns at once and results arrive later through the groups stream:
-// pending from start() until marker (the items' test times) changes, or timeout.
-export function usePendingUntilChange(marker: string, timeoutMs: number): [boolean, () => void] {
-  const [pending, setPending] = useState<string | null>(null);
-  if (pending !== null && pending !== marker) {
-    setPending(null);
-  }
-  useEffect(() => {
-    if (pending === null) {
-      return;
-    }
-    const timer = window.setTimeout(() => setPending(null), timeoutMs);
-    return () => window.clearTimeout(timer);
-  }, [pending, timeoutMs]);
-  return [pending !== null, () => setPending(marker)];
 }

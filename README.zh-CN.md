@@ -387,9 +387,10 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 每个 release 还会构建上游的网页面板 [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)，由 sing-box 自己的 `api` 服务提供，不再需要 Clash API 或外部面板。在上游基础上加了：
 
 - 右键节点卡片（触屏长按）：直接测这个节点，不弹菜单。
-- 右键组卡片的空白处：测整组。内核会逐层进入嵌套的组。
+- 右键组卡片的空白处：测整组。内核会逐层进入嵌套的组。组里每个节点都转圈，直到它自己的结果回来；结果逐个节点到达（官方内核要等组里最慢的节点回应或 15 秒超时后，才一次性显示整组结果）。
 - 左键组卡片的空白处：展开或收起。
 - **设置 → 偏好**（`#/settings/preferences`）：背景图片（URL 或本地文件），以及卡片不透明度、背景模糊和遮罩；还有测速地址，默认 `https://cp.cloudflare.com`。
+- 在浏览器里，面板的实时更新（组、状态、日志等）走 WebSocket，不再占着一直打开的 HTTP 请求。浏览器对同一主机只开 6 个 HTTP/1.1 连接（所有标签页共用），以前这些更新会把连接占满，测速请求要等好几秒才发得出去。如果中间的代理不转发 WebSocket，各个更新会退回原来的方式。
 
 测速地址用于单个节点和 selector 组。`urltest` 组仍用它自己配置里的 `url`，因为它要根据这些结果选节点；没配 `url` 时用 sing-box 的默认值 `https://www.gstatic.com/generate_204`。面板通过请求头 `X-UT-URLTest-URL` 发送这个地址。官方内核会忽略这个头、用默认地址；如果从别的源（origin）跨域连接官方内核，它会拒绝这个头（CORS），测速失败。
 
@@ -514,7 +515,7 @@ flowchart LR
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
-│   ├── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   ├── 0005-urltest-url.patch         # dashboard URL tests: its test URL, results node by node
 │   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
@@ -552,12 +553,12 @@ flowchart LR
 
 ```bash
 cd work
-go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/...
+go vet -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./option/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/masque/ ./protocol/vless/...
 go vet -unsafeptr=false -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./daemon/
-go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/masque/ ./daemon/
+go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" ./option/ ./common/quicparams/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/masque/ ./daemon/
 ```
 
-五个测试包都显示 `ok`。要改下行、`quic_params` 或 WARP 的逻辑，先改 `work/` 里的文件，再按 [AGENTS.md](AGENTS.md) 的说明重新生成对应的补丁。加进 lx 文件的行都带 `// ut:` 标记；新代码放在 `*_ut.go` 文件里。
+六个测试包都显示 `ok`。要改下行、`quic_params` 或 WARP 的逻辑，先改 `work/` 里的文件，再按 [AGENTS.md](AGENTS.md) 的说明重新生成对应的补丁。加进 lx 文件的行都带 `// ut:` 标记；新代码放在 `*_ut.go` 文件里。
 
 ## 🚧 局限与路线
 
