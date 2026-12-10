@@ -34,6 +34,7 @@ jobs:
       subject: ${{ steps.plan.outputs.subject }}
       body: ${{ steps.plan.outputs.body }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
+      backfill: ${{ steps.plan.outputs.backfill }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -58,14 +59,15 @@ jobs:
       body: ${{ needs.plan.outputs.body }}
     secrets: inherit
 
-  apk:
-    name: APK backfill
+  backfill:
+    name: Backfill
     needs: plan
-    if: needs.plan.outputs.action == 'apk'
+    if: needs.plan.outputs.action == 'backfill'
     uses: ./.github/workflows/build.yml
     with:
-      mode: apk
+      mode: backfill
       release_tag: ${{ needs.plan.outputs.release_tag }}
+      backfill: ${{ needs.plan.outputs.backfill }}
     secrets: inherit
 
   plan-failed:

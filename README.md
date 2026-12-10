@@ -66,12 +66,12 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 | `sing-box_<version>_linux_amd64.deb`, `…_arm64.deb` | Debian and Ubuntu. Same package name and layout as the official `sing-box` package, which it replaces. Includes `/usr/lib/libcronet.so` for the naive outbound |
 | `sing-box_<version>_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so` in one directory, no installation |
 | `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: one folder with `sing-box.exe` and `libcronet.dll` for the naive outbound (keep them together) |
-| `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices |
-| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core |
+| `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices. The app and its core report the `-ut` version |
+| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core. The app and its core report the `-ut` version |
 
 The Android app keeps the official application id, so it cannot be installed next to the official SFA, and switching between the two needs an uninstall first. An APK whose name ends in `_throwaway-key` was signed with a one-off key and cannot be updated in place.
 
-The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer is not backfilled; the next release tries again.
+The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer gets it from the daily update once the desktop client has caught up.
 
 ## 🧭 Usage
 
@@ -406,7 +406,7 @@ Why `download` has no `uuid` or `encryption`: the two servers carry the two halv
 
 1. Tries a newer sing-box tag on top of `main`.
 2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
-3. Builds the APK of the newest release if that release has none.
+3. Builds the APK and the Windows client of the newest release if that release lacks them.
 
 A tried change becomes a commit on `main` and a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed one leaves `main` and the releases untouched, sends a Telegram message, and opens an issue labelled `auto-update` with what was tried, the failed jobs and their relevant log lines. A failed sing-box update does not hold back a sing-box-lx update, and the other way round.
 
@@ -491,6 +491,7 @@ flowchart LR
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
+│   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?

@@ -7,8 +7,8 @@
 #   2. the sing-box-lx branch moved past lx.ref
 #        copied files identical -> commit the new lx.ref to main, no build
 #        copied files changed   -> candidate: build the new lx on top of main
-#   3. the newest release has no APK
-#        -> apk: try to build and attach it
+#   3. the newest release has no APK or no Windows client (SFW)
+#        -> backfill: try to build what is missing and attach it
 #
 # A candidate that already failed on this exact main commit is skipped (its
 # open "auto-update" issue records the commit), so step 1 failing does not
@@ -16,7 +16,7 @@
 #
 # Runs in a checkout of main. Environment: GH_TOKEN, GITHUB_REPOSITORY,
 # GITHUB_OUTPUT, LX_BRANCH; optional UPSTREAM_REPO, LX_REPO.
-# Writes action=none|candidate|apk and the inputs for build.yml to GITHUB_OUTPUT.
+# Writes action=none|candidate|backfill and the inputs for build.yml to GITHUB_OUTPUT.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -92,12 +92,24 @@ else
   echo "auto-update: sing-box-lx $LX_BRANCH is at lx.ref"
 fi
 
-# 3. APK of the newest release
+# 3. APK and Windows client of the newest release
 latest=$(gh release list --repo "$repo" --limit 1 --json tagName --jq '.[0].tagName // empty')
-if [ -n "$latest" ] && ! gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name' | grep -q '\.apk$'; then
-  echo "auto-update: $latest has no APK, trying to build it"
-  output "action=apk" "release_tag=$latest"
-  exit 0
+if [ -n "$latest" ]; then
+  assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
+  missing=
+  grep -q '\.apk$' <<< "$assets" || missing+=" apk"
+  # Releases made before the Windows client existed have no script to build it.
+  # (Asked of GitHub: this checkout is shallow and has no tags.)
+  if ! grep -q '^SFW_.*\.exe$' <<< "$assets" &&
+    gh api --silent "repos/$repo/contents/scripts/desktop-client.sh?ref=$latest" 2>/dev/null; then
+    missing+=" sfw"
+  fi
+  missing=${missing# }
+  if [ -n "$missing" ]; then
+    echo "auto-update: $latest lacks: $missing; trying to build it"
+    output "action=backfill" "release_tag=$latest" "backfill=$missing"
+    exit 0
+  fi
 fi
 
 echo "auto-update: nothing to do"

@@ -5,8 +5,8 @@
 #   candidate  called by update.yml with new pins: build them on top of main,
 #              and only if the core checks pass, commit the pins to main
 #              ("promote") and publish. A failed candidate leaves main alone.
-#   apk        called by update.yml: build only the Android APK for an existing
-#              release that lacks one, and attach it
+#   backfill   called by update.yml: build only what the newest release lacks
+#              (input backfill: "apk", "sfw" or both) and attach it
 #
 # Release files are all named sing-box_<version>_<os>_<arch>.<ext>: "_" only
 # separates fields (the version itself contains "-"), and it is the Debian
@@ -19,7 +19,7 @@
 # installer), promote, release, report (a GitHub issue with the failure
 # details), notify (Telegram).
 # Core checks = test + binaries + interop. Android and the Windows client never
-# block a release.
+# block a release; the daily update backfills them.
 name: build
 
 on:
@@ -45,7 +45,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: candidate | apk
+        description: candidate | backfill
         type: string
         required: true
       upstream_ref:
@@ -69,7 +69,11 @@ on:
         type: string
         default: ""
       release_tag:
-        description: "apk: the release to complete"
+        description: "backfill: the release to complete"
+        type: string
+        default: ""
+      backfill:
+        description: "backfill: what to build, space-separated: apk, sfw"
         type: string
         default: ""
 
@@ -78,8 +82,8 @@ permissions:
 
 concurrency:
   group: build-${{ inputs.mode || 'release' }}-${{ github.ref }}
-  # A newer push supersedes a running release build; a candidate or APK build
-  # is never cancelled half way.
+  # A newer push supersedes a running release build; a candidate or backfill
+  # build is never cancelled half way.
   cancel-in-progress: ${{ !inputs.mode }}
 
 env:
@@ -98,6 +102,7 @@ jobs:
       release_tag: ${{ steps.refs.outputs.release_tag }}
       version: ${{ steps.refs.outputs.version }}
       publish: ${{ steps.refs.outputs.publish }}
+      backfill: ${{ steps.refs.outputs.backfill }}
       subject: ${{ steps.refs.outputs.subject }}
       body: ${{ steps.refs.outputs.body }}
     steps:
@@ -116,6 +121,7 @@ jobs:
           IN_SUBJECT: ${{ inputs.subject }}
           IN_BODY: ${{ inputs.body }}
           IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_BACKFILL: ${{ inputs.backfill }}
         run: |
           set -euo pipefail
           case $MODE in
@@ -133,19 +139,19 @@ jobs:
               subject=$IN_SUBJECT
               body=$IN_BODY
               ;;
-            apk)
+            backfill)
               release_tag=$IN_RELEASE_TAG
               source_sha=$(git rev-list -n 1 "refs/tags/$release_tag")
               # Releases made before upstream.ref existed: the tag name carries it.
               upstream_ref=$(git show "$source_sha:upstream.ref" 2>/dev/null | tr -d '[:space:]' || true)
               upstream_ref=${upstream_ref:-${release_tag%-ut*}}
               lx_ref=$(git show "$source_sha:lx.ref" | tr -d '[:space:]')
-              subject="APK for $release_tag"
+              subject="Backfill $IN_BACKFILL for $release_tag"
               body=
               ;;
             *) echo "::error::unknown mode $MODE"; exit 1 ;;
           esac
-          if [ "$MODE" != apk ]; then
+          if [ "$MODE" != backfill ]; then
             release_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' \
               | scripts/next-release-tag.sh "$upstream_ref")
           fi
@@ -159,6 +165,7 @@ jobs:
             echo "release_tag=$release_tag"
             echo "version=${release_tag#v}"
             echo "publish=$publish"
+            echo "backfill=${IN_BACKFILL:-}"
             echo "subject=$subject"
             echo "body<<UT_BODY_EOF"
             printf '%s\n' "$body"
@@ -178,7 +185,7 @@ jobs:
   test:
     name: Vet and unit tests
     needs: resolve
-    if: needs.resolve.outputs.mode != 'apk'
+    if: needs.resolve.outputs.mode != 'backfill'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -221,7 +228,7 @@ jobs:
   binaries:
     name: ${{ matrix.os }}/${{ matrix.arch }}
     needs: resolve
-    if: needs.resolve.outputs.mode != 'apk'
+    if: needs.resolve.outputs.mode != 'backfill'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -326,6 +333,7 @@ jobs:
   android:
     name: Android arm64-v8a
     needs: resolve
+    if: needs.resolve.outputs.mode != 'backfill' || contains(needs.resolve.outputs.backfill, 'apk')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -339,6 +347,11 @@ jobs:
         run: scripts/prepare.sh work
       - name: Fetch the Android client
         run: scripts/android-client.sh work
+      - name: Release version
+        # libbox takes the core version SFA shows from git describe. Absent in
+        # releases older than the script (a backfill builds the release's commit).
+        if: hashFiles('scripts/set-version.sh') != ''
+        run: scripts/set-version.sh work "${{ needs.resolve.outputs.version }}"
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
@@ -426,7 +439,7 @@ jobs:
   windows-client-source:
     name: Windows client source
     needs: resolve
-    if: needs.resolve.outputs.mode != 'apk'
+    if: needs.resolve.outputs.mode != 'backfill' || contains(needs.resolve.outputs.backfill, 'sfw')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -442,6 +455,11 @@ jobs:
         run: scripts/prepare.sh work
       - name: Fetch the desktop client
         run: scripts/desktop-client.sh work
+      - name: Release version
+        # The daemon's version comes from git describe, the window's and the
+        # installer's from version.json; both become this release's.
+        if: hashFiles('scripts/set-version.sh') != ''
+        run: scripts/set-version.sh work "${{ needs.resolve.outputs.version }}"
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
@@ -600,7 +618,8 @@ jobs:
         (needs.resolve.outputs.mode == 'release'
           && needs.test.result == 'success' && needs.binaries.result == 'success' && needs.interop.result == 'success')
         || (needs.resolve.outputs.mode == 'candidate' && needs.promote.outputs.promoted == 'true')
-        || (needs.resolve.outputs.mode == 'apk' && needs.android.result == 'success')
+        || (needs.resolve.outputs.mode == 'backfill'
+          && (needs.android.result == 'success' || needs.windows-client.result == 'success'))
       )
     runs-on: ubuntu-latest
     permissions:
@@ -627,8 +646,14 @@ jobs:
         run: |
           set -euo pipefail
           ls -la dist
-          if [ "$MODE" = apk ]; then
+          if [ "$MODE" = backfill ]; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            added=
+            [ "$ANDROID" != success ] || added+=$'\n'"- Android APK"
+            [ "$WINDOWS_CLIENT" != success ] || added+=$'\n'"- Windows client (SFW)"
+            notes=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --notes "$notes"$'\n\n'"**Added later by the daily update:**$added"
             exit 0
           fi
           {
@@ -646,7 +671,7 @@ jobs:
             if [ "$WINDOWS_CLIENT" = success ]; then
               echo "Windows client (SFW, \`SFW_*.exe\`): included. Its daemon is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
             else
-              echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). It is not backfilled; the next release tries again."
+              echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
             fi
           } > notes.md
           gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
@@ -669,7 +694,7 @@ jobs:
     name: Report the failure
     needs: [resolve, test, binaries, interop, promote]
     if: >-
-      always() && needs.resolve.outputs.mode != 'apk' && (
+      always() && needs.resolve.outputs.mode != 'backfill' && (
         needs.test.result == 'failure' || needs.binaries.result == 'failure'
         || needs.interop.result == 'failure' || needs.promote.result == 'failure'
       )
@@ -700,11 +725,12 @@ jobs:
   notify:
     name: Notify
     needs: [resolve, test, binaries, interop, android, windows-client, promote, release, report]
-    # An APK backfill only reports when it worked; everything else always reports.
+    # A backfill only reports when it attached something; everything else always reports.
     if: >-
       always() && (
-        needs.resolve.outputs.mode != 'apk'
-        || (needs.android.result == 'success' && needs.release.result == 'success')
+        needs.resolve.outputs.mode != 'backfill'
+        || ((needs.android.result == 'success' || needs.windows-client.result == 'success')
+          && needs.release.result == 'success')
       )
     runs-on: ubuntu-latest
     steps:

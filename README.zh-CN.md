@@ -66,12 +66,12 @@ sing-box version 1.15.0-alpha.17-ut
 | `sing-box_<version>_linux_amd64.deb`、`…_arm64.deb` | Debian 和 Ubuntu。包名和文件布局与官方 `sing-box` 包相同，安装后替换官方包。包含 naive 出站需要的 `/usr/lib/libcronet.so` |
 | `sing-box_<version>_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何带 glibc 的 Linux：`sing-box` 和 `libcronet.so` 在同一个目录里，免安装 |
 | `sing-box_<version>_windows_amd64.zip`、`…_arm64.zip` | Windows：一个文件夹，里面是 `sing-box.exe` 和 naive 出站需要的 `libcronet.dll`（两者要放在一起） |
-| `sing-box_<version>_android_arm64.apk` | Android：sing-box for Android（SFA），内核换成打过补丁的，适用于 arm64-v8a 设备 |
-| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：sing-box for Windows（SFW，上游的图形客户端）安装包，后台服务是打过补丁的内核 |
+| `sing-box_<version>_android_arm64.apk` | Android：sing-box for Android（SFA），内核换成打过补丁的，适用于 arm64-v8a 设备。应用和内核显示的都是 `-ut` 版本号 |
+| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：sing-box for Windows（SFW，上游的图形客户端）安装包，后台服务是打过补丁的内核。应用和内核显示的都是 `-ut` 版本号 |
 
 Android 应用沿用官方的 application id，所以不能和官方 SFA 同时安装，两者之间切换要先卸载。文件名以 `_throwaway-key` 结尾的 APK 是用一次性密钥签的，不能覆盖升级。
 
-Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW。不要打开它的检查更新：它提供的官方安装包签名者和已装服务不同，反正会被拒。某个 release 没编出安装包时不会补编，等下一个 release。
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW。不要打开它的检查更新：它提供的官方安装包签名者和已装服务不同，反正会被拒。某个 release 没编出安装包时，等桌面客户端跟上，每日更新会补上。
 
 ## 🧭 使用
 
@@ -406,7 +406,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 
 1. 在 `main` 之上试更新的 sing-box tag。
 2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
-3. 最新的 release 没有 APK 时，补编 APK。
+3. 最新的 release 缺 APK 或 Windows 客户端时，补编缺的那个。
 
 试验的变化只有在单元测试、Linux 和 Windows 构建、Xray 互通测试全部通过后，才会成为 `main` 上的提交并发布。失败的不会动 `main` 和已发布的版本，会发一条 Telegram 消息，并开一个标签为 `auto-update` 的 issue，写明试了什么、哪些 job 失败、相关的日志行。sing-box 的更新失败不会挡住 sing-box-lx 的更新，反之亦然。
 
@@ -491,6 +491,7 @@ flowchart LR
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
+│   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Send the build summary to Telegram. Reads everything from the environment:
 #   TG_BOT_TOKEN, TG_CHAT_ID       without them nothing is sent
-#   MODE                           release | candidate | apk
+#   MODE                           release | candidate | backfill
 #   PROMOTED                       candidate: true | false (main moved)
 #   RELEASE_TAG, UPSTREAM_REF, LX_REF, SUBJECT, ISSUE_URL, EVENT, REPO_URL, RUN_URL
 #   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_PROMOTE, R_RELEASE   job results
@@ -21,9 +21,12 @@ icon() {
   esac
 }
 
-# The Windows client is not backfilled: a release without it says so in the title.
-sfw_note=""
-[ "${R_WINDOWS_CLIENT:-skipped}" = success ] || [ "$MODE" = apk ] || sfw_note="，无 Windows 客户端"
+# What a release lacks, which the daily update backfills; and, in a backfill
+# run, what it attached.
+later=(); added=()
+if [ "$R_ANDROID" = success ]; then added+=(APK); else later+=(APK); fi
+if [ "${R_WINDOWS_CLIENT:-skipped}" = success ]; then added+=("Windows 客户端"); else later+=("Windows 客户端"); fi
+join() { local IFS="、"; echo "$*"; }
 
 core_ok=1
 for result in "$R_TEST" "$R_BINARIES" "$R_INTEROP"; do
@@ -31,8 +34,8 @@ for result in "$R_TEST" "$R_BINARIES" "$R_INTEROP"; do
 done
 
 case $MODE in
-  apk)
-    title="📱 <b>APK 已补上</b>" ;;
+  backfill)
+    title="📦 <b>已补上</b>：$(join "${added[@]}")" ;;
   candidate)
     if [ "$core_ok" = 0 ] || [ "$R_PROMOTE" = failure ]; then
       title="❌ <b>自动更新失败</b>（main 未受影响）"
@@ -40,13 +43,10 @@ case $MODE in
       title="⏭ <b>自动更新推迟</b>：main 有新提交，明天重试"
     elif [ "$R_RELEASE" != success ]; then
       title="❌ <b>已更新 main，但发布失败</b>"
-    elif [ "$R_ANDROID" = success ]; then
+    elif [ ${#later[@]} = 0 ]; then
       title="✅ <b>已自动更新并发布</b>"
     else
-      title="⚠️ <b>已自动更新并发布</b>，APK 之后自动补"
-    fi
-    if [ -n "$sfw_note" ] && [ "${PROMOTED:-}" = true ] && [ "$R_RELEASE" = success ]; then
-      title="${title/✅/⚠️}$sfw_note"
+      title="⚠️ <b>已自动更新并发布</b>，$(join "${later[@]}")之后自动补"
     fi ;;
   *)
     if [ "$core_ok" = 0 ]; then
@@ -55,13 +55,10 @@ case $MODE in
       title="❌ <b>发布失败</b>"
     elif [ "$R_RELEASE" != success ]; then
       title="✅ <b>构建通过</b>（未发布）"
-    elif [ "$R_ANDROID" = success ]; then
+    elif [ ${#later[@]} = 0 ]; then
       title="✅ <b>已发布</b>"
     else
-      title="⚠️ <b>已发布</b>，APK 之后自动补"
-    fi
-    if [ -n "$sfw_note" ] && [ "$core_ok" = 1 ] && [ "$R_RELEASE" = success ]; then
-      title="${title/✅/⚠️}$sfw_note"
+      title="⚠️ <b>已发布</b>，$(join "${later[@]}")之后自动补"
     fi ;;
 esac
 
@@ -72,8 +69,13 @@ case $EVENT in
   *) trigger=$EVENT ;;
 esac
 
-if [ "$MODE" = apk ]; then
-  jobs="$(icon "$R_ANDROID") Android APK"
+if [ "$MODE" = backfill ]; then
+  jobs=""
+  [ "$R_ANDROID" = skipped ] || jobs+="$(icon "$R_ANDROID") Android APK
+"
+  [ "${R_WINDOWS_CLIENT:-skipped}" = skipped ] || jobs+="$(icon "$R_WINDOWS_CLIENT") Windows 客户端 (SFW)
+"
+  jobs+="$(icon "$R_RELEASE") 发布"
 else
   jobs="$(icon "$R_TEST") 单元测试
 $(icon "$R_BINARIES") Linux / Windows 二进制

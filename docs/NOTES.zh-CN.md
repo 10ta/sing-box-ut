@@ -200,3 +200,8 @@
 - **签名**：客户端不签名就不打包。服务端（`experimental/boxdd/authenticode_windows.go`）接受不受信任的签名者，条件是自签名、在有效期内、带代码签名用途，并要求应用、服务、更新安装包是同一个签名者。所以每次运行生成一次性自签名证书就能用；想让各版本签名者一致，用 `scripts/make-windows-cert.sh` 生成证书放进 secrets。副作用（正好是想要的）：应用内更新提供的官方安装包签名者不同，会被拒，不会被官方版覆盖。
 - **CI 结构**：`windows-client-source` 在 Linux 上跑 `prepare.sh`（要 bash 和 python3）和 `desktop-client.sh`，把整棵树连 `.git` 打成 tar 包（版本号来自 git）；`windows-client` 在 windows-latest 上照上游 `build_windows_client` 编 x64、arm64。不阻塞发布，失败不补编，`apk` 模式不跑。文件名 `SFW_<版本>_windows_<架构>.exe`：字段格式不变，换个产品名，免得和命令行版混淆。
 - **未验证**：Windows 任务本身（第一次 CI 运行才知道）和安装包在真机上的表现。应用和服务的版本号是上游的（`1.15.0-alpha.17`），不是 `-ut.N`。
+
+## 2026-12-10（续）：SFW 补编，SFA / SFW 显示 -ut 版本号
+- **补编**：每日更新原来只给最新 release 补 APK。现在缺 APK 或缺 SFW 都补：`build.yml` 的模式 `apk` 改名 `backfill`，新输入 `backfill` 写要补的东西（`apk`、`sfw`），`android` 和 `windows-client-source` 按它决定跑不跑；补上后在 release 说明末尾追加"Added later"。只有该 release 的提交里有 `scripts/desktop-client.sh` 才补 SFW（更早的 release 没有构建它的脚本）。
+- **版本号**：用户装上 SFW 后，侧栏和 Core → Version 都显示 `1.15.0-alpha.17`。侧栏是应用版本，来自 `clients/desktop/version.json`；Core 是服务的 `C.Version`，`build_boxdd` 用 `git describe --tags` 取（Android 的 libbox 也一样，所以 SFA 的内核版本号也是上游的）。新增 `scripts/set-version.sh`：在拉完客户端之后，把 HEAD 上的 tag 换成 `v<release 版本>`（上游 tag 是轻量 tag，两个轻量 tag 同指一个提交时 describe 选哪个不可靠，所以删掉而不是并存），并改 `version.json`。客户端只检查"运行中的服务"和"安装包自带的服务"版本一致，两者都是我们的，不受影响；`1.15.0-alpha.17-ut.7` 是合法 semver，命令行版一直用这个格式。
+- **补编构建的是 release 当时的提交**，那时可能还没有 `set-version.sh`，所以这一步用 `hashFiles` 判断有才跑。
