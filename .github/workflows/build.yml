@@ -746,8 +746,26 @@ jobs:
               echo "Dashboard: not built in this run; the \`dashboard-pages\` branch keeps the previous one."
             fi
           } > notes.md
-          gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
-            --target "$TARGET" --repo "$GITHUB_REPOSITORY"
+          # GitHub's API fails now and then (HTTP 500 on POST /releases during
+          # an incident, 2026-12-10): retry. An attempt that failed half-way can
+          # leave the release (a draft, while gh uploads): finish that one.
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY" &&
+                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease \
+                  --title "$TAG" --notes-file notes.md --target "$TARGET" &&
+                break
+            elif gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
+                --target "$TARGET" --repo "$GITHUB_REPOSITORY"; then
+              break
+            fi
+            if [ "$attempt" = 5 ]; then
+              echo "::error::publishing $TAG failed 5 times"
+              exit 1
+            fi
+            echo "::warning::publishing $TAG failed (attempt $attempt), retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
       - name: Publish the dashboard branch
         # One orphan commit with the built dashboard, force-pushed, the way
         # upstream publishes gh-pages:

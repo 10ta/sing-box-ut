@@ -112,6 +112,7 @@ Run from the repository root.
 
 ## Gotchas
 
+- GitHub's API returns HTTP 500 now and then (2026-12-10, `POST /releases` during an incident, every build job green). `release` → Publish retries 5 times and finishes a release a failed attempt left behind; for a failed run, **Re-run failed jobs** reuses the run's artifacts.
 - `download` takes transport options only. `uuid`, `encryption`, `flow` there are rejected as unknown fields: there is one VLESS handshake per connection, and both halves must reach the same Xray inbound.
 - Vision (`xtls-rprx-vision`) is not supported for now. Xray 26.11.9 rejects a flow-less client when its account, or a `flow` at the inbound `settings` level, asks for one.
 - `finalmask.quicParams`: only its congestion control is supported (`quic_params`); lx hard-codes the rest of `quic.Config` (windows etc.).
