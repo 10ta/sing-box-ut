@@ -210,10 +210,14 @@ jobs:
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp"
-          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./daemon/ ./service/api/"
+          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./service/api/"
           # $packages is a list on purpose.
           # shellcheck disable=SC2086
           go vet -tags "$tags" $packages
+          # ./daemon/ without the unsafeptr check: upstream's TriggerDebugCrash
+          # writes through unsafe.Pointer(uintptr(0)) on purpose.
+          go vet -unsafeptr=false -tags "$tags" ./daemon/
+          packages="$packages ./daemon/"
           # Some of sing-box-lx's own tests are timing-sensitive and can fail
           # once under load (seen: TestHTTP1PacketUp). A real failure fails twice.
           # shellcheck disable=SC2086

@@ -15,7 +15,7 @@ Run from the repository root.
 |---|---|
 | Assemble the source | `scripts/prepare.sh work` (pins from `upstream.ref`, `lx.ref`; `UPSTREAM_REF=v…` and `LX_REF=…` override) |
 | Build | `scripts/build.sh work sing-box` (cross: set `GOOS`, `GOARCH`) |
-| Vet | in `work/`: `go vet -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" ./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./daemon/ ./service/api/` (the list in `build.yml`) |
+| Vet | in `work/`: `go vet -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" ./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/masque/ ./protocol/vless/... ./service/api/`, then `go vet -unsafeptr=false -tags … ./daemon/` (upstream's debug crash trips `unsafeptr`; the list in `build.yml`) |
 | Test | same packages with `go test -count=1 -race -tags … -ldflags "$(cat release/LDFLAGS)"` (without the ldflags, packages that link `service/oomkiller` fail to link since alpha.14) |
 | Single test | in `work/`: `go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checklinkname0" ./transport/v2rayxhttp/ -run TestDownloadSplit -v` (add `-ldflags "$(cat release/LDFLAGS)"` for `./protocol/masque/`) |
 | WARP end to end (local fake edge) | in `work/`: `go test -count=1 -race -tags "with_quic,with_utls,badlinkname,tfogo_checklinkname0" ./protocol/masque/ -ldflags "$(cat release/LDFLAGS)" -run TestWARP -v` |
