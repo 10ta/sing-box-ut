@@ -59,7 +59,7 @@ sing-box version 1.15.0-alpha.17-ut
 
 ## 📦 Installation
 
-Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-ut/releases), one prerelease per build: `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly, so the newest one always wins an upgrade. Every file is named `sing-box_<version>_<os>_<arch>.<ext>`.
+Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-ut/releases), one prerelease per build: `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly, so the newest one always wins an upgrade. Every file is named `sing-box_<version>_<os>_<arch>.<ext>`, except the Windows client installer, `SFW_<version>_windows_<arch>.exe`.
 
 | File | For |
 |---|---|
@@ -67,8 +67,11 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 | `sing-box_<version>_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so` in one directory, no installation |
 | `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: one folder with `sing-box.exe` and `libcronet.dll` for the naive outbound (keep them together) |
 | `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices |
+| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core |
 
 The Android app keeps the official application id, so it cannot be installed next to the official SFA, and switching between the two needs an uninstall first. An APK whose name ends in `_throwaway-key` was signed with a one-off key and cannot be updated in place.
+
+The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer is not backfilled; the next release tries again.
 
 ## 🧭 Usage
 
@@ -439,9 +442,10 @@ The interop test pins Xray (`XRAY_VERSION` in `build.yml`) because server defaul
 | `ANDROID_KEYSTORE_BASE64` | ❌ | Base64 of the keystore that signs the APK. Without it each run uses a throwaway key |
 | `ANDROID_KEYSTORE_PASS` | with the keystore | Keystore password |
 | `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASS` | ❌ | Key alias (default: the first key in the keystore) and key password (default: the keystore password) |
+| `WINDOWS_SIGNING_P12_BASE64`, `WINDOWS_SIGNING_P12_PASS` | ❌ | Base64 and password of the PKCS#12 certificate that signs the Windows client. Without it each run uses a throwaway self-signed certificate |
 | `TG_BOT_TOKEN`, `TG_CHAT_ID` | ❌ | Telegram summary of every build, successful or not |
 
-`scripts/make-keystore.sh` creates a keystore with openssl and prints the two values to store. Keep the keystore: without it, later APKs cannot update installed ones.
+`scripts/make-keystore.sh` creates a keystore with openssl and prints the two values to store. Keep the keystore: without it, later APKs cannot update installed ones. `scripts/make-windows-cert.sh` does the same for the Windows certificate (self-signed, which the client accepts as long as the app and its service share it).
 
 GitHub disables scheduled workflows after 60 days without repository activity; re-enable it on the Actions page.
 
@@ -469,6 +473,7 @@ flowchart LR
 ├── lx.ref                    # the sing-box-lx commit the build copies files from
 ├── lx-files.txt              # which sing-box-lx files are copied
 ├── android-client.ref        # Android client commits no longer on its dev branch
+├── desktop-client.ref        # the same for the Windows client (SFW)
 ├── patches/
 │   ├── BASE                           # the upstream tag and lx commit the patches were generated on
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
@@ -483,7 +488,9 @@ flowchart LR
 │   ├── fetch-cronet.sh       # downloads the library the naive outbound needs
 │   ├── package-deb.sh        # packs a .deb
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
+│   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
+│   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?
@@ -516,7 +523,7 @@ All four test packages report `ok`. To change the download, `quic_params` or WAR
 - No Vision flow for now. QUIC offers a choice of congestion control but no window settings, see [Configuration](#-configuration).
 - WARP mode: HTTP/3 only, no HTTP/2 yet. Tested against a local stand-in for Cloudflare's edge built from what usque and Xray do, not yet against Cloudflare. According to [XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50), Cloudflare can tell third-party MASQUE clients from its own; expect the same of this one.
 - The Linux and Windows builds carry upstream's full feature set, naive outbound included. A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
-- The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds.
+- The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW).
 - Client only. sing-box-lx has no XHTTP server.
 
 ## 🔀 Upstream & Differences

@@ -59,7 +59,7 @@ sing-box version 1.15.0-alpha.17-ut
 
 ## 📦 安装
 
-编译好的文件挂在每个 [release](https://github.com/10ta/sing-box-ut/releases) 上，每次构建一个 prerelease：`<tag>-ut`，同一个 sing-box tag 之后的构建依次为 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序，升级时总会选到最新的那个。所有文件都按 `sing-box_<版本>_<系统>_<架构>.<扩展名>` 命名。
+编译好的文件挂在每个 [release](https://github.com/10ta/sing-box-ut/releases) 上，每次构建一个 prerelease：`<tag>-ut`，同一个 sing-box tag 之后的构建依次为 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序，升级时总会选到最新的那个。所有文件都按 `sing-box_<版本>_<系统>_<架构>.<扩展名>` 命名，只有 Windows 客户端安装包叫 `SFW_<版本>_windows_<架构>.exe`。
 
 | 文件 | 用途 |
 |---|---|
@@ -67,8 +67,11 @@ sing-box version 1.15.0-alpha.17-ut
 | `sing-box_<version>_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何带 glibc 的 Linux：`sing-box` 和 `libcronet.so` 在同一个目录里，免安装 |
 | `sing-box_<version>_windows_amd64.zip`、`…_arm64.zip` | Windows：一个文件夹，里面是 `sing-box.exe` 和 naive 出站需要的 `libcronet.dll`（两者要放在一起） |
 | `sing-box_<version>_android_arm64.apk` | Android：sing-box for Android（SFA），内核换成打过补丁的，适用于 arm64-v8a 设备 |
+| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：sing-box for Windows（SFW，上游的图形客户端）安装包，后台服务是打过补丁的内核 |
 
 Android 应用沿用官方的 application id，所以不能和官方 SFA 同时安装，两者之间切换要先卸载。文件名以 `_throwaway-key` 结尾的 APK 是用一次性密钥签的，不能覆盖升级。
+
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW。不要打开它的检查更新：它提供的官方安装包签名者和已装服务不同，反正会被拒。某个 release 没编出安装包时不会补编，等下一个 release。
 
 ## 🧭 使用
 
@@ -439,9 +442,10 @@ sing-box-lx 每个 sing-box 小版本一个分支（目前是 `lx-1.15`）。sin
 | `ANDROID_KEYSTORE_BASE64` | ❌ | APK 签名用的 keystore 的 Base64。不设的话每次运行用一次性密钥 |
 | `ANDROID_KEYSTORE_PASS` | 配了 keystore 就必填 | keystore 密码 |
 | `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS` | ❌ | 密钥别名（默认取 keystore 里的第一个密钥）和密钥密码（默认同 keystore 密码） |
+| `WINDOWS_SIGNING_P12_BASE64`、`WINDOWS_SIGNING_P12_PASS` | ❌ | Windows 客户端签名用的 PKCS#12 证书的 Base64 和密码。不设的话每次运行用一次性自签名证书 |
 | `TG_BOT_TOKEN`、`TG_CHAT_ID` | ❌ | 每次构建后发 Telegram 汇总，成功失败都发 |
 
-`scripts/make-keystore.sh` 用 openssl 生成 keystore，并打印要保存的两个值。keystore 要留好：丢了的话，以后的 APK 无法覆盖升级已安装的版本。
+`scripts/make-keystore.sh` 用 openssl 生成 keystore，并打印要保存的两个值。keystore 要留好：丢了的话，以后的 APK 无法覆盖升级已安装的版本。`scripts/make-windows-cert.sh` 同样生成 Windows 证书（自签名即可，客户端只要求应用和它的服务是同一个签名者）。
 
 仓库 60 天没有活动时，GitHub 会停用定时 workflow，需要到 Actions 页面重新启用。
 
@@ -469,6 +473,7 @@ flowchart LR
 ├── lx.ref                    # the sing-box-lx commit the build copies files from
 ├── lx-files.txt              # which sing-box-lx files are copied
 ├── android-client.ref        # Android client commits no longer on its dev branch
+├── desktop-client.ref        # the same for the Windows client (SFW)
 ├── patches/
 │   ├── BASE                           # the upstream tag and lx commit the patches were generated on
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
@@ -483,7 +488,9 @@ flowchart LR
 │   ├── fetch-cronet.sh       # downloads the library the naive outbound needs
 │   ├── package-deb.sh        # packs a .deb
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
+│   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
+│   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?
@@ -516,7 +523,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - 暂时不支持 Vision flow；QUIC 只能选拥塞控制，不能调窗口，见[配置](#-配置)。
 - WARP 模式只支持 HTTP/3，HTTP/2 还没做。只对照 usque 和 Xray 的做法搭了本地模拟的 Cloudflare 边缘来测，还没对 Cloudflare 测过。据 [XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)，Cloudflare 能区分第三方 MASQUE 客户端和官方客户端，这个实现大概也一样。
 - Linux 和 Windows 的构建带上游的全部功能，包括 naive 出站。自己手动编出的二进制要启动 naive 出站，需要把 `libcronet.so` 放在它旁边、`LD_LIBRARY_PATH` 里或 `/usr/lib` 下（`scripts/fetch-cronet.sh work linux amd64 .`）。
-- 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建。
+- 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 
 ## 🔀 上游与差异

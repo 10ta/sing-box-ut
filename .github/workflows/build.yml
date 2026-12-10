@@ -11,11 +11,15 @@
 # Release files are all named sing-box_<version>_<os>_<arch>.<ext>: "_" only
 # separates fields (the version itself contains "-"), and it is the Debian
 # convention for .deb files, so official and -ut .deb names have one shape.
+# The Windows client installer is SFW_<version>_windows_<arch>.exe: same
+# fields, another product name, so it is never taken for the CLI.
 #
 # Jobs: resolve, test, binaries (Linux .deb/.tar.gz, Windows .zip), interop
-# (against Xray), android (APK), promote, release, report (a GitHub issue with
-# the failure details), notify (Telegram).
-# Core checks = test + binaries + interop. Android never blocks a release.
+# (against Xray), android (APK), windows-client-source + windows-client (SFW
+# installer), promote, release, report (a GitHub issue with the failure
+# details), notify (Telegram).
+# Core checks = test + binaries + interop. Android and the Windows client never
+# block a release.
 name: build
 
 on:
@@ -28,6 +32,7 @@ on:
       - test/**
       - lx-files.txt
       - android-client.ref
+      - desktop-client.ref
       - lx.ref
       - upstream.ref
       - .github/workflows/build.yml
@@ -413,6 +418,141 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # SFW, upstream's Windows client (SagerNet/sing-box-for-desktop): Electron
+  # app + Rust module + the daemon, which the client builds from this tree with
+  # cmd/internal/build_boxdd, so the daemon carries our patches. The tree is
+  # prepared on Linux (prepare.sh needs bash and python3) and built on Windows
+  # (NSIS, MSVC), like upstream's build_windows_client job.
+  windows-client-source:
+    name: Windows client source
+    needs: resolve
+    if: needs.resolve.outputs.mode != 'apk'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      go: ${{ steps.go.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - name: Prepare source
+        env:
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
+          LX_REF: ${{ needs.resolve.outputs.lx_ref }}
+        run: scripts/prepare.sh work
+      - name: Fetch the desktop client
+        run: scripts/desktop-client.sh work
+      - name: Go version
+        id: go
+        run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
+      - name: Add the XHTTP tag and pack the tree
+        run: |
+          set -euo pipefail
+          # build_boxdd reads its tags from this file (DEFAULT_BUILD_TAGS_OTHERS for 386, not built).
+          f=work/release/DEFAULT_BUILD_TAGS_WINDOWS
+          printf '%s,with_xhttp\n' "$(tr -d '[:space:]' < "$f")" > "$f.new" && mv "$f.new" "$f"
+          cat "$f"
+          # A tarball keeps .git (build_boxdd and the client read versions from git).
+          tar -czf sfw-source.tar.gz work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-client-source
+          path: sfw-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  windows-client:
+    name: Windows client ${{ matrix.arch }}
+    needs: [resolve, windows-client-source]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, desktop_arch: x64, rust_target: x86_64-pc-windows-msvc }
+          - { arch: arm64, desktop_arch: arm64, rust_target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-client-source
+      - name: Unpack the source
+        run: tar -xzf sfw-source.tar.gz && rm sfw-source.tar.gz
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ needs.windows-client-source.outputs.go }}
+          cache-dependency-path: work/go.sum
+      - name: Rust toolchain
+        working-directory: work/clients/desktop
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --target "${{ matrix.rust_target }}"
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: work/clients/desktop/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: work/clients/desktop/package.json
+          cache: pnpm
+          cache-dependency-path: |
+            work/clients/desktop/pnpm-lock.yaml
+            work/clients/desktop/dashboard/pnpm-lock.yaml
+      - name: Signing certificate
+        id: signing
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_P12_BASE64: ${{ secrets.WINDOWS_SIGNING_P12_BASE64 }}
+          WINDOWS_SIGNING_P12_PASS: ${{ secrets.WINDOWS_SIGNING_P12_PASS }}
+        run: |
+          # The client refuses to package unsigned. Its daemon accepts a
+          # self-signed signer as long as the app and the daemon share it.
+          $path = Join-Path $env:RUNNER_TEMP "windows-signing.p12"
+          if ($env:WINDOWS_SIGNING_P12_BASE64) {
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_SIGNING_P12_BASE64))
+            $password = "$env:WINDOWS_SIGNING_P12_PASS"
+            "signed=release" >> $env:GITHUB_OUTPUT
+          } else {
+            # No certificate configured: a throwaway self-signed one, new every run.
+            $password = "throwaway"
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=sing-box-ut throwaway" `
+              -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(30)
+            Export-PfxCertificate -Cert $cert -FilePath $path `
+              -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+            "signed=throwaway" >> $env:GITHUB_OUTPUT
+            Write-Output "::warning::WINDOWS_SIGNING_P12_BASE64 is not set: the Windows client is signed with a throwaway self-signed certificate"
+          }
+          @{ windows = @{ certificateFile = $path; certificatePassword = $password } } |
+            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8NoBOM work/clients/desktop/signing.local.json
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm -C work/clients/desktop install
+          pnpm -C work/clients/desktop package:win -- ${{ matrix.desktop_arch }}
+          shopt -s nullglob
+          files=(work/clients/desktop/release/SFW-*.exe)
+          if [ ${#files[@]} -ne 1 ]; then
+            echo "::error::expected 1 Windows installer for ${{ matrix.desktop_arch }}, found ${#files[@]}"
+            ls -la work/clients/desktop/release || true
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${files[0]}" "dist/SFW_${VERSION}_windows_${{ matrix.arch }}.exe"
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-client-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
   promote:
     name: Promote to main
     needs: [resolve, test, binaries, interop]
@@ -453,8 +593,8 @@ jobs:
 
   release:
     name: Publish prerelease
-    needs: [resolve, test, binaries, interop, android, promote]
-    # Android may fail without blocking the other artifacts.
+    needs: [resolve, test, binaries, interop, android, windows-client, promote]
+    # Android and the Windows client may fail without blocking the other artifacts.
     if: >-
       always() && needs.resolve.outputs.publish == 'true' && (
         (needs.resolve.outputs.mode == 'release'
@@ -483,6 +623,7 @@ jobs:
           SUBJECT: ${{ needs.resolve.outputs.subject }}
           BODY: ${{ needs.resolve.outputs.body }}
           ANDROID: ${{ needs.android.result }}
+          WINDOWS_CLIENT: ${{ needs.windows-client.result }}
         run: |
           set -euo pipefail
           ls -la dist
@@ -500,6 +641,12 @@ jobs:
               echo "Android APK: included."
             else
               echo "Android APK: not built in this run (usually the Android client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
+            fi
+            echo
+            if [ "$WINDOWS_CLIENT" = success ]; then
+              echo "Windows client (SFW, \`SFW_*.exe\`): included. Its daemon is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
+            else
+              echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). It is not backfilled; the next release tries again."
             fi
           } > notes.md
           gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
@@ -552,7 +699,7 @@ jobs:
 
   notify:
     name: Notify
-    needs: [resolve, test, binaries, interop, android, promote, release, report]
+    needs: [resolve, test, binaries, interop, android, windows-client, promote, release, report]
     # An APK backfill only reports when it worked; everything else always reports.
     if: >-
       always() && (
@@ -582,6 +729,7 @@ jobs:
           R_BINARIES: ${{ needs.binaries.result }}
           R_INTEROP: ${{ needs.interop.result }}
           R_ANDROID: ${{ needs.android.result }}
+          R_WINDOWS_CLIENT: ${{ needs.windows-client.result }}
           R_PROMOTE: ${{ needs.promote.result }}
           R_RELEASE: ${{ needs.release.result }}
         run: scripts/notify-telegram.sh

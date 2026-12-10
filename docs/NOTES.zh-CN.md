@@ -192,3 +192,11 @@
 - **改动**：`0004` 的上下文跟上新写法；`overlay/transport/http/client_h3_ut.go` 里的 `qtls.DialEarly` 补上 `nil`（和上游一样不用 codec；WARP 自建 `quic.Transport` 的那条路径不受影响）。`patches/BASE` 的上游改成 alpha.17。`0001` 碰到的五个上游文件在 alpha.14→17 之间没变，lx 也没变，`0002`、`0003` 不用动。Go 仍是 1.27.4。
 - Android 客户端的 dev 分支又被重写了（alpha.14–16 的 `Bump version` 提交都没了），alpha.17 的 `c9ca21f` 已记进 `android-client.ref`。
 - **之后在这台机器上不再编译、不再跑测试**（机器太弱：构建把 1.1 GB 的 /tmp 塞满）。在本地打补丁、vet 和单元测试（含 WARP 端到端）在 /tmp 满之前已经通过；构建、互通测试、示例检查、APK 都交给 CI。
+
+## 2026-12-10：发布里加上 SFW（上游的 Windows 图形客户端）
+- **需求**：release 里除了命令行 zip，再带上上游的 SFW 安装包，内核换成我们的。
+- **上游怎么编**：SFW 是子模块 `clients/desktop`（SagerNet/sing-box-for-desktop：Electron + Rust 模块 + 后台服务 boxdd）。`pnpm package:win` 在 `clients/desktop` 的 `../..`（也就是 sing-box 源码树）里跑 `go run ./cmd/internal/build_boxdd`，标签读 `release/DEFAULT_BUILD_TAGS_WINDOWS`。所以把我们准备好的树放进去编，服务就带上我们的补丁；只需在那个标签文件末尾加 `with_xhttp`。
+- **客户端版本**：和 Android 一样，tag 钉的提交只适用于稳定版（alpha.17 钉的是 `Bump version 1.14.8`），alpha 要用 dev 分支上的 `Bump version <版本>`（alpha.17 是 `b4cfebe`，它的 version.json 写着 1.15.0-alpha.17 和 go1.27.4）。新增 `scripts/desktop-client.sh` 和 `desktop-client.ref`，规则照抄 `android-client.sh`。
+- **签名**：客户端不签名就不打包。服务端（`experimental/boxdd/authenticode_windows.go`）接受不受信任的签名者，条件是自签名、在有效期内、带代码签名用途，并要求应用、服务、更新安装包是同一个签名者。所以每次运行生成一次性自签名证书就能用；想让各版本签名者一致，用 `scripts/make-windows-cert.sh` 生成证书放进 secrets。副作用（正好是想要的）：应用内更新提供的官方安装包签名者不同，会被拒，不会被官方版覆盖。
+- **CI 结构**：`windows-client-source` 在 Linux 上跑 `prepare.sh`（要 bash 和 python3）和 `desktop-client.sh`，把整棵树连 `.git` 打成 tar 包（版本号来自 git）；`windows-client` 在 windows-latest 上照上游 `build_windows_client` 编 x64、arm64。不阻塞发布，失败不补编，`apk` 模式不跑。文件名 `SFW_<版本>_windows_<架构>.exe`：字段格式不变，换个产品名，免得和命令行版混淆。
+- **未验证**：Windows 任务本身（第一次 CI 运行才知道）和安装包在真机上的表现。应用和服务的版本号是上游的（`1.15.0-alpha.17`），不是 `-ut.N`。
