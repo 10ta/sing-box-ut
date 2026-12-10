@@ -412,7 +412,7 @@ Point the `api` service at the `dashboard-pages` branch, which every release upd
 ]
 ```
 
-Then open `http://<host>:9010/dashboard/`. For a fixed version, use a release's `sing-box-dashboard_<version>.zip` instead. The dashboard is built from the commit that the Windows client of the same sing-box version bundles, so its API matches the core; SFW carries the same changes.
+Then open `http://<host>:9010/dashboard/`. The core must be this repository's build (the sidebar shows the core's version): an official core keeps the old files until `update_interval` has passed after a URL change, and ignores the test URL. To get the new dashboard at once on any core, stop sing-box, delete the `path` directory and start it again. For a fixed version, use a release's `sing-box-dashboard_<version>.zip` instead. The dashboard is built from the commit that the Windows client of the same sing-box version bundles, so its API matches the core; SFW carries the same changes.
 
 ### Xray settings without a counterpart
 
@@ -514,7 +514,8 @@ flowchart LR
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
-│   └── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   ├── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── scripts/
@@ -526,6 +527,7 @@ flowchart LR
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
+│   ├── desktop-csp.sh        # lets the Windows client show the dashboard's background images
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version

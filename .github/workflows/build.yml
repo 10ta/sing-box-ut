@@ -470,6 +470,10 @@ jobs:
         # release made before dashboard/ existed keeps upstream's dashboard.
         if: hashFiles('scripts/dashboard.sh') != ''
         run: scripts/dashboard.sh work/clients/desktop/dashboard
+      - name: Allow the dashboard's background images
+        # The client's CSP allows images only from 'self' and data:.
+        if: hashFiles('scripts/desktop-csp.sh') != ''
+        run: scripts/desktop-csp.sh work/clients/desktop
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
@@ -798,6 +802,21 @@ jobs:
             --jq ".[] | select(.title == \"$TITLE\") | .number" |
           while read -r number; do
             gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Passed and released as $TAG."
+          done
+      - name: Close failure issues of earlier main commits
+        # A failed build of main opens "构建失败：<commit> <subject>"; once main
+        # builds and releases again, every such issue is settled.
+        if: needs.resolve.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
+          TARGET: ${{ needs.promote.outputs.sha || needs.resolve.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update --state open --limit 100 --json number,title \
+            --jq '.[] | select(.title | startswith("构建失败：")) | .number' |
+          while read -r number; do
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "main builds again: released as $TAG from ${TARGET:0:7}."
           done
 
   report:

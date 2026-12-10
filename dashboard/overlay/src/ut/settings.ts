@@ -1,9 +1,8 @@
-// ut: settings of the sing-box-ut additions (test URL, background), kept with
-// the dashboard's own preferences (src/lib/storage.ts: localStorage in a
-// browser, the host's store in the desktop client).
+// ut: settings of the sing-box-ut additions (test URL, background), in
+// localStorage under the dashboard's own prefix. Not through src/lib/storage.ts:
+// in the desktop client that goes to the host's store, which accepts only the
+// preference names it knows ("unknown renderer preference").
 import { useSyncExternalStore } from "react";
-
-import { loadStoredString, removeStoredValue, saveStoredString, watchStoredValues } from "../lib/storage";
 
 export const DEFAULT_TEST_URL = "https://cp.cloudflare.com";
 // Sent with every URL test; the kernel reads it in daemon/urltest_ut.go.
@@ -31,16 +30,26 @@ export const CARD_OPACITY: RangeSetting = { key: KEYS.cardOpacity, min: 0, max: 
 export const BLUR: RangeSetting = { key: KEYS.blur, min: 0, max: 40, step: 1, fallback: 0 };
 export const MASK: RangeSetting = { key: KEYS.mask, min: 0, max: 90, step: 5, fallback: 0 };
 
-// watchStoredValues only reports changes made elsewhere (another tab, the
-// desktop host); writes from this page notify through here.
+const STORAGE_PREFIX = "sing-box-dashboard.";
+
+function loadStoredString(key: string): string | null {
+  try {
+    return localStorage.getItem(STORAGE_PREFIX + key);
+  } catch {
+    return null;
+  }
+}
+
+// The "storage" event only reports changes made in another tab; writes from
+// this page notify through here.
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  const unwatch = watchStoredValues(listener);
+  window.addEventListener("storage", listener);
   return () => {
     listeners.delete(listener);
-    unwatch();
+    window.removeEventListener("storage", listener);
   };
 }
 
@@ -51,12 +60,15 @@ function notify() {
 }
 
 export function saveSetting(key: string, value: string | null) {
-  if (value === null || value === "") {
-    removeStoredValue(key);
-  } else {
-    saveStoredString(key, value);
+  try {
+    if (value === null || value === "") {
+      localStorage.removeItem(STORAGE_PREFIX + key);
+    } else {
+      localStorage.setItem(STORAGE_PREFIX + key, value);
+    }
+  } finally {
+    notify();
   }
-  notify();
 }
 
 export function useSetting(key: string): string {

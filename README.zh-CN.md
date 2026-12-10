@@ -412,7 +412,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 ]
 ```
 
-然后打开 `http://<主机>:9010/dashboard/`。想固定版本，就改用某个 release 里的 `sing-box-dashboard_<版本>.zip`。面板取自同一 sing-box 版本的 Windows 客户端所带的那个提交，所以它的 API 和内核一致；SFW 里也有同样的改动。
+然后打开 `http://<主机>:9010/dashboard/`。内核必须是本仓库的构建（侧栏显示的是内核的版本）：官方内核换了 URL 之后，要等 `update_interval` 过完才会换掉旧文件，而且不认测速地址。不管哪个内核，想马上换成新面板：停掉 sing-box，删掉 `path` 目录，再启动。想固定版本，就改用某个 release 里的 `sing-box-dashboard_<版本>.zip`。面板取自同一 sing-box 版本的 Windows 客户端所带的那个提交，所以它的 API 和内核一致；SFW 里也有同样的改动。
 
 ### 没有对应项的 Xray 设置
 
@@ -514,7 +514,8 @@ flowchart LR
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
-│   └── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   ├── 0005-urltest-url.patch         # URL tests take the dashboard's test URL
+│   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── scripts/
@@ -526,6 +527,7 @@ flowchart LR
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
+│   ├── desktop-csp.sh        # lets the Windows client show the dashboard's background images
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version

@@ -1,0 +1,27 @@
+diff --git a/service/api/dashboard.go b/service/api/dashboard.go
+index 0f98171..69efb6d 100644
+--- a/service/api/dashboard.go
++++ b/service/api/dashboard.go
+@@ -147,6 +147,10 @@ func (d *dashboard) loadState() dashboardStatus {
+ 		return dashboardUserProvided
+ 	}
+ 	d.lastEtag = strings.TrimSpace(string(etagBytes))
++	if dashboardURLChangedUT(d.ctx, d.path, d.url) { // ut: files of another download_url: update now, without If-None-Match
++		d.lastEtag = ""         // ut:
++		return dashboardManaged // ut: lastUpdated stays zero
++	} // ut:
+ 	info, err := filemanager.Stat(d.ctx, etagPath)
+ 	if err == nil {
+ 		d.lastUpdated = info.ModTime()
+@@ -254,6 +258,11 @@ func (d *dashboard) extract(body io.Reader, etag string) error {
+ 		filemanager.RemoveAll(d.ctx, tempDir)
+ 		return err
+ 	}
++	err = writeDashboardURLUT(d.ctx, tempDir, d.url) // ut: for loadState
++	if err != nil {                                  // ut:
++		filemanager.RemoveAll(d.ctx, tempDir) // ut:
++		return err                            // ut:
++	} // ut:
+ 	err = filemanager.RemoveAll(d.ctx, d.path)
+ 	if err != nil {
+ 		return err

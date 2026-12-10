@@ -216,3 +216,9 @@
 - **补编**：每日更新原来只给最新 release 补 APK。现在缺 APK 或缺 SFW 都补：`build.yml` 的模式 `apk` 改名 `backfill`，新输入 `backfill` 写要补的东西（`apk`、`sfw`），`android` 和 `windows-client-source` 按它决定跑不跑；补上后在 release 说明末尾追加"Added later"。只有该 release 的提交里有 `scripts/desktop-client.sh` 才补 SFW（更早的 release 没有构建它的脚本）。
 - **版本号**：用户装上 SFW 后，侧栏和 Core → Version 都显示 `1.15.0-alpha.17`。侧栏是应用版本，来自 `clients/desktop/version.json`；Core 是服务的 `C.Version`，`build_boxdd` 用 `git describe --tags` 取（Android 的 libbox 也一样，所以 SFA 的内核版本号也是上游的）。新增 `scripts/set-version.sh`：在拉完客户端之后，把 HEAD 上的 tag 换成 `v<release 版本>`（上游 tag 是轻量 tag，两个轻量 tag 同指一个提交时 describe 选哪个不可靠，所以删掉而不是并存），并改 `version.json`。客户端只检查"运行中的服务"和"安装包自带的服务"版本一致，两者都是我们的，不受影响；`1.15.0-alpha.17-ut.7` 是合法 semver，命令行版一直用这个格式。
 - **补编构建的是 release 当时的提交**，那时可能还没有 `set-version.sh`，所以这一步用 `hashFiles` 判断有才跑。
+
+## 2026-12-11：面板第一次实测的问题（ut.4）
+- **SFW 里保存设置报 “unknown renderer preference”**：上游的 `src/lib/storage.ts` 在 SFW 里把偏好交给主进程，主进程（`src/main/preferences.ts`）只认它列出的那几个名字。面板自己的 `ut.*` 设置改为直接存 localStorage（前缀和上游在浏览器里用的一样，网页版已有的设置不丢）。
+- **SFW 里背景图加载失败**：SFW 页面的 CSP 是 `img-src 'self' data:`，挡掉了远程图片和本地文件的 `blob:` 地址。SFW 是我们自己编的，`scripts/desktop-csp.sh` 把 img-src 放宽到 `blob: http: https:`（只放宽图片；`connect-src` 本来就允许 http/https）。上游那一行改了，脚本会直接失败，不会悄悄跳过。
+- **网页版没有新功能、版本号不对**：服务器上的文件和上游 gh-pages 的完全一样（`index-CvdWH0XG.js`），`dashboard-pages` 分支本身没问题（`index-Cw3Gbn9Y.js`）。侧栏显示的是内核的版本：那台机器跑的还是旧的 `1.15.0-alpha.17-ut`。另外上游内核不看 `download_url` 有没有变：启动时把 `.etag` 的修改时间当成上次更新时间，要等 `update_interval`（默认 1 天）过完才重新下载。`0006` 让内核记下文件来自哪个 URL（`.download-url`），URL 一变就立刻重新下载（不带旧的 ETag）。
+- **issue 没自动关**：push 到 main 构建失败开的是 `构建失败：<提交>` issue，原来只有候选更新的 `自动更新失败：` 会被关掉。现在 release 模式发布成功后，会把所有还开着的 `构建失败：` issue 关掉。
