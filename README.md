@@ -88,7 +88,7 @@ Upstream's macOS client (SFM) needs macOS 13 and lacks these patches. The macOS 
 
 The service runs as root (TUN needs it), starts at boot and restarts when it exits. Every hour it checks what `settings.conf` says is due: the config from `CONFIG_URL` (every 12 h by default: `sing-box check`, replaced only if it changed, then reloaded), and a newer release of this repository (every 24 h: checked with the current config by the new binary before it is installed, rolled back if the service does not come up). `管理.command` (Manage) shows the state, starts, stops, updates now, shows the logs and opens the dashboard; `卸载.command` (Uninstall) removes the service. Everything, logs, backups and downloads included, stays in the folder; only the two launchd plists go to `/Library/LaunchDaemons`.
 
-The binary runs on macOS 12 and later. The naive outbound loads `libcronet.dylib` from the folder, which needs macOS 13 (current Chromium): on macOS 12 a config with a naive outbound does not work. Since the service runs as root from a folder you own, whatever can change that folder can run code as root.
+The binary runs on macOS 12 and later. The naive outbound loads `libcronet.dylib` from the folder, which needs macOS 13 (current Chromium): on macOS 12 a config with a naive outbound does not work. The USB/IP service (`with_usbip`) is left out, as in upstream's own build for older macOS: it needs macOS 15 APIs. Since the service runs as root from a folder you own, whatever can change that folder can run code as root.
 
 ## 🧭 Usage
 
@@ -585,7 +585,7 @@ All six test packages report `ok`. To change the download, `quic_params` or WARP
 
 - No Vision flow for now. QUIC offers a choice of congestion control but no window settings, see [Configuration](#-configuration).
 - WARP mode: HTTP/3 only, no HTTP/2 yet. Tested against a local stand-in for Cloudflare's edge built from what usque and Xray do, not yet against Cloudflare. According to [XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50), Cloudflare can tell third-party MASQUE clients from its own; expect the same of this one.
-- The Linux, Windows and macOS builds carry upstream's full feature set, naive outbound included (on macOS 13 and later). A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
+- The Linux, Windows and macOS builds carry upstream's full feature set, naive outbound included (on macOS 13 and later); the macOS build lacks USB/IP, which needs macOS 15. A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
 - The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW), the macOS package on a real Mac (CI installs, updates and rolls it back on a macOS runner).
 - Client only. sing-box-lx has no XHTTP server.
 - The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.

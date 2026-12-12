@@ -668,7 +668,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -f work/.github/setup_go_for_macos1013.sh ] || { echo "::error::upstream no longer has .github/setup_go_for_macos1013.sh; see its build_darwin job"; exit 1; }
-          bash work/.github/setup_go_for_macos1013.sh
+          scripts/ci-run.sh "Go for older macOS" bash work/.github/setup_go_for_macos1013.sh
           echo "PATH=$HOME/go/go_osx/bin:$PATH" >> "$GITHUB_ENV"
           echo "GOROOT=$HOME/go/go_osx" >> "$GITHUB_ENV"
         env:
@@ -681,8 +681,9 @@ jobs:
         run: |
           set -euo pipefail
           go version
-          scripts/build.sh work bin/sing-box "$VERSION"
-          scripts/make-cronet-dylib.sh work "$GOARCH" bin/libcronet.dylib
+          # ci-run.sh: a failure's last lines also go into a public annotation.
+          scripts/ci-run.sh "build sing-box" scripts/build.sh work bin/sing-box "$VERSION"
+          scripts/ci-run.sh "link libcronet.dylib" scripts/make-cronet-dylib.sh work "$GOARCH" bin/libcronet.dylib
       - name: Minimum macOS version
         run: |
           set -euo pipefail
@@ -695,17 +696,17 @@ jobs:
         # amd64 runs under Rosetta on the arm64 runner.
         run: |
           set -euo pipefail
-          bin/sing-box version
-          python3 test/check-examples.py bin/sing-box
-          test/naive-start.sh bin/sing-box bin/libcronet.dylib
+          scripts/ci-run.sh "sing-box version" bin/sing-box version
+          scripts/ci-run.sh "examples" python3 test/check-examples.py bin/sing-box
+          scripts/ci-run.sh "naive start" test/naive-start.sh bin/sing-box bin/libcronet.dylib
       - name: Package
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
-        run: scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz"
+        run: scripts/ci-run.sh "package" scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz"
       - name: Install, update and roll back
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
-        run: test/macos-smoke.sh "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
+        run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-darwin-${{ matrix.arch }}

@@ -270,3 +270,4 @@
 - **macOS 12 的工具限制**：bash 3.2、BSD 工具，没有 jq 和 python3，plutil 不接受 JSON 里的 null，所以 release 列表用 `osascript -l JavaScript` 解析。
 - **取舍**：目录归用户、服务是 root，能改目录的程序就能以 root 执行（个人电脑可接受）；`.command` 没签名，第一次要右键打开；只支持完整的 sing-box JSON 订阅。
 - 本机只做了 bash -n、shellcheck、假文件打包、YAML 解析。macOS 上的一切（打补丁的 Go、amd64 交叉编译、dylib 链接、Rosetta、sudo 下的 JXA、launchd）等第一次 CI；`test/macos-smoke.sh` 在 runner 上做安装、经代理请求、订阅更新和重载、坏配置拒绝、本体更新、不兼容本体拒绝、回滚、卸载。
+- **第一次 CI（run 49001955445）**：两个 macOS 构建都在 Build 步骤失败（131 秒，已经过了下载依赖）。日志 API 要仓库管理员权限，读不到。推断的原因：sing-usbip 的 macOS 部分用了 `IOUSBHostControllerInterface`（macOS 15 的 API），部署目标 12.0 时 clang 会拒绝；上游的旧版 macOS 构建也正是因此去掉了 `with_usbip`。所以 macOS 构建去掉 USB/IP（在 12 上本来也用不了）。同时：dylib 不再用 `-all_load` 拉进整个 Chromium 归档，改为只导出 cronet-go 的 purego 加载器要的符号（从它的 `loader_unix.go` 读出，用 `-u` 拉进，逐个检查）；新增 `scripts/ci-run.sh`，失败时把最后 60 行写进公开可读的 annotation，下次不用管理员权限也能看到错误。

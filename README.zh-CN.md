@@ -88,7 +88,7 @@ Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（�
 
 服务以 root 运行（TUN 需要），开机自启，退出后自动拉起。每小时按 `settings.conf` 看哪些更新到期了：`CONFIG_URL` 的配置（默认每 12 小时：`sing-box check` 通过、内容有变化才替换，然后重新加载），以及本仓库的新 release（每 24 小时：先用新本体检查当前配置再安装，服务起不来就回滚）。`管理.command` 查看状态、启动、停止、立即更新、看日志、打开面板；`卸载.command` 删除服务。所有文件（包括日志、备份和下载）都在这个文件夹里，只有两个 launchd plist 放在 `/Library/LaunchDaemons`。
 
-本体支持 macOS 12 及以上。naive 出站要加载文件夹里的 `libcronet.dylib`，它需要 macOS 13（当前的 Chromium）：在 macOS 12 上，带 naive 出站的配置用不了。服务以 root 身份运行用户自己的文件夹里的程序，所以能改动这个文件夹的程序就能以 root 执行代码。
+本体支持 macOS 12 及以上。naive 出站要加载文件夹里的 `libcronet.dylib`，它需要 macOS 13（当前的 Chromium）：在 macOS 12 上，带 naive 出站的配置用不了。USB/IP 服务（`with_usbip`）没有编进去，和上游给旧版 macOS 的构建一样：它需要 macOS 15 的 API。服务以 root 身份运行用户自己的文件夹里的程序，所以能改动这个文件夹的程序就能以 root 执行代码。
 
 ## 🧭 使用
 
@@ -585,7 +585,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 
 - 暂时不支持 Vision flow；QUIC 只能选拥塞控制，不能调窗口，见[配置](#-配置)。
 - WARP 模式只支持 HTTP/3，HTTP/2 还没做。只对照 usque 和 Xray 的做法搭了本地模拟的 Cloudflare 边缘来测，还没对 Cloudflare 测过。据 [XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)，Cloudflare 能区分第三方 MASQUE 客户端和官方客户端，这个实现大概也一样。
-- Linux、Windows 和 macOS 的构建带上游的全部功能，包括 naive 出站（macOS 要 13 及以上）。自己手动编出的二进制要启动 naive 出站，需要把 `libcronet.so` 放在它旁边、`LD_LIBRARY_PATH` 里或 `/usr/lib` 下（`scripts/fetch-cronet.sh work linux amd64 .`）。
+- Linux、Windows 和 macOS 的构建带上游的全部功能，包括 naive 出站（macOS 要 13 及以上）；macOS 构建没有 USB/IP（需要 macOS 15）。自己手动编出的二进制要启动 naive 出站，需要把 `libcronet.so` 放在它旁边、`LD_LIBRARY_PATH` 里或 `/usr/lib` 下（`scripts/fetch-cronet.sh work linux amd64 .`）。
 - 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）、真实 Mac 上的 macOS 包（CI 在 macOS runner 上做了安装、更新和回滚）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 - 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。

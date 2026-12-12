@@ -27,11 +27,16 @@ case ${GOOS:-$(go env GOOS)} in
   linux) tags="$(cat "$tree/release/DEFAULT_BUILD_TAGS"),with_purego" ;;
   windows) tags=$(cat "$tree/release/DEFAULT_BUILD_TAGS_WINDOWS") ;;
   darwin)
-    tags="$(cat "$tree/release/DEFAULT_BUILD_TAGS"),with_purego"
     # Apple's linker writes the minimum macOS version from this (upstream's
     # legacy macOS build does the same); it needs cgo.
     cgo=1
-    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0} ;;
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0}
+    tags="$(cat "$tree/release/DEFAULT_BUILD_TAGS"),with_purego"
+    # sing-usbip's macOS host uses IOUSBHostControllerInterface (macOS 15),
+    # which clang refuses below that target; upstream's legacy build drops it too.
+    if [ "${MACOSX_DEPLOYMENT_TARGET%%.*}" -lt 15 ]; then
+      tags=$(printf '%s' "$tags" | sed 's/,with_usbip//')
+    fi ;;
   *) tags=$(cat "$tree/release/DEFAULT_BUILD_TAGS_OTHERS") ;;
 esac
 tags="$tags,with_xhttp"
