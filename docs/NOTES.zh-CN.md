@@ -246,3 +246,11 @@
 - **原则 2（上游有的就用上游的）**：方向对，alpha.14 那次已经这么做了（删掉我们自己的保护）。目前上游 alpha.18 没有 WARP、没有 HTTP/3 客户端的拥塞控制、没有 XHTTP，暂时没有可换的。每次升级时检查一遍：上游做了同样的事就删掉我们的。要注意：建立在上游正在重写的代码上并不会更少冲突，alpha 阶段尤其如此；1.15 正式版之后这些文件会稳定很多。
 - **同日，按用户要求做了"只插入、不改上游行"**：`0001` 现在不删上游任何一行：`transport.go` 保留上游的 switch，只在 `default:` 里查 lx 的注册表（只有 xhttp 走它；内置类型本来就是注册表照抄的上游 switch，行为一样，而且以后上游改内置类型时直接跟上游）；`encryption` 字段单独成块放在 `network` 后面，上游的 `UUID`/`Flow`/`Network` 不再被重新对齐。`0004` 只替换 4 处（QUIC 拨号、`OpenTunnel` 的返回、`:protocol`、ADDRESS_REQUEST），其余全是插入：`AdditionalSettings` 和 `ut` 由 overlay 的 `newHTTP3ClientUT` 在上游构造函数之后设置（`init` 里多一行让 `NewHTTP3Client` 指向它），Extended CONNECT 的跳过、`quicConn` 都改成在上游语句后插一行，所有新加的字段和字面量键都用空行隔开。唯一能看到的差别是 JSON 输出里字段的顺序。验证：重新 `prepare.sh` 得到的树和改好的树完全一样，alpha.17 和 alpha.18 都不需要三方合并；gofmt。没有在本机编译，等 CI。
 - **同日，修正 update.yml 的一个错误**：Decide 的条件原来是 `steps.gate.outputs.open != '0'`。手动和每日运行时 Gate 被跳过，输出是 null，GitHub 比较时把 null 和 `'0'` 都转成数字 0，于是 Decide 也被跳过，什么都没做（用户手动跑的 update 48926724475 没去试 alpha.18）。改为 `github.event_name != 'workflow_run' || …`。
+
+## 2026-12-12：Android 应用的检查更新改查本仓库
+- **问题**：SFA 的检查更新（设置页、启动时提示、后台 `UpdateWorker` 自动更新）都调用 `app/src/github/.../GitHubUpdateChecker.kt`，写死查 `SagerNet/sing-box` 的 release。官方 APK 签名不同，装不上我们的，所以这个功能对 ut 版完全没用。
+- **做法**：`android/overlay/` 里放一份替换的 `GitHubUpdateChecker.kt`（公开接口和上游一样：`checkUpdate(track, githubToken)`），`scripts/android-update.sh` 在 android 任务里拷进客户端，并把 `@UT_REPOSITORY@` 换成 `$GITHUB_REPOSITORY`（fork 也能用）。上游的签名行不见了就失败，免得静默失效。整文件替换而不是补丁：要改的是这个文件的全部逻辑。
+- **版本判断用版本号码，不用 tag**：`Libbox.compareSemver`（`badversion.Parse`）按 `-` 拆分只看第二段，`1.15.0-alpha.17-ut.3` 被当成 alpha.17，ut.2 和 ut.3 相等；而且应用缓存和"已提示过"都按 `versionCode` 判断（`info.versionCode <= BuildConfig.VERSION_CODE` 就丢弃）。所以 APK 的 `VERSION_CODE` 改为 上游的 × 100 + N（`-ut` 算 1，N 必须 < 100），release 里多一个 `sing-box_<版本>_android_arm64.json`（`{"version_code": N}`，和上游 `SFA-version-metadata.json` 同内容，名字按本仓库的命名规则）。一次性密钥签的 APK 不发这个文件，检查也只认 `_android_arm64.apk` 结尾（跳过 `_throwaway-key`）。
+- **通道**：ut 的 release 全是 prerelease，`releases/latest` 一个都拿不到，所以不管设置里选稳定还是测试通道，都查最新 10 个 release，取第一个有 APK 和 json 的。
+- 补编旧 release 用的是那个 release 的提交，没有 `android-update.sh`，保持原样（版本号码不变）。之前发布的 APK 还在查官方，需要手动更新一次。
+- 没有在本机编译（Kotlin），等 CI：android 任务的编译，以及装上下一个版本后应用能不能看到再下一个版本。

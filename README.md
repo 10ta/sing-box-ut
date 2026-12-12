@@ -73,6 +73,8 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 
 The Android app keeps the official application id, so it cannot be installed next to the official SFA, and switching between the two needs an uninstall first. An APK whose name ends in `_throwaway-key` was signed with a one-off key and cannot be updated in place.
 
+The app's update check (**Settings → App → Check for updates**, and **Auto update** for a silent install through Shizuku or root) asks this repository's releases, not the official ones, whatever the track setting says; keep the update source on GitHub (F-Droid offers the official APK, which does not install over this one). It reads `sing-box_<version>_android_arm64.json` (the version code: upstream's × 100 + N of `-ut.N`), so every `-ut` build counts as newer. An APK from an earlier release (up to `v1.15.0-alpha.18-ut`; it still asks the official releases) has to be updated by hand once.
+
 The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer gets it from the daily update once the desktop client has caught up.
 
 ## 🧭 Usage
@@ -519,12 +521,14 @@ flowchart LR
 │   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
+├── android/overlay/          # files copied over the Android client (its update check)
 ├── scripts/
 │   ├── prepare.sh            # assembles the source tree
 │   ├── lx-files.py           # applies lx-files.txt to a list of lx paths
 │   ├── build.sh              # compiles sing-box from it
 │   ├── fetch-cronet.sh       # downloads the library the naive outbound needs
 │   ├── package-deb.sh        # packs a .deb
+│   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule

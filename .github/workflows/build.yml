@@ -29,6 +29,7 @@ on:
       - patches/**
       - overlay/**
       - dashboard/**
+      - android/**
       - scripts/**
       - test/**
       - lx-files.txt
@@ -352,6 +353,10 @@ jobs:
         run: scripts/prepare.sh work
       - name: Fetch the Android client
         run: scripts/android-client.sh work
+      - name: Update check from this repository
+        # Absent in releases older than the script (a backfill builds the release's commit).
+        if: hashFiles('scripts/android-update.sh') != ''
+        run: scripts/android-update.sh work/clients/android "$GITHUB_REPOSITORY"
       - name: Release version
         # libbox takes the core version SFA shows from git describe. Absent in
         # releases older than the script (a backfill builds the release's commit).
@@ -423,12 +428,29 @@ jobs:
         run: |
           set -euo pipefail
           sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$VERSION/" version.properties
+          # Version code = upstream's × 100 + N of -ut.N (-ut is 1): Android refuses
+          # an update whose code is not higher, and every -ut build of one tag
+          # would otherwise carry upstream's code. Only with the update check
+          # (android-update.sh), so a backfill of an older release keeps its scheme.
+          if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ]; then
+            upstream_code=$(sed -n 's/^VERSION_CODE=//p' version.properties)
+            n=${VERSION##*-ut}; n=${n#.}; n=${n:-1}
+            case "$n" in *[!0-9]*) echo "::error::cannot read N from $VERSION"; exit 1 ;; esac
+            [ "$n" -lt 100 ] || { echo "::error::-ut.$n does not fit the version code (N < 100)"; exit 1; }
+            code=$((upstream_code * 100 + n))
+            sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$code/" version.properties
+          fi
           cat version.properties
           ./gradlew --no-daemon :app:assembleOtherRelease
           ls -la app/build/outputs/apk/other/release/
           mkdir -p "$GITHUB_WORKSPACE/dist"
           suffix=; [ "${{ steps.signing.outputs.signed }}" = throwaway ] && suffix=_throwaway-key
           cp app/build/outputs/apk/other/release/*arm64-v8a*.apk "$GITHUB_WORKSPACE/dist/sing-box_${VERSION}_android_arm64${suffix}.apk"
+          # What the app's update check reads (android/overlay). Not for a
+          # throwaway key: such an APK cannot update an installed one.
+          if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ] && [ -z "$suffix" ]; then
+            printf '{"version_code": %s}\n' "$code" > "$GITHUB_WORKSPACE/dist/sing-box_${VERSION}_android_arm64.json"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: dist-android-arm64

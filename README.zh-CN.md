@@ -73,6 +73,8 @@ sing-box version 1.15.0-alpha.17-ut
 
 Android 应用沿用官方的 application id，所以不能和官方 SFA 同时安装，两者之间切换要先卸载。文件名以 `_throwaway-key` 结尾的 APK 是用一次性密钥签的，不能覆盖升级。
 
+应用里的检查更新（**设置 → 应用 → 检查更新**，以及通过 Shizuku 或 root 静默安装的**自动更新**）查的是本仓库的 release，不是官方的，不管更新通道选的是哪个；更新来源保持 GitHub（F-Droid 给的是官方 APK，装不上）。它读 `sing-box_<版本>_android_arm64.json`（版本号码 = 上游的 × 100 + `-ut.N` 的 N），所以每个 `-ut` 构建都算更新。更早的 APK（到 `v1.15.0-alpha.18-ut` 为止，还在查官方 release）需要手动更新一次。
+
 Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW。不要打开它的检查更新：它提供的官方安装包签名者和已装服务不同，反正会被拒。某个 release 没编出安装包时，等桌面客户端跟上，每日更新会补上。
 
 ## 🧭 使用
@@ -519,12 +521,14 @@ flowchart LR
 │   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
+├── android/overlay/          # files copied over the Android client (its update check)
 ├── scripts/
 │   ├── prepare.sh            # assembles the source tree
 │   ├── lx-files.py           # applies lx-files.txt to a list of lx paths
 │   ├── build.sh              # compiles sing-box from it
 │   ├── fetch-cronet.sh       # downloads the library the naive outbound needs
 │   ├── package-deb.sh        # packs a .deb
+│   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
