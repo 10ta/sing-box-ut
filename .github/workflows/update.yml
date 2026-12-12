@@ -66,7 +66,10 @@ jobs:
           fi
       - name: Decide
         id: plan
-        if: steps.gate.outputs.open != '0'
+        # Not "steps.gate.outputs.open != '0'" alone: when Gate is skipped its
+        # output is null, which GitHub compares as the number 0, so Decide was
+        # skipped on every scheduled and manual run.
+        if: github.event_name != 'workflow_run' || steps.gate.outputs.open != '0'
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/auto-update.sh
