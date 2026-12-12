@@ -9,7 +9,9 @@
 # then older "Bump version" commits are gone from it. So, in order:
 #   1. the commit android-client.ref names for this version (fetched by SHA);
 #   2. the dev commit titled "Bump version <version>";
-#   3. stable versions only: the pinned commit.
+#   3. that commit among the dev heads upstream's force pushes replaced
+#      (scripts/find-bump-commit.sh, GitHub's activity API);
+#   4. stable versions only: the pinned commit.
 # An alpha with neither 1 nor 2 fails here: the pinned client would only fail
 # later in Kotlin ("does not implement abstract members").
 #
@@ -38,6 +40,10 @@ else
   if [ -n "$match" ]; then
     git -C "$client" -c advice.detachedHead=false checkout -q "$match"
     echo "android-client: dev commit for $version: $match"
+  elif match=$("$(dirname "$0")/find-bump-commit.sh" SagerNet/sing-box-for-android "$client" "$want") && [ -n "$match" ]; then
+    git -C "$client" -c advice.detachedHead=false checkout -q "$match"
+    echo "android-client: \"$want\" is no longer on dev; found it among dev's earlier heads: $match"
+    echo "::notice::android-client: $version uses $match (removed from dev by a force push); add \"$version $match\" to android-client.ref to pin it"
   elif [ "${version#*-}" = "$version" ]; then
     echo "android-client: no \"$want\" on dev, using the pinned commit $pinned (stable version)"
   else

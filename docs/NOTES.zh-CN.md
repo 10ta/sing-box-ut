@@ -254,3 +254,9 @@
 - **通道**：ut 的 release 全是 prerelease，`releases/latest` 一个都拿不到，所以不管设置里选稳定还是测试通道，都查最新 10 个 release，取第一个有 APK 和 json 的。
 - 补编旧 release 用的是那个 release 的提交，没有 `android-update.sh`，保持原样（版本号码不变）。之前发布的 APK 还在查官方，需要手动更新一次。
 - 没有在本机编译（Kotlin），等 CI：android 任务的编译，以及装上下一个版本后应用能不能看到再下一个版本。
+
+## 2026-12-12：alpha.18 已升级，但第一个版本缺 APK、SFW 和 dashboard
+- update 候选通过，main 升到 alpha.18（`edf818c`）。之后推送触发的构建（run 48997886528）里"Fetch the Android/desktop client"失败：上游当天早上把两个客户端的 dev 分支强推成了 `Bump version 1.15.0-beta.1`，alpha.18 的 `Bump version` 提交不在 dev 上了。二进制和 interop 都过了，所以版本照样发布，只是没有这三样。
+- **这次**：在 `android-client.ref` / `desktop-client.ref` 里记下 alpha.18（Android `faf6a7f`、desktop `f9983c3`）。SHA 是从 GitHub 的 activity API 找到的：它列出 dev 每次推送前后的 head，被强推掉的提交仍然能按 SHA 取到。
+- **以后**：两个脚本在 dev 上找不到时，用新的 `scripts/find-bump-commit.sh` 自动从 activity API 里找，找到后打印一条 notice，提示把那一行加进 `.ref`。本机用 alpha.18 的树、清空 `.ref` 测过：两个客户端都找对了（SFW 的 dashboard 子模块也取到了）。
+- sing-box `v1.15.0-beta.1` 已发布，每日更新下一步会试它。

@@ -530,6 +530,7 @@ flowchart LR
 │   ├── package-deb.sh        # packs a .deb
 │   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
+│   ├── find-bump-commit.sh   # finds a client commit a force push removed from dev
 │   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
 │   ├── desktop-csp.sh        # lets the Windows client show the dashboard's background images

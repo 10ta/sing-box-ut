@@ -352,6 +352,9 @@ jobs:
           LX_REF: ${{ needs.resolve.outputs.lx_ref }}
         run: scripts/prepare.sh work
       - name: Fetch the Android client
+        env:
+          # find-bump-commit.sh reads the client's dev activity from GitHub's API.
+          GH_TOKEN: ${{ github.token }}
         run: scripts/android-client.sh work
       - name: Update check from this repository
         # Absent in releases older than the script (a backfill builds the release's commit).
@@ -481,6 +484,9 @@ jobs:
           LX_REF: ${{ needs.resolve.outputs.lx_ref }}
         run: scripts/prepare.sh work
       - name: Fetch the desktop client
+        env:
+          # find-bump-commit.sh reads the client's dev activity from GitHub's API.
+          GH_TOKEN: ${{ github.token }}
         run: scripts/desktop-client.sh work
       - name: Release version
         # The daemon's version comes from git describe, the window's and the
@@ -624,6 +630,9 @@ jobs:
         run: scripts/prepare.sh work
       - name: Fetch the desktop client
         # Its dashboard submodule is the dashboard commit for this sing-box version.
+        env:
+          # find-bump-commit.sh reads the client's dev activity from GitHub's API.
+          GH_TOKEN: ${{ github.token }}
         run: scripts/desktop-client.sh work
       - name: Patch the dashboard
         run: scripts/dashboard.sh work/clients/desktop/dashboard
