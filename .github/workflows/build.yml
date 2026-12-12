@@ -613,6 +613,106 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # macOS: sing-box in a self-installing folder (macos/, package-macos.sh):
+  # a launchd service that updates its config and itself. Built on macOS with
+  # the Go of upstream's legacy macOS build and MACOSX_DEPLOYMENT_TARGET 12.0,
+  # so it runs on macOS 12 (upstream's Go 1.27 needs 13); the naive outbound
+  # loads libcronet.dylib, which needs 13. Never blocks a release; not
+  # backfilled. The tree is prepared on Linux (prepare.sh uses GNU tools).
+  macos-source:
+    name: macOS source
+    needs: resolve
+    if: needs.resolve.outputs.mode != 'backfill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - name: Prepare source
+        env:
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
+          LX_REF: ${{ needs.resolve.outputs.lx_ref }}
+        run: scripts/prepare.sh work
+      - name: Pack the tree
+        run: tar -czf macos-source.tar.gz --exclude=work/.git work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-source
+          path: macos-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    needs: [resolve, macos-source]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-source
+      - name: Unpack the tree
+        run: tar -xzf macos-source.tar.gz && rm macos-source.tar.gz
+      - name: Go for older macOS
+        # Upstream's Go for its macOS 10.13 build: its Go version with two
+        # patches (no macOS 13 minimum in the linker, the old x509 chain lookup).
+        run: |
+          set -euo pipefail
+          [ -f work/.github/setup_go_for_macos1013.sh ] || { echo "::error::upstream no longer has .github/setup_go_for_macos1013.sh; see its build_darwin job"; exit 1; }
+          bash work/.github/setup_go_for_macos1013.sh
+          echo "PATH=$HOME/go/go_osx/bin:$PATH" >> "$GITHUB_ENV"
+          echo "GOROOT=$HOME/go/go_osx" >> "$GITHUB_ENV"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build
+        env:
+          GOOS: darwin
+          GOARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          go version
+          scripts/build.sh work bin/sing-box "$VERSION"
+          scripts/make-cronet-dylib.sh work "$GOARCH" bin/libcronet.dylib
+      - name: Minimum macOS version
+        run: |
+          set -euo pipefail
+          minos=$(otool -l bin/sing-box | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')
+          echo "sing-box: minos $minos"
+          echo "libcronet.dylib: minos $(otool -l bin/libcronet.dylib | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')"
+          major=${minos%%.*}
+          [ -n "$minos" ] && [ "$major" -le 12 ] || { echo "::error::sing-box needs macOS $minos; the package promises 12"; exit 1; }
+      - name: Test
+        # amd64 runs under Rosetta on the arm64 runner.
+        run: |
+          set -euo pipefail
+          bin/sing-box version
+          python3 test/check-examples.py bin/sing-box
+          test/naive-start.sh bin/sing-box bin/libcronet.dylib
+      - name: Package
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz"
+      - name: Install, update and roll back
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: test/macos-smoke.sh "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
   dashboard:
     name: Dashboard
     needs: resolve
@@ -711,8 +811,8 @@ jobs:
 
   release:
     name: Publish prerelease
-    needs: [resolve, test, binaries, interop, android, windows-client, dashboard, promote]
-    # Android, the Windows client and the dashboard may fail without blocking the other artifacts.
+    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote]
+    # Android, the Windows client, macOS and the dashboard may fail without blocking the other artifacts.
     if: >-
       always() && needs.resolve.outputs.publish == 'true' && (
         (needs.resolve.outputs.mode == 'release'
@@ -743,6 +843,7 @@ jobs:
           BODY: ${{ needs.resolve.outputs.body }}
           ANDROID: ${{ needs.android.result }}
           WINDOWS_CLIENT: ${{ needs.windows-client.result }}
+          MACOS: ${{ needs.macos.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
         run: |
           set -euo pipefail
@@ -773,6 +874,12 @@ jobs:
               echo "Windows client (SFW, \`SFW_*.exe\`): included. Its daemon is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
             else
               echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
+            fi
+            echo
+            if [ "$MACOS" = success ]; then
+              echo "macOS (\`sing-box_*_darwin_*.tar.gz\`): included. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
+            else
+              echo "macOS: not built in this run (not added later; the next release has it again)."
             fi
             echo
             if [ "$DASHBOARD" = success ]; then
@@ -884,7 +991,7 @@ jobs:
 
   notify:
     name: Notify
-    needs: [resolve, test, binaries, interop, android, windows-client, dashboard, promote, release, report]
+    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote, release, report]
     # A backfill only reports when it attached something; everything else always reports.
     if: >-
       always() && (
@@ -916,6 +1023,7 @@ jobs:
           R_INTEROP: ${{ needs.interop.result }}
           R_ANDROID: ${{ needs.android.result }}
           R_WINDOWS_CLIENT: ${{ needs.windows-client.result }}
+          R_MACOS: ${{ needs.macos.result }}
           R_DASHBOARD: ${{ needs.dashboard.result }}
           R_PROMOTE: ${{ needs.promote.result }}
           R_RELEASE: ${{ needs.release.result }}

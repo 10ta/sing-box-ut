@@ -69,6 +69,7 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 | `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: one folder with `sing-box.exe` and `libcronet.dll` for the naive outbound (keep them together) |
 | `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices. The app and its core report the `-ut` version |
 | `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core. The app and its core report the `-ut` version |
+| `sing-box_<version>_darwin_amd64.tar.gz`, `…_arm64.tar.gz` | macOS 12 or later (Intel: amd64, Apple silicon: arm64): a folder that installs itself as a service, starts at boot and updates its config and itself, see [macOS](#macos) |
 | `sing-box-dashboard_<version>.zip` | The web dashboard for the `api` service, see [Dashboard](#dashboard). Also on the `dashboard-pages` branch |
 
 The Android app keeps the official application id, so it cannot be installed next to the official SFA, and switching between the two needs an uninstall first. An APK whose name ends in `_throwaway-key` was signed with a one-off key and cannot be updated in place.
@@ -76,6 +77,18 @@ The Android app keeps the official application id, so it cannot be installed nex
 The app's update check (**Settings → App → Check for updates**, and **Auto update** for a silent install through Shizuku or root) asks this repository's releases, not the official ones, whatever the track setting says; keep the update source on GitHub (F-Droid offers the official APK, which does not install over this one). It reads `sing-box_<version>_android_arm64.json` (the version code: upstream's × 100 + N of `-ut.N`), so every `-ut` build counts as newer. An APK from an earlier release (up to `v1.15.0-alpha.18-ut`; it still asks the official releases) has to be updated by hand once.
 
 The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer gets it from the daily update once the desktop client has caught up.
+
+### macOS
+
+Upstream's macOS client (SFM) needs macOS 13 and lacks these patches. The macOS archive is a folder, `sing-box-ut/`, that runs the patched core as a launchd service:
+
+1. Unpack it where it will stay (moved later: run the installer again).
+2. Right-click `安装.command` (Install) → **Open** (the first time only: the scripts are unsigned), enter your login password.
+3. Paste the URL of your config (a complete sing-box JSON, like SFA's remote profiles), or press Enter and put `config.json` into the folder, then run the installer again.
+
+The service runs as root (TUN needs it), starts at boot and restarts when it exits. Every hour it checks what `settings.conf` says is due: the config from `CONFIG_URL` (every 12 h by default: `sing-box check`, replaced only if it changed, then reloaded), and a newer release of this repository (every 24 h: checked with the current config by the new binary before it is installed, rolled back if the service does not come up). `管理.command` (Manage) shows the state, starts, stops, updates now, shows the logs and opens the dashboard; `卸载.command` (Uninstall) removes the service. Everything, logs, backups and downloads included, stays in the folder; only the two launchd plists go to `/Library/LaunchDaemons`.
+
+The binary runs on macOS 12 and later. The naive outbound loads `libcronet.dylib` from the folder, which needs macOS 13 (current Chromium): on macOS 12 a config with a naive outbound does not work. Since the service runs as root from a folder you own, whatever can change that folder can run code as root.
 
 ## 🧭 Usage
 
@@ -522,12 +535,15 @@ flowchart LR
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
+├── macos/                    # the macOS folder: .command files, settings.conf, guide, ut/ scripts
 ├── scripts/
 │   ├── prepare.sh            # assembles the source tree
 │   ├── lx-files.py           # applies lx-files.txt to a list of lx paths
 │   ├── build.sh              # compiles sing-box from it
 │   ├── fetch-cronet.sh       # downloads the library the naive outbound needs
 │   ├── package-deb.sh        # packs a .deb
+│   ├── package-macos.sh      # packs the macOS folder (macos/)
+│   ├── make-cronet-dylib.sh  # links libcronet.dylib for the naive outbound on macOS
 │   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── find-bump-commit.sh   # finds a client commit a force push removed from dev
@@ -569,8 +585,8 @@ All six test packages report `ok`. To change the download, `quic_params` or WARP
 
 - No Vision flow for now. QUIC offers a choice of congestion control but no window settings, see [Configuration](#-configuration).
 - WARP mode: HTTP/3 only, no HTTP/2 yet. Tested against a local stand-in for Cloudflare's edge built from what usque and Xray do, not yet against Cloudflare. According to [XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50), Cloudflare can tell third-party MASQUE clients from its own; expect the same of this one.
-- The Linux and Windows builds carry upstream's full feature set, naive outbound included. A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
-- The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW).
+- The Linux, Windows and macOS builds carry upstream's full feature set, naive outbound included (on macOS 13 and later). A binary built by hand needs `libcronet.so` next to it, in `LD_LIBRARY_PATH` or in `/usr/lib` to start a naive outbound (`scripts/fetch-cronet.sh work linux amd64 .`).
+- The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW), the macOS package on a real Mac (CI installs, updates and rolls it back on a macOS runner).
 - Client only. sing-box-lx has no XHTTP server.
 - The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.
 

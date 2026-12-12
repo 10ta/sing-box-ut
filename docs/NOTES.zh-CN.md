@@ -260,3 +260,13 @@
 - **这次**：在 `android-client.ref` / `desktop-client.ref` 里记下 alpha.18（Android `faf6a7f`、desktop `f9983c3`）。SHA 是从 GitHub 的 activity API 找到的：它列出 dev 每次推送前后的 head，被强推掉的提交仍然能按 SHA 取到。
 - **以后**：两个脚本在 dev 上找不到时，用新的 `scripts/find-bump-commit.sh` 自动从 activity API 里找，找到后打印一条 notice，提示把那一行加进 `.ref`。本机用 alpha.18 的树、清空 `.ref` 测过：两个客户端都找对了（SFW 的 dashboard 子模块也取到了）。
 - sing-box `v1.15.0-beta.1` 已发布，每日更新下一步会试它。
+
+## 2026-12-12：macOS 包（给停在 macOS 12 的 MBP）
+- **需求**：用户的 MBP16（Intel，Touch Bar）停在 macOS 12，上游 SFM 要求 13 且没有补丁。要求：功能和其他平台对齐（naive 也要），解压后运行一个脚本就开机自启、自动更新本体和配置，尽量傻瓜式，所有文件都留在解压目录里。
+- **约束**：上游 Go 1.27 编出的程序要求 macOS 13；cronet-go 的 `libcronet.a`（Chromium 154）目标文件里的最低版本也是 13.0（Chrome 150 是最后一个支持 Monterey 的版本）。上游自己有 macOS 10.13 的 legacy 构建：`.github/setup_go_for_macos1013.sh`（打补丁的 Go）+ cgo + `MACOSX_DEPLOYMENT_TARGET`，但那个构建去掉了 naive。
+- **做法**：沿用上游 legacy 的 Go，目标 12.0；naive 和 Linux/Windows 一样走 purego，运行时加载目录里的 `libcronet.dylib`（`make-cronet-dylib.sh` 用 `libcronet.a` 链接，链接参数取自 cronet-go 的 cgo 文件）。静态链接会把整个程序抬到 13。**用户决定**：不为 macOS 12 做特殊处理，12 上 naive 用不了就算了（配置报错的话他自己拆成两份）。
+- **包的形式**：顶层目录 `sing-box-ut/`（不带版本号，因为目录会原地更新，这是对命名惯例的有意例外）。三个 `.command`（安装、管理、卸载）+ `.ut/` 脚本 + `settings.conf`。launchd 两个任务：主服务（root，KeepAlive）和每小时一次的更新任务。plist 是唯一放在目录外的东西（launchd 只读 `/Library/LaunchDaemons`）。
+- **更新**：配置按 `CONFIG_URL` 下载，`sing-box check` 通过、内容变了才替换，SIGHUP 重新加载（上游 `run` 支持）。本体查本仓库 release 里本机架构的包，用 GitHub 返回的 sha256 `digest` 校验，用新本体检查当前配置，不通过就不装；装上后 15 秒内服务没起来就回滚。脚本和 `.command` 用"复制到临时名再 mv"替换，正在运行的 bash 读的还是旧 inode。
+- **macOS 12 的工具限制**：bash 3.2、BSD 工具，没有 jq 和 python3，plutil 不接受 JSON 里的 null，所以 release 列表用 `osascript -l JavaScript` 解析。
+- **取舍**：目录归用户、服务是 root，能改目录的程序就能以 root 执行（个人电脑可接受）；`.command` 没签名，第一次要右键打开；只支持完整的 sing-box JSON 订阅。
+- 本机只做了 bash -n、shellcheck、假文件打包、YAML 解析。macOS 上的一切（打补丁的 Go、amd64 交叉编译、dylib 链接、Rosetta、sudo 下的 JXA、launchd）等第一次 CI；`test/macos-smoke.sh` 在 runner 上做安装、经代理请求、订阅更新和重载、坏配置拒绝、本体更新、不兼容本体拒绝、回滚、卸载。
