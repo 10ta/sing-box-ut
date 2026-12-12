@@ -5,12 +5,28 @@ package http
 import (
 	"context"
 	"net"
+	"sync/atomic"
 
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/quicvarint"
 	"github.com/sagernet/sing-quic"
 	"github.com/sagernet/sing/common/bufio"
 )
+
+// ut: newHTTP3ClientUT is what NewHTTP3Client points to (init in
+// client_h3.go): upstream's newHTTP3Client, then the HTTP3UTOptions. Set here,
+// not in upstream's struct literal, so that constructor stays unpatched. The
+// zero HTTP3UTOptions leaves the client as upstream built it.
+func newHTTP3ClientUT(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
+	client, err := newHTTP3Client(options, authorization, closeIdle)
+	if err != nil {
+		return nil, err
+	}
+	impl := client.(*http3ClientImpl)
+	impl.ut = options.HTTP3UT
+	impl.transport.AdditionalSettings = options.HTTP3UT.AdditionalSettings
+	return impl, nil
+}
 
 // ut: dialQUICUT dials the QUIC connection of an HTTP/3 client. With the
 // zero HTTP3UTOptions it is upstream's qtls.DialEarly. A connection ID length

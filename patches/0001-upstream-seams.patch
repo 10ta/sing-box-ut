@@ -56,24 +56,20 @@ index 8788151..af8d625 100644
  	})
  }
 diff --git a/option/vless.go b/option/vless.go
-index 1f13537..c4176ee 100644
+index 1f13537..228aef8 100644
 --- a/option/vless.go
 +++ b/option/vless.go
-@@ -17,9 +17,14 @@ type VLESSUser struct {
- type VLESSOutboundOptions struct {
- 	DialerOptions
- 	ServerOptions
--	UUID    string      `json:"uuid"`
--	Flow    string      `json:"flow,omitempty"`
--	Network NetworkList `json:"network,omitempty"`
-+	UUID string `json:"uuid"`
-+	Flow string `json:"flow,omitempty"`
+@@ -20,6 +20,13 @@ type VLESSOutboundOptions struct {
+ 	UUID    string      `json:"uuid"`
+ 	Flow    string      `json:"flow,omitempty"`
+ 	Network NetworkList `json:"network,omitempty"`
++
 +	// Encryption enables the VLESS post-quantum encryption layer, which lives
 +	// inside VLESS beneath the transport and independent of TLS. Spec string:
 +	// "mlkem768x25519plus.<native|xorpub|random>.<0rtt|1rtt>[.<padding>].<key>…".
 +	// Empty or "none" leaves the layer off (lx: SPEC 032).
-+	Encryption string      `json:"encryption,omitempty"`
-+	Network    NetworkList `json:"network,omitempty"`
++	Encryption string `json:"encryption,omitempty"`
++
  	OutboundTLSOptionsContainer
  	Multiplex      *OutboundMultiplexOptions `json:"multiplex,omitempty"`
  	Transport      *V2RayTransportOptions    `json:"transport,omitempty"`
@@ -141,34 +137,19 @@ index b3cbaf0..ddad90c 100644
  		return h.client.DialEarlyXUDPPacketConn(conn, destination)
  	} else if h.packetAddr {
 diff --git a/transport/v2ray/transport.go b/transport/v2ray/transport.go
-index ab52f55..74f0958 100644
+index ab52f55..553f945 100644
 --- a/transport/v2ray/transport.go
 +++ b/transport/v2ray/transport.go
-@@ -48,21 +48,12 @@ func NewClientTransport(ctx context.Context, dialer N.Dialer, serverAddr M.Socks
- 	if options.Type == "" {
- 		return nil, nil
- 	}
--	switch options.Type {
--	case C.V2RayTransportTypeHTTP:
--		return v2rayhttp.NewClient(ctx, dialer, serverAddr, options.HTTPOptions, tlsConfig)
--	case C.V2RayTransportTypeGRPC:
--		return NewGRPCClient(ctx, dialer, serverAddr, options.GRPCOptions, tlsConfig)
--	case C.V2RayTransportTypeWebsocket:
--		return v2raywebsocket.NewClient(ctx, dialer, serverAddr, options.WebsocketOptions, tlsConfig)
--	case C.V2RayTransportTypeQUIC:
--		if tlsConfig == nil {
--			return nil, C.ErrTLSRequired
--		}
--		return NewQUICClient(ctx, dialer, serverAddr, options.QUICOptions, tlsConfig)
--	case C.V2RayTransportTypeHTTPUpgrade:
--		return v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)
--	default:
-+	// lx:begin xhttp — switch replaced by the client transport registry (registry.go);
-+	// built-in types are registered there, downstream types (xhttp) register via init().
-+	constructor, loaded := lookupClientTransport(options.Type)
-+	if !loaded {
+@@ -63,6 +63,12 @@ func NewClientTransport(ctx context.Context, dialer N.Dialer, serverAddr M.Socks
+ 	case C.V2RayTransportTypeHTTPUpgrade:
+ 		return v2rayhttpupgrade.NewClient(ctx, dialer, serverAddr, options.HTTPUpgradeOptions, tlsConfig)
+ 	default:
++		// lx:begin xhttp — types upstream does not know (xhttp) register
++		// themselves in the client transport registry (registry.go) via init().
++		if constructor, loaded := lookupClientTransport(options.Type); loaded {
++			return constructor(ctx, dialer, serverAddr, options, tlsConfig)
++		}
++		// lx:end xhttp
  		return nil, E.New("unknown transport type: " + options.Type)
  	}
-+	return constructor(ctx, dialer, serverAddr, options, tlsConfig)
-+	// lx:end xhttp
  }
