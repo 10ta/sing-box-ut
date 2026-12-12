@@ -452,7 +452,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 
 ### 更新失败时
 
-把 issue 链接交给修复的人。修复推到 `main` 之后，下一次每日更新会重试同一个变化；关闭 issue 也会让它重试。变化通过后 issue 会自动关闭。不想等一天的话，运行 **Actions → update → Run workflow**。
+把 issue 链接交给修复的人。修复推到 `main`、它自己的构建通过之后，会马上重试同一个变化（否则下一次每日更新也会重试）；关闭 issue 也会让它重试。issue 在这个变化通过时自动关闭，而不是在修复本身的构建通过时：那次构建用的还是当前钉住的版本。想手动重试，运行 **Actions → update → Run workflow**。
 
 issue 开头写明问题类型（补丁冲突、编译、链接、单元测试、互通、示例、Android、网络）以及每类该从哪里查起。补丁只是上下文移动了的话，会对照 `patches/BASE` 里的版本用三方合并打上，不会让更新失败；这次运行会带一条警告，提醒重新生成那个补丁。
 

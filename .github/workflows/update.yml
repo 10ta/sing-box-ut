@@ -7,6 +7,14 @@ on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
+  # A fix pushed to main is built with the current pins only (build.yml,
+  # release mode): it cannot close a failed update's issue. Once that build
+  # passes, retry the failed update now instead of at the next daily run
+  # (only when a "自动更新失败：" issue is open; see the Gate step).
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: write
@@ -25,6 +33,7 @@ env:
 jobs:
   plan:
     name: Plan
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}
@@ -39,8 +48,25 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: main
+      - name: Gate
+        # After a build of main: run only if an update failed and waits for a fix.
+        id: gate
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update --state open --limit 100 \
+            --json title --jq '[.[] | select(.title | startswith("自动更新失败："))] | length')
+          echo "open=$open" >> "$GITHUB_OUTPUT"
+          if [ "$open" = 0 ]; then
+            echo "no failed update waiting for a fix: nothing to retry"
+          else
+            echo "$open failed update(s) waiting: retrying on top of the new main"
+          fi
       - name: Decide
         id: plan
+        if: steps.gate.outputs.open != '0'
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/auto-update.sh

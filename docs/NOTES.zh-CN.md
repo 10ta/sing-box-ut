@@ -238,3 +238,9 @@
 - **WARP 测试**：上游 `updateConfiguration` 先调 `handler.UpdateConfiguration`，再置 `ready = true`；`WritePacketBuffers` 在 ready 之前静默丢包。测试一收到配置就发 ping，偶尔落在这个窗口里。改为先 `client.WaitReady`（真实 endpoint 也是这样等的）。这是我们自己测试的竞态，代码没问题。
 - **lx 的 HTTP/1 测试**：lx 客户端在 HTTP/1.1 下本来就等上一个 POST 结束才发下一个；新连接来自 net/http：写循环 50 ms 内（`maxWriteWaitBeforeConnReuse`）没报告完成，连接就不放回池子。加了 -race 的繁忙 runner 偶尔超时。`0002` 里改成"至少有一个 POST 复用了连接"，保留 keep-alive 这个性质。
 - 未在本机编译或运行测试（只做了 `git apply --check` 和 gofmt），由 CI 验证。
+
+## 2026-12-12：修复推上去后 issue 不关；补丁冲突能不能少一点
+- **issue #6 没自动关**：修复推到 main 触发的构建用的是当前钉住的 alpha.17，只有 alpha.18 的候选通过才会关 issue，而候选要等下一次每日更新。现在 `update.yml` 也在 main 的 `build` 成功结束后运行（`workflow_run`），但只在有打开的 `自动更新失败：` issue 时才真的试（Gate 步骤），所以推完修复不用再手动点 update。
+- **冲突的实际情况**：5 个 issue，真正的补丁冲突只有 3 次：#1 lx 改了上下文行；#2 alpha.14 重写了 HTTP/3 客户端，并且自己加了 `0001` 里的那段保护；#3/#4 是同一个变化（alpha.16 改了 `0004` 替换的那一行），试了两次；#6 不是冲突，是偶发测试。三次里两次在 `0004`，正好是上游每个 alpha 都在改的 `transport/http/client_h3.go`。
+- **原则 1（补丁只加东西，逻辑放 overlay）**：已经是这样做的，但还能更彻底：补丁里"改上游的行"比"在上游行之间插新行"容易冲突得多（上游只要碰那一行就冲突）。`0004` 现在改了 7 行上游代码，其中大约 4 行可以改写成纯插入（`streams int` 对齐、`AdditionalSettings`、`c.conn` 那一行、Extended CONNECT 检查）；`DialEarly`、`OpenTunnel` 的返回、masque 的 `:protocol` 和 ADDRESS_REQUEST 必须替换。`0001` 整段替换了 `transport/v2ray/transport.go` 的 switch（lx 的写法），也可以改成在 switch 前插一个 XHTTP 分支。插入行贴着上游改过的行时 3-way 仍会冲突，所以是减少，不是消除。
+- **原则 2（上游有的就用上游的）**：方向对，alpha.14 那次已经这么做了（删掉我们自己的保护）。目前上游 alpha.18 没有 WARP、没有 HTTP/3 客户端的拥塞控制、没有 XHTTP，暂时没有可换的。每次升级时检查一遍：上游做了同样的事就删掉我们的。要注意：建立在上游正在重写的代码上并不会更少冲突，alpha 阶段尤其如此；1.15 正式版之后这些文件会稳定很多。

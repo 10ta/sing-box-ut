@@ -452,7 +452,7 @@ A tried change becomes a commit on `main` and a release only when the unit tests
 
 ### When an update fails
 
-Hand the issue's link to whoever fixes the build. Once the fix is on `main`, the next daily run retries the same change; closing the issue makes it retry as well. The issue closes itself when the change passes. To retry without waiting a day, run **Actions → update → Run workflow**.
+Hand the issue's link to whoever fixes the build. Once the fix is on `main` and its build passes, the update retries the same change at once (and at the next daily run otherwise); closing the issue makes it retry as well. The issue closes itself when the change passes, not when the fix's own build passes: that build uses the current pins. To retry by hand, run **Actions → update → Run workflow**.
 
 The issue opens with the failure's type (patch conflict, build, link, unit test, interop, examples, Android, network) and where to start for each. A patch whose context merely moved is applied with a 3-way merge against the versions in `patches/BASE` and does not fail the update; the run then carries a warning to regenerate that patch.
 
