@@ -16,7 +16,7 @@ status() {
   say ""
   say "== sing-box-ut =="
   say "目录：$UT_DIR"
-  say "版本：$(cat "$UT_DIR/VERSION" 2>/dev/null || echo 未知)（macOS $(sw_vers -productVersion)，$UT_ARCH）"
+  say "版本：$(cat "$UT_DIR/VERSION" 2>/dev/null || echo 未知)（macOS $(sw_vers -productVersion)，${UT_ARCH}）"
   if [ ! -f "$UT_PLIST" ]; then
     say "服务：未安装（双击「安装.command」）"
   elif ! service_loaded; then

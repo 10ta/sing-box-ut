@@ -67,7 +67,7 @@ release() { # VERSION [FAKE]
 JSON
 }
 update_now() {
-  sudo UT_RELEASES_URL="file://$root/releases/list.json" /bin/bash "$dir/.ut/update.sh" --now 2>&1 | tee -a "$dir/logs/update.log" || true
+  sudo UT_RELEASES_URL="file://$root/releases/list.json" /bin/bash "$dir/.ut/update.sh" --now 2>&1 | sudo tee -a "$dir/logs/update.log" || true
 }
 
 step "install ($version, $label)"

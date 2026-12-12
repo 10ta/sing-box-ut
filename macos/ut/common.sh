@@ -3,6 +3,12 @@
 # macOS ships bash 3.2 and BSD tools: no associative arrays, no ${x,,},
 # no `sed -i` without a suffix, no GNU `stat`, `timeout` or `realpath -m`.
 #
+# Write ${name} when non-ASCII text follows a variable: bash 3.2 otherwise takes
+# the bytes of e.g. "）" as part of the name ("unbound variable" under set -u).
+#
+# launchd and sudo start the scripts without a locale; text tools need UTF-8.
+export LC_ALL=en_US.UTF-8
+
 # scripts/package-macos.sh fills in the three values below.
 UT_REPOSITORY="@UT_REPOSITORY@"   # owner/name of the repository releases come from
 UT_LABEL="@UT_LABEL@"             # launchd label of the service

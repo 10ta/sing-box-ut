@@ -18,7 +18,7 @@ say "目录：$UT_DIR"
 xattr -dr com.apple.quarantine "$UT_DIR" 2>/dev/null || true
 mkdir -p "$DATA" "$LOGS" "$STATE" "$BACKUP" "$TMP"
 
-[ -x "$SING_BOX" ] || die "找不到 $SING_BOX，请重新解压完整的压缩包"
+[ -x "$SING_BOX" ] || die "找不到 ${SING_BOX}，请重新解压完整的压缩包"
 version=$(core_version)
 [ -n "$version" ] || die "sing-box 无法运行（$(uname -m)，macOS $(sw_vers -productVersion)）。请确认下载的是本机架构的包：Intel 用 darwin_amd64，Apple 芯片用 darwin_arm64"
 say "sing-box $version"

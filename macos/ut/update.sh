@@ -115,12 +115,12 @@ update_core() {
   tag=$(printf '%s' "$line" | cut -f1); url=$(printf '%s' "$line" | cut -f2); digest=$(printf '%s' "$line" | cut -f3)
   current=$(cat "$UT_DIR/VERSION" 2>/dev/null || echo unknown)
   if [ "${tag#v}" = "$current" ]; then
-    log "本体：已是最新（$current）"
+    log "本体：已是最新（${current}）"
     mark core-checked
     return 0
   fi
 
-  log "本体：下载 $tag（当前 $current）"
+  log "本体：下载 ${tag}（当前 ${current}）"
   rm -rf "$TMP/pkg" "$TMP/pkg.tar.gz"; mkdir -p "$TMP/pkg"
   if ! curl -fsSL --max-time 600 -o "$TMP/pkg.tar.gz" "$url"; then
     log "本体：下载失败，下个小时再试"
@@ -142,7 +142,7 @@ update_core() {
   rm -f "$TMP/pkg.tar.gz"
   local new="$TMP/pkg/sing-box-ut" f
   for f in $CORE_FILES .ut/run.sh .ut/update.sh; do
-    [ -e "$new/$f" ] || { log "本体：发布包里缺少 $f，跳过"; return 1; }
+    [ -e "$new/$f" ] || { log "本体：发布包里缺少 ${f}，跳过"; return 1; }
   done
   if ! "$new/sing-box" version >/dev/null 2>&1; then
     log "本体：$tag 无法在本机运行（macOS $(sw_vers -productVersion)），继续用 $current"
@@ -150,7 +150,7 @@ update_core() {
     return 1
   fi
   if [ -f "$CONFIG" ] && ! "$new/sing-box" check -c "$CONFIG" -D "$DATA" > "$TMP/check.log" 2>&1; then
-    log "本体：$tag 不接受当前配置，暂不更新，继续用 $current。错误：$(tail -n 3 "$TMP/check.log" | tr '\n' ' ')"
+    log "本体：$tag 不接受当前配置，暂不更新，继续用 ${current}。错误：$(tail -n 3 "$TMP/check.log" | tr '\n' ' ')"
     echo "$tag" > "$STATE/core-incompatible"; give_back "$STATE/core-incompatible"
     mark core-checked
     return 1
@@ -166,7 +166,7 @@ update_core() {
   done
   restart_service
   if service_loaded && ! wait_running 15; then
-    log "本体：$tag 启动失败，回滚到 $current。最后的日志：$(tail -n 5 "$LOGS/sing-box.log" | tr '\n' ' ')"
+    log "本体：$tag 启动失败，回滚到 ${current}。最后的日志：$(tail -n 5 "$LOGS/sing-box.log" | tr '\n' ' ')"
     for f in $CORE_FILES; do
       [ -e "$BACKUP/core/$f" ] && cp -p "$BACKUP/core/$f" "$UT_DIR/.$f.new" && mv -f "$UT_DIR/.$f.new" "$UT_DIR/$f"
     done
@@ -189,7 +189,7 @@ update_core() {
   give_back "$UT_DIR/.ut" "$UT_DIR"/*.command $CORE_FILES "$UT_DIR/LICENSE" "$UT_DIR/使用说明.txt" "$BACKUP"
   rm -rf "$TMP/pkg" "$STATE/core-incompatible"
   mark core-checked
-  log "本体：已更新到 $tag（旧版本在 backup/core）"
+  log "本体：已更新到 ${tag}（旧版本在 backup/core）"
 }
 
 cd "$UT_DIR" || exit 1
