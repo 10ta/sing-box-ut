@@ -241,6 +241,14 @@ func TestWARPAgainstFakeEdge(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("tunnel not configured")
 	}
+	// The session calls UpdateConfiguration before it marks itself ready, and
+	// WritePacketBuffers drops packets silently until then: wait like the
+	// endpoint does, or the ping is lost now and then (issue #6).
+	readyCtx, readyCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer readyCancel()
+	if err := client.WaitReady(readyCtx); err != nil {
+		t.Fatal("tunnel not ready: ", err)
+	}
 	remote := netip.MustParseAddr("1.1.1.1")
 	packet := testIPv4UDP(local, remote, "ping")
 	buffer := buf.NewSize(masque.PacketHeadroom + len(packet))

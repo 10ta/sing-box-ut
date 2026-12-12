@@ -574,6 +574,35 @@ index 0000000..cb5ae40
 +		}
 +	}
 +}
+diff --git a/transport/v2rayxhttp/http1_test.go b/transport/v2rayxhttp/http1_test.go
+index ec99f19..31ea1cc 100644
+--- a/transport/v2rayxhttp/http1_test.go
++++ b/transport/v2rayxhttp/http1_test.go
+@@ -162,11 +162,19 @@ func TestHTTP1PacketUp(t *testing.T) {
+ 	if len(posts) != 3 {
+ 		t.Fatalf("saw %d upload POSTs, want 3", len(posts))
+ 	}
+-	for _, post := range posts[1:] {
+-		if post.remote != posts[0].remote {
+-			t.Fatalf("upload POSTs did not reuse the connection: %s vs %s", post.remote, posts[0].remote)
+-		}
+-	}
++	// ut: net/http returns a connection to the pool only if its write loop
++	// ut: reported within 50 ms (maxWriteWaitBeforeConnReuse); a loaded -race
++	// ut: runner misses that now and then and the next POST dials (sing-box-ut
++	// ut: issue #6). Keep-alive is the property: some POST reuses a connection.
++	reused := false                  // ut
++	for i, post := range posts[1:] { // ut
++		for _, earlier := range posts[:i+1] { // ut
++			reused = reused || post.remote == earlier.remote // ut
++		} // ut
++	} // ut
++	if !reused { // ut
++		t.Fatalf("upload POSTs never reused a connection: %s, %s, %s", posts[0].remote, posts[1].remote, posts[2].remote) // ut
++	} // ut
+ }
+ 
+ // TestHTTP1StreamModes: every long request (download GET, streamed POST) is
 diff --git a/transport/v2rayxhttp/xmux.go b/transport/v2rayxhttp/xmux.go
 index a1d6c02..97eb7c5 100644
 --- a/transport/v2rayxhttp/xmux.go

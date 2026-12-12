@@ -232,3 +232,9 @@
 - **转圈**：右键组时，组里每个节点卡片都转圈，直到它自己的测速时间变了；所有节点都有结果、或 16 秒内没有任何新结果（之前没有结果、这次又失败的节点，时间不会变），转圈就结束。
 - **刷新时弹出 NetworkError**：刷新会中止还在进行的 URLTest 请求，fetch 报错后弹了错误框。现在页面卸载时（`beforeunload` / `pagehide`）不再为测速请求弹框。
 - **未验证**：本机不编译，Go vet / 测试、tsc、eslint、vitest 都等 CI；然后要在浏览器里看：订阅走 WebSocket（Network 里是 101）、测速秒回、组内逐个出结果。
+
+## 2026-12-11：alpha.18 候选的单元测试偶发失败（issue #6）
+- **现象**：补丁、vet、编译都过了；第一轮 `TestWARPAgainstFakeEdge` 失败（"no packet back"），CI 重跑一轮时它过了，换 lx 的 `TestHTTP1PacketUp` 失败（三个上传 POST 没共用一条连接）。两个都是偶发，和 alpha.18 的改动无关（alpha.17→18 没动 quic-go 和 HTTP/3 客户端）。
+- **WARP 测试**：上游 `updateConfiguration` 先调 `handler.UpdateConfiguration`，再置 `ready = true`；`WritePacketBuffers` 在 ready 之前静默丢包。测试一收到配置就发 ping，偶尔落在这个窗口里。改为先 `client.WaitReady`（真实 endpoint 也是这样等的）。这是我们自己测试的竞态，代码没问题。
+- **lx 的 HTTP/1 测试**：lx 客户端在 HTTP/1.1 下本来就等上一个 POST 结束才发下一个；新连接来自 net/http：写循环 50 ms 内（`maxWriteWaitBeforeConnReuse`）没报告完成，连接就不放回池子。加了 -race 的繁忙 runner 偶尔超时。`0002` 里改成"至少有一个 POST 复用了连接"，保留 keep-alive 这个性质。
+- 未在本机编译或运行测试（只做了 `git apply --check` 和 gofmt），由 CI 验证。
