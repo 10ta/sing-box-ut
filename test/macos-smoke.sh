@@ -67,11 +67,21 @@ release() { # VERSION [FAKE]
 JSON
 }
 update_now() {
+  # launchd's own run (at load) holds the lock for a moment: wait for it.
+  local _
+  for _ in $(seq 1 60); do [ -d "$dir/tmp/update.lock" ] || break; sleep 1; done
   sudo UT_RELEASES_URL="file://$root/releases/list.json" /bin/bash "$dir/.ut/update.sh" --now 2>&1 | sudo tee -a "$dir/logs/update.log" || true
 }
 
 step "install ($version, $label)"
 config 20808 > "$dir/config.json"
+# launchd runs update.sh at load, against the real GitHub releases: mark both
+# updates as just done so that run has nothing to do (otherwise it may download
+# a real release, a candidate's version being unpublished, and hold the lock
+# while the steps below run update.sh; seen in CI on 2026-12-13).
+mkdir -p "$dir/state"
+date +%s > "$dir/state/core-checked"
+date +%s > "$dir/state/config-updated"
 sudo UT_NO_OPEN=1 /bin/bash "$dir/.ut/install.sh" < /dev/null || fail "install"
 [ -f "/Library/LaunchDaemons/$label.plist" ] && [ -f "/Library/LaunchDaemons/$label.update.plist" ] || fail "plists missing"
 running || fail "service not running"
