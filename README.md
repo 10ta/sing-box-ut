@@ -76,6 +76,8 @@ The Android app keeps the official application id, so it cannot be installed nex
 
 The app's update check (**Settings → App → Check for updates**, and **Auto update** for a silent install through Shizuku or root) asks this repository's releases, not the official ones, whatever the track setting says; keep the update source on GitHub (F-Droid offers the official APK, which does not install over this one). It reads `sing-box_<version>_android_arm64.json` (the version code: upstream's × 100 + N of `-ut.N`), so every `-ut` build counts as newer. An APK from an earlier release (up to `v1.15.0-alpha.18-ut`; it still asks the official releases) has to be updated by hand once.
 
+With the default install method (system package installer), **Update** downloads the APK and opens Android's own install screen for it: confirm with **Update** (the first time, Android asks to allow SFA to install apps). Upstream's silent install showed nothing once the download finished. The VPN is stopped before the install screen opens; if you cancel there, start it again. Root and Shizuku keep upstream's silent install; background **Auto update** installs only with one of those, otherwise the update is offered at the next launch. If installing fails, **View release** in the update dialog opens the release page, where the APK can be downloaded and installed by hand.
+
 The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer gets it from the daily update once the desktop client has caught up.
 
 ### macOS

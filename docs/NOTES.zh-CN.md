@@ -281,3 +281,10 @@
 - **本机检查**：新的 beta.1 树上六个补丁全部直接应用（不走 3-way）、gofmt、测试用到的符号都存在。没编译。
 - **为什么用 `[skip ci]` 推送**：补丁现在只适配 beta.1，`upstream.ref` 还是 alpha.18，推送触发的构建必然失败。等下一次 `update`（每天或手动）把 beta.1 当候选构建，通过后自动提升、关闭 #7。
 
+
+## 2026-12-13：Android 应用内更新卡在下载完成之后
+- **现象**：下载条走完后没有任何反应，不管安装方式选系统安装程序、root 还是 Shizuku；用上游版时也一样。用户拿不到日志。
+- **读代码的推测（未证实）**：系统安装方式是 PackageInstaller 会话 + 静默安装（`USER_ACTION_NOT_REQUIRED`）。应用不是自己装的（是浏览器或文件管理器装的）时，系统要用户确认，`InstallResultReceiver` 在 BroadcastReceiver 里 `startActivity` 打开确认界面，Android 10 起后台启动界面会被拦下，于是什么都没有。root/Shizuku 也无反应，可能是安装失败而错误没显示出来。
+- **用户的提议**：设置里加个按钮，用浏览器打开最新 APK。其实更新对话框里已经有"查看发布"按钮（打开 release 页面）。
+- **决定（和用户确认）**：系统安装方式改成把已下载的 APK 交给系统安装界面（`ACTION_VIEW` + 现成的 FileProvider `<applicationId>.cache`），从用户点"更新"的那个界面启动：确认一次即可，失败时系统安装界面自己会说原因。整文件替换 `SystemPackageInstaller.kt`，和检查更新一样放在 `android/overlay`，`android-update.sh` 检查上游的函数签名、manifest 的 authority 和 `cache_paths.xml`。它不是静默的，所以 `canSystemSilentInstall()` 返回 false：后台自动更新没有 root/Shizuku 时不装，下次打开应用时提示。root/Shizuku 不动。
+- 本机只验证了脚本在 beta.1 客户端（`4593912`）上能跑。Kotlin 编译等 CI；手机上要等下一个 release 才能验证（应用内只会提示比已装版本新的 release）。
