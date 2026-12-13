@@ -17,7 +17,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/http"
-	"github.com/sagernet/sing-box/transport/masque"
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
@@ -82,8 +81,8 @@ func TestWARPOptionsRewrite(t *testing.T) {
 		t.Fatal("client certificate and key do not match: ", err)
 	}
 	wantAddress := []netip.Prefix{netip.MustParsePrefix("100.96.0.1/32"), netip.MustParsePrefix("2606:4700:11:1000::1/128")}
-	if ut.masque.Protocol != "cf-connect-ip" || len(ut.masque.Address) != 2 || ut.masque.Address[0] != wantAddress[0] || ut.masque.Address[1] != wantAddress[1] {
-		t.Fatalf("masque = %+v", ut.masque)
+	if options.Protocol != "cf-connect-ip" || len(options.Address) != 2 || options.Address[0] != wantAddress[0] || options.Address[1] != wantAddress[1] {
+		t.Fatalf("protocol %q, address %v", options.Protocol, options.Address)
 	}
 	// SkipExtendedConnectCheck is only checked here: quic-go's server always
 	// announces Extended CONNECT, so the fake edge cannot leave it out.
@@ -163,6 +162,10 @@ func TestWARPRefused(t *testing.T) {
 		{"no quic", 2, func(o *option.MASQUEClientEndpointOptions) {}, "this build has no QUIC"},
 		{"username", 3, func(o *option.MASQUEClientEndpointOptions) { o.Username = "u" }, "username and password"},
 		{"path", 3, func(o *option.MASQUEClientEndpointOptions) { o.Path = "/x" }, "path is fixed"},
+		{"protocol", 3, func(o *option.MASQUEClientEndpointOptions) { o.Protocol = "connect-ip" }, "protocol is set to cf-connect-ip"},
+		{"address", 3, func(o *option.MASQUEClientEndpointOptions) {
+			o.Address = badoption.Listable[netip.Prefix]{netip.MustParsePrefix("100.96.0.1/32")}
+		}, "warp.address"},
 		{"advertise_routes", 3, func(o *option.MASQUEClientEndpointOptions) {
 			o.AdvertiseRoutes = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 		}, "advertise_routes"},
@@ -209,7 +212,7 @@ func TestMASQUEQUICParams(t *testing.T) {
 	if err != nil || ut.http3.Congestion.Kind() != quicparams.Brutal || ut.http3.Logger == nil {
 		t.Fatalf("h3: %+v, %v", ut.http3, err)
 	}
-	if ut.masque.Protocol != "" || ut.http3.ConnectionIDLength != 0 {
+	if options.Protocol != "" || ut.http3.ConnectionIDLength != 0 {
 		t.Fatal("warp settings without warp")
 	}
 	ut, err = newClientUT(log.StdLogger(), &options, 2)
@@ -223,11 +226,9 @@ func TestMASQUEQUICParams(t *testing.T) {
 	// Without warp and quic_params nothing changes.
 	options = option.MASQUEClientEndpointOptions{Path: "/x", Version: 2}
 	ut, err = newClientUT(log.StdLogger(), &options, 2)
-	if err != nil || ut.masque.Protocol != "" || ut.masque.Address != nil || ut.http3.ConnectionIDLength != 0 ||
+	if err != nil || options.Protocol != "" || options.Address != nil || ut.http3.ConnectionIDLength != 0 ||
 		ut.http3.AdditionalSettings != nil || ut.http3.DraftDatagrams || ut.http3.SkipExtendedConnectCheck || ut.http3.Congestion.Enabled() ||
 		options.Path != "/x" || options.TLS != nil || options.Headers != nil || options.DisableVersionFallback {
 		t.Fatalf("plain: %+v, %v", ut, err)
 	}
 }
-
-var _ = masque.CloudflareProtocol

@@ -17,13 +17,13 @@
     // required: usque endpoint_pub_key (base64 DER or PEM); the server certificate must carry it, no CA check
     "public_key": "<WARP_PUBLIC_KEY>",
     // required: usque ipv4 / ipv6, at most one of each; a bare address = /32, /128.
-    // Used at once: no ADDRESS_REQUEST; an ADDRESS_ASSIGN from the server replaces them
+    // Used at once: no ADDRESS_REQUEST; an ADDRESS_ASSIGN from the server is ignored
     "address": ["100.96.0.1/32", "2606:4700:11:1000::1/128"],
     // default; the CONNECT-IP authority (Xray masqueSettings.host)
     "host": "cloudflareaccess.com"
   },
   // fixed with warp, no options: :protocol cf-connect-ip on path "/", SETTINGS 0x276, 20-byte QUIC connection IDs
-  // refused with warp: username, password, path, advertise_routes
+  // refused with warp: username, password, path, protocol, address, advertise_routes
   "tls": {
     "enabled": true,    // with warp always on
     // empty: no SNI (Xray serverName ""); or a cover SNI

@@ -271,3 +271,13 @@
 - **取舍**：目录归用户、服务是 root，能改目录的程序就能以 root 执行（个人电脑可接受）；`.command` 没签名，第一次要右键打开；只支持完整的 sing-box JSON 订阅。
 - 本机只做了 bash -n、shellcheck、假文件打包、YAML 解析。macOS 上的一切（打补丁的 Go、amd64 交叉编译、dylib 链接、Rosetta、sudo 下的 JXA、launchd）等第一次 CI；`test/macos-smoke.sh` 在 runner 上做安装、经代理请求、订阅更新和重载、坏配置拒绝、本体更新、不兼容本体拒绝、回滚、卸载。
 - **第一次 CI（run 49001955445）**：两个 macOS 构建都在 Build 步骤失败（131 秒，已经过了下载依赖）。日志 API 要仓库管理员权限，读不到。推断的原因：sing-usbip 的 macOS 部分用了 `IOUSBHostControllerInterface`（macOS 15 的 API），部署目标 12.0 时 clang 会拒绝；上游的旧版 macOS 构建也正是因此去掉了 `with_usbip`。所以 macOS 构建去掉 USB/IP（在 12 上本来也用不了）。同时：dylib 不再用 `-all_load` 拉进整个 Chromium 归档，改为只导出 cronet-go 的 purego 加载器要的符号（从它的 `loader_unix.go` 读出，用 `-u` 拉进，逐个检查）；新增 `scripts/ci-run.sh`，失败时把最后 60 行写进公开可读的 annotation，下次不用管理员权限也能看到错误。
+
+## 2026-12-12：sing-box v1.15.0-beta.1（issue #7）
+
+- **失败原因**：`0004-masque-warp.patch` 在四个文件上冲突。上游 beta.1 重写了 masque 客户端：新增 `protocol`、`address`（静态地址：不发 ADDRESS_REQUEST，忽略 ADDRESS_ASSIGN）、`http2_connect_mode`、`capsule_include_context_id`；`OpenTunnel` 改为接收 `*ClientTunnelRequest`；HTTP/3 拨号改用 `dialCtx`；`option/masque.go` 的字段整体重新对齐。
+- **按用户的原则 2（上游已有的就用上游的）**：WARP 的 `:protocol cf-connect-ip` 和静态地址，现在由 `warp_ut.go` 直接填上游的 `protocol`、`address` 选项；用户自己再写这两项就报错。于是 `0004` 不再改 `transport/masque/`，`overlay/transport/masque/client_ut.go` 删除，被替换的上游语句从 4 条减到 2 条（QUIC 拨号、`OpenTunnel` 的返回）。
+- **行为差别**：以前服务端发 ADDRESS_ASSIGN 会覆盖静态地址，现在照上游忽略（WARP 本来就不发）。
+- `patches/BASE` 改为 beta.1 / lx `26f44ac`；两个客户端的 beta.1 提交写进 `.ref`（Android `4593912`，desktop `22da085`）。
+- **本机检查**：新的 beta.1 树上六个补丁全部直接应用（不走 3-way）、gofmt、测试用到的符号都存在。没编译。
+- **为什么用 `[skip ci]` 推送**：补丁现在只适配 beta.1，`upstream.ref` 还是 alpha.18，推送触发的构建必然失败。等下一次 `update`（每天或手动）把 beta.1 当候选构建，通过后自动提升、关闭 #7。
+

@@ -338,13 +338,13 @@ Every field that takes effect, with Brutal on the upload. As a file: [`examples/
     // required: usque endpoint_pub_key (base64 DER or PEM); the server certificate must carry it, no CA check
     "public_key": "<WARP_PUBLIC_KEY>",
     // required: usque ipv4 / ipv6, at most one of each; a bare address = /32, /128.
-    // Used at once: no ADDRESS_REQUEST; an ADDRESS_ASSIGN from the server replaces them
+    // Used at once: no ADDRESS_REQUEST; an ADDRESS_ASSIGN from the server is ignored
     "address": ["100.96.0.1/32", "2606:4700:11:1000::1/128"],
     // default; the CONNECT-IP authority (Xray masqueSettings.host)
     "host": "cloudflareaccess.com"
   },
   // fixed with warp, no options: :protocol cf-connect-ip on path "/", SETTINGS 0x276, 20-byte QUIC connection IDs
-  // refused with warp: username, password, path, advertise_routes
+  // refused with warp: username, password, path, protocol, address, advertise_routes
   "tls": {
     "enabled": true,    // with warp always on
     // empty: no SNI (Xray serverName ""); or a cover SNI
@@ -389,7 +389,7 @@ What `warp` changes, checked when the configuration loads:
 |---|---|
 | `version` | 3 only: 2 (HTTP/2) and 1 fail with an error, and so does a build without QUIC |
 | `disable_version_fallback` | Always on |
-| `username`, `password`, `path`, `advertise_routes` | Refused |
+| `username`, `password`, `path`, `protocol`, `address`, `advertise_routes` | Refused (warp sets `protocol` and `address`) |
 | `headers` | `Host` and `Capsule-Protocol` refused (use `warp.host`). No `User-Agent` unless set here |
 | `tls` | Always enabled. An empty `server_name` sends no SNI. `alpn` only `["h3"]`. Refused: `insecure`, `certificate*`, `client_*`, `disable_sni`, `ech`, `utls`, `reality` |
 | `warp.address` | Required, at most one IPv4 and one IPv6 address |
@@ -513,7 +513,7 @@ flowchart LR
 - **Upstream source, not a fork** → every build starts from the untouched sing-box tag, so there is no merge to maintain. Files are copied in from sing-box-lx, and a few small patches connect them.
 - **The download endpoint is a second XHTTP client** → it reuses every request-shaping rule (padding, placement, headers, HTTP version) and gets its own connection pool.
 - **Both pooled connections are released together** → a closed or failed connection can never leak a slot in either pool.
-- **WARP mode is upstream's CONNECT-IP client with Cloudflare's quirks switched on** → the protocol name, the draft datagram setting, the connection ID length and static addresses are options of the same code path, so standard MASQUE stays upstream's.
+- **WARP mode is upstream's CONNECT-IP client with Cloudflare's quirks switched on** → the protocol name and static addresses are upstream's own `protocol` and `address` options, the draft datagram setting and the connection ID length are options of the same code path, so standard MASQUE stays upstream's.
 
 ## 📁 Project Structure
 

@@ -338,13 +338,13 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
     // 必填：usque 的 endpoint_pub_key（base64 DER 或 PEM）；服务端证书必须是这把公钥，不做 CA 校验
     "public_key": "<WARP_PUBLIC_KEY>",
     // 必填：usque 的 ipv4 / ipv6，各至多一个；不带掩码时为 /32、/128。
-    // 隧道建立后直接使用，不发 ADDRESS_REQUEST；服务端若下发 ADDRESS_ASSIGN，以服务端为准
+    // 隧道建立后直接使用，不发 ADDRESS_REQUEST；服务端下发的 ADDRESS_ASSIGN 会被忽略
     "address": ["100.96.0.1/32", "2606:4700:11:1000::1/128"],
     // 默认值；CONNECT-IP 的 authority（Xray 的 masqueSettings.host）
     "host": "cloudflareaccess.com"
   },
   // 开 warp 时固定、没有选项：:protocol 为 cf-connect-ip、路径 "/"、SETTINGS 0x276、QUIC 连接 ID 20 字节
-  // 开 warp 时拒绝：username、password、path、advertise_routes
+  // 开 warp 时拒绝：username、password、path、protocol、address、advertise_routes
   "tls": {
     "enabled": true,    // 开 warp 时总是开启
     // 留空：不发 SNI（Xray 的 serverName ""）；也可以填伪装 SNI
@@ -389,7 +389,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 |---|---|
 | `version` | 只能是 3：写 2（HTTP/2）或 1 会报错，没有 QUIC 的构建同样报错 |
 | `disable_version_fallback` | 总是开启 |
-| `username`、`password`、`path`、`advertise_routes` | 拒绝 |
+| `username`、`password`、`path`、`protocol`、`address`、`advertise_routes` | 拒绝（`protocol`、`address` 由 warp 设置） |
 | `headers` | 拒绝 `Host` 和 `Capsule-Protocol`（用 `warp.host`）。不在这里设 `User-Agent` 就不发 |
 | `tls` | 总是开启。`server_name` 留空时不发 SNI。`alpn` 只能是 `["h3"]`。拒绝：`insecure`、`certificate*`、`client_*`、`disable_sni`、`ech`、`utls`、`reality` |
 | `warp.address` | 必填，IPv4、IPv6 各至多一个 |
@@ -513,7 +513,7 @@ flowchart LR
 - **用上游源码，不 fork** → 每次构建都从原样的 sing-box tag 开始，没有合并要维护。文件从 sing-box-lx 复制进来，再用几个小补丁接上。
 - **下行端点就是第二个 XHTTP 客户端** → 请求构造的所有规则（padding、placement、headers、HTTP 版本）直接复用，连接池各用各的。
 - **两条池化连接一起释放** → 连接关闭或失败时，两个池都不会漏掉占用。
-- **WARP 模式就是上游的 CONNECT-IP 客户端打开了 Cloudflare 的那些特殊行为** → 协议名、草案版 datagram 设置、连接 ID 长度和静态地址都是同一条代码路径上的选项，标准 MASQUE 仍是上游的原样。
+- **WARP 模式就是上游的 CONNECT-IP 客户端打开了 Cloudflare 的那些特殊行为** → 协议名和静态地址直接用上游自带的 `protocol`、`address` 选项，草案版 datagram 设置和连接 ID 长度是同一条代码路径上的选项，标准 MASQUE 仍是上游的原样。
 
 ## 📁 项目结构
 

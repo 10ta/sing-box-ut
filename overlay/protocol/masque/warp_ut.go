@@ -18,7 +18,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/http"
-	"github.com/sagernet/sing-box/transport/masque"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json/badoption"
@@ -30,29 +29,34 @@ import (
 // WARP mode, HTTP/3 only for now:
 //   - CONNECT-IP with :protocol "cf-connect-ip" on path "/", authority
 //     warp.host (default cloudflareaccess.com), no ADDRESS_REQUEST: the tunnel
-//     uses warp.address at once;
+//     uses warp.address at once (upstream's protocol and address options,
+//     set from warp);
 //   - SETTINGS 0x276 (draft HTTP Datagrams) sent and accepted, no wait for the
 //     server to announce Extended CONNECT, QUIC connection IDs of 20 bytes, no
 //     User-Agent unless headers set one;
 //   - TLS: a client certificate made from warp.private_key, the server
 //     certificate checked against warp.public_key only (no CA check); no SNI
 //     when tls.server_name is empty;
-//   - refused: version 1 and 2, username/password, path, advertise_routes, a
-//     Host or Capsule-Protocol header, and TLS fields that the keys replace or
+//   - refused: version 1 and 2, username/password, path, protocol, address,
+//     advertise_routes, a Host or Capsule-Protocol header, and TLS fields that the keys replace or
 //     that cannot work here (insecure, certificate*, client_*, disable_sni,
 //     alpn other than h3, ech, utls, reality);
 //   - disable_version_fallback is forced on: there is no HTTP/2 to fall back
 //     to.
 
-const defaultWARPHost = "cloudflareaccess.com"
+const (
+	defaultWARPHost = "cloudflareaccess.com"
+	// warpProtocol is the :protocol Cloudflare's WARP edge expects.
+	warpProtocol = "cf-connect-ip"
+)
 
 type clientUT struct {
-	http3  http.HTTP3UTOptions
-	masque masque.ClientUTOptions
+	http3 http.HTTP3UTOptions
 }
 
 // newClientUT is called once the HTTP version is resolved. It may rewrite
-// options (tls, headers, path, disable_version_fallback) for WARP mode.
+// options (tls, headers, path, protocol, address, disable_version_fallback)
+// for WARP mode.
 func newClientUT(logger log.ContextLogger, options *option.MASQUEClientEndpointOptions, version int) (clientUT, error) {
 	var ut clientUT
 	congestion, err := quicparams.Parse("masque-client", options.QUICParams)
@@ -93,6 +97,12 @@ func prepareWARP(options *option.MASQUEClientEndpointOptions, version int, ut *c
 	if options.Path != "" {
 		return E.New("path is fixed to \"/\" in warp mode, remove it")
 	}
+	if options.Protocol != "" {
+		return E.New("protocol is set to " + warpProtocol + " in warp mode, remove it")
+	}
+	if len(options.Address) > 0 {
+		return E.New("address: use warp.address")
+	}
 	if len(options.AdvertiseRoutes) > 0 {
 		return E.New("advertise_routes cannot be used with warp")
 	}
@@ -129,6 +139,8 @@ func prepareWARP(options *option.MASQUEClientEndpointOptions, version int, ut *c
 	}
 	options.TLS = &tlsOptions
 	options.Path = "/"
+	options.Protocol = warpProtocol
+	options.Address = addresses
 	options.DisableVersionFallback = true
 	headers := make(badoption.HTTPHeader, len(options.Headers)+1)
 	for name, values := range options.Headers {
@@ -136,7 +148,6 @@ func prepareWARP(options *option.MASQUEClientEndpointOptions, version int, ut *c
 	}
 	headers["Host"] = badoption.Listable[string]{host}
 	options.Headers = headers
-	ut.masque = masque.ClientUTOptions{Protocol: masque.CloudflareProtocol, Address: addresses}
 	ut.http3.ConnectionIDLength = 20
 	ut.http3.AdditionalSettings = map[uint64]uint64{http.SettingDatagramDraft00: 1}
 	ut.http3.DraftDatagrams = true

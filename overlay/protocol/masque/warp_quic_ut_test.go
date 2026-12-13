@@ -223,9 +223,10 @@ func TestWARPAgainstFakeEdge(t *testing.T) {
 		Context:    ctx,
 		Logger:     logger,
 		HTTPClient: httpClient,
+		Protocol:   options.Protocol,
 		Path:       options.Path,
+		Address:    options.Address,
 		Handler:    sink,
-		UT:         ut.masque,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +316,11 @@ func TestWARPPinRejectsOtherServer(t *testing.T) {
 	defer httpClient.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream, err := httpClient.OpenTunnel(ctx, masque.CloudflareProtocol, "/")
+	request, err := http.NewClientTunnelRequest(options.Protocol, "/", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := httpClient.OpenTunnel(ctx, request)
 	if err == nil {
 		stream.Close()
 		t.Fatal("tunnel opened to a server with another key")

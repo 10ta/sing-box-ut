@@ -1,11 +1,11 @@
 diff --git a/option/masque.go b/option/masque.go
-index f25ea39..86d0dc9 100644
+index bf4222e..0d81fe4 100644
 --- a/option/masque.go
 +++ b/option/masque.go
-@@ -37,6 +37,9 @@ type _MASQUEClientEndpointOptions struct {
- 	OnDemand               bool                 `json:"on_demand,omitempty"`
- 	HTTP2Options           HTTP2Options         `json:"-"`
- 	HTTP3Options           QUICOptions          `json:"-"`
+@@ -41,6 +41,9 @@ type _MASQUEClientEndpointOptions struct {
+ 	OnDemand                bool                             `json:"on_demand,omitempty"`
+ 	HTTP2Options            HTTP2Options                     `json:"-"`
+ 	HTTP3Options            QUICOptions                      `json:"-"`
 +
 +	WARP       *MASQUEWARPOptions `json:"warp,omitempty"`        // ut: masque_ut.go
 +	QUICParams *QUICParamsOptions `json:"quic_params,omitempty"` // ut: quic_params_ut.go
@@ -13,7 +13,7 @@ index f25ea39..86d0dc9 100644
  
  type MASQUEClientEndpointOptions _MASQUEClientEndpointOptions
 diff --git a/protocol/masque/client.go b/protocol/masque/client.go
-index 19bc4b8..1c7d451 100644
+index dc2a7bd..bf8b1a9 100644
 --- a/protocol/masque/client.go
 +++ b/protocol/masque/client.go
 @@ -77,6 +77,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
@@ -36,20 +36,11 @@ index 19bc4b8..1c7d451 100644
  	})
  	if err != nil {
  		return nil, err
-@@ -142,6 +148,8 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
- 		Path:            options.Path,
- 		AdvertiseRoutes: options.AdvertiseRoutes,
- 		Handler:         clientEndpoint,
-+
-+		UT: ut.masque, // ut
- 	})
- 	if err != nil {
- 		httpClient.Close()
 diff --git a/transport/http/client.go b/transport/http/client.go
-index b0d17ca..614b168 100644
+index b9a6fe2..4f6c5fc 100644
 --- a/transport/http/client.go
 +++ b/transport/http/client.go
-@@ -51,6 +51,8 @@ type ClientOptions struct {
+@@ -49,6 +49,8 @@ type ClientOptions struct {
  	DisableVersionFallback bool
  	HTTP2Options           option.HTTP2Options
  	HTTP3Options           option.QUICOptions
@@ -59,7 +50,7 @@ index b0d17ca..614b168 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index 9577c02..3e587c9 100644
+index 9247f87..c6e3dba 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
 @@ -25,6 +25,7 @@ import (
@@ -70,7 +61,7 @@ index 9577c02..3e587c9 100644
  }
  
  type http3ClientImpl struct {
-@@ -40,11 +41,15 @@ type http3ClientImpl struct {
+@@ -41,11 +42,15 @@ type http3ClientImpl struct {
  	access        sync.Mutex
  	conn          *http3Conn
  	dial          *dialOffer
@@ -86,16 +77,16 @@ index 9577c02..3e587c9 100644
  }
  
  func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
-@@ -113,7 +118,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -121,7 +126,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	var quicConn *quic.Conn
- 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
+ 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(dialCtx), N.NetworkUDP, c.server)
  	if err == nil {
--		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
-+		quicConn, err = c.dialQUICUT(ctx, rawConn) // ut: was qtls.DialEarly
+-		quicConn, err = qtls.DialEarly(dialCtx, rawConn, c.tlsConfig, c.quicConfig, nil)
++		quicConn, err = c.dialQUICUT(dialCtx, rawConn) // ut: was qtls.DialEarly
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -142,6 +147,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -150,6 +155,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  		return nil, net.ErrClosed
  	}
  	c.conn = &http3Conn{ClientConn: c.transport.NewClientConn(quicConn), streams: 1}
@@ -103,7 +94,7 @@ index 9577c02..3e587c9 100644
  	return c.conn, nil
  }
  
-@@ -169,6 +175,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -177,6 +183,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  				if !conn.Settings().EnableExtendedConnect {
  					err = errHTTP3ExtendedConnectUnsupported
  				}
@@ -113,7 +104,7 @@ index 9577c02..3e587c9 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -271,11 +280,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request tunnelRequest)
+@@ -279,11 +288,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}
@@ -127,55 +118,3 @@ index 9577c02..3e587c9 100644
  }
  
  func (c *http3ClientImpl) CloseIdleConnections() {
-diff --git a/transport/masque/client.go b/transport/masque/client.go
-index 67415ca..a0c5870 100644
---- a/transport/masque/client.go
-+++ b/transport/masque/client.go
-@@ -40,6 +40,8 @@ type ClientOptions struct {
- 	Path            string
- 	AdvertiseRoutes []netip.Prefix
- 	Handler         ClientHandler
-+
-+	UT ClientUTOptions // ut: see client_ut.go
- }
- 
- type Client struct {
-@@ -57,6 +59,8 @@ type Client struct {
- 	lastError       error
- 	stateUpdated    chan struct{}
- 	loopDone        chan struct{}
-+
-+	ut ClientUTOptions // ut
- }
- 
- type clientSession struct {
-@@ -86,6 +90,8 @@ func NewClient(options ClientOptions) (*Client, error) {
- 		advertiseRoutes: advertiseRoutes,
- 		handler:         options.Handler,
- 		stateUpdated:    make(chan struct{}),
-+
-+		ut: options.UT, // ut
- 	}, nil
- }
- 
-@@ -164,7 +170,7 @@ func (c *Client) loop() {
- 
- func (c *Client) connect() (bool, error) {
- 	dialCtx, cancelDial := context.WithTimeout(c.ctx, C.TCPTimeout)
--	stream, err := c.httpClient.OpenTunnel(dialCtx, upgradeToken, c.template.Expand())
-+	stream, err := c.httpClient.OpenTunnel(dialCtx, c.ut.protocol(), c.template.Expand()) // ut: was upgradeToken
- 	cancelDial()
- 	if err != nil {
- 		return false, err
-@@ -179,10 +185,7 @@ func (c *Client) connect() (bool, error) {
- 	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom)
- 	c.current = current
- 	c.access.Unlock()
--	err = current.writeCapsule(newAddressCapsule(capsuleTypeAddressRequest, []AssignedAddress{
--		{RequestID: 1, Prefix: netip.PrefixFrom(netip.IPv4Unspecified(), 32)},
--		{RequestID: 2, Prefix: netip.PrefixFrom(netip.IPv6Unspecified(), 128)},
--	}))
-+	err = current.requestAddressesUT() // ut: ADDRESS_REQUEST, or the static addresses
- 	if err == nil && len(c.advertiseRoutes) > 0 {
- 		err = current.writeCapsule(newRouteCapsule(c.advertiseRoutes))
- 	}
