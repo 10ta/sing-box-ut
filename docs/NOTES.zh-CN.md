@@ -296,3 +296,21 @@
 - **数据怎么到面板**：改 proto 会让补丁和上游的每次 proto 改动冲突；响应头和 trailer 在 SFW 的 IPC 传输里会丢。所以内核在 `GroupItem` 末尾追加未知字段 9001（JSON），protobuf-es 把它留在 `$unknown` 里，其他客户端直接跳过。请求方向沿用测速地址的做法，加请求头 `X-UT-URLTest-Samples`。
 - `0005` 顺便改成纯插入：`URLTest` 在上游代码之前交给 `group.URLTestUT`。
 - 本机只检查了 gofmt、补丁在干净的 beta.1 上不用 3-way 就能应用且结果和编辑过的树一致、面板补丁在干净的 `ed54661` 上无警告、README 的示例块一致。编译、vet、单元测试、面板 lint/tsc/vitest 都等 CI；SFW 是否保留字段 9001、浏览器里的实际效果、真实部署上的行为都没验证。
+
+## 2026-12-14：tinyfecVPN、queqiao 调研；把 tsubasa 的做法搬进 ut 要做什么
+- **先做二进制实测**：用户的一台服务器上跑 `tsubasa-tun` 服务端（不开 `-gateway`，隧道只通本机，出口交给本机 sing-box 的 mixed 入站），Windows 上 yamabiko 走 SOCKS 模式，sing-box 用 socks 出站经它出去。部署和验收清单在用户的私有配置仓库里。
+- **tinyfecVPN**（wangyu-，MIT，C++，2017 年起）：Reed-Solomon 分组 FEC，固定冗余比例，可把一组打散到一段时间里抗突发丢包；不自适应、不测路径。值得学的只有"突发丢包要打散"。
+- **queqiao**（bojieli，MIT，Go，2026-08 起）：QUIC 为主、TLS/TCP 兜底的长距离传输，本地给 SOCKS5（含 UDP ASSOCIATE）。所有流共用一个路径模型；丢包不当拥塞信号，刹车是"RTT 不超过最小 RTT 的两倍"，按测得的丢包率定 FEC 冗余；滑动窗口编码；上下行分开控制；交互流量优先。它公布的对比里大流量快过 hy2、TUIC，但大流量下 SSH p99 更差。MIT 许可，代码可以合法进 GPL 的 ut，这点和 tsubasa 不同。
+- **tsubasa 的核心做法**（PolyForm-Noncommercial，只借鉴思路，不照搬代码或线格式）：避开被丢弃的包长区间并自动测出区间；系统性随机线性码 FEC，按接收端丢包率自适应、按尾部定冗余，再加 HARQ；多源端口多路径，每条路径各自测丢包和 RTT，只走好的；接收端重排序。
+- **对 ut 的判断**：
+  - 服务器跑的也是 ut 内核，两端都能改。
+  - 只有 UDP 上的协议受益（hy2、TUIC、HTTP/3 的 XHTTP、masque）；anytls、naive（H2）等 TCP 协议的外层丢包由内核 TCP 重传，FEC 帮不上。
+  - tsubasa 的标题数字（TCP 11 → 105 Mbit/s）比的是隧道里的 TCP 开不开 FEC。hy2 + Brutal 本来就不因丢包降速，内层是 QUIC 流也没有 TCP 误判乱序的问题，所以对 hy2 的提升会小得多，主要在尾延迟和多路径选线。实测里 tsubasa 只赢 TCP 类节点、不赢 hy2，就说明收益来自"UDP + 不怕丢包的拥塞控制"，hy2 已经有了。
+- **要做的话怎么做**：给 QUIC 下面垫一层 PacketConn（暂名 `ut_shim`），不动 quic-go 和 sing-quic：
+  1. 客户端包住传给 hy2/TUIC 出站的 dialer，`ListenPacket` 返回 shim；服务端包住入站的 UDP 监听，按会话 ID 区分客户端。补丁只插入选项字段和两处包装调用，逻辑在 overlay。
+  1. 第一期 FEC：分组或滑动窗口编码（可参考 queqiao 的 MIT 实现，或用 klauspost/reedsolomon，后者要动 go.mod），接收端报丢包率、发送端调冗余；修复包大小算进 hy2 的 `initial_packet_size` 和 gecko 的包长范围；shim 在 obfs 里面。
+  1. 第二期多路径：客户端开 N 个源端口，包头带路径号和序号，两端按对端回报各选好路径；QUIC 自己处理乱序，不需要重排序缓冲。
+  1. 第三期才考虑自动测包长区间：gecko 已能手动避开，先用 qbreak 测线路有没有这种区间。
+  1. 测试：CI 里用进程内的丢包、多路由 UDP 中继（像 `delayedUDPRelay`），不依赖 netem。
+  - 量级：第一期约 1500–2500 行 Go 加测试，几轮 CI；新线格式，两端都要升级，不开选项时行为不变。
+- **前提**：先看 tsubasa 对 hy2 的晚高峰实测，再看多端口测量（portprobe）；都说值得才开工。queqiao 也可以同样做一次二进制实测。
