@@ -13,6 +13,8 @@ interface TestedItem {
   urlTestTime: bigint | number;
 }
 
+const urlTestMarker = (item: TestedItem) => String(item.urlTestTime);
+
 const NOTHING = new Set<string>();
 
 // A node's own test: pending from start() until its test time changes, or
@@ -34,30 +36,34 @@ export function usePendingUntilChange(marker: string, timeoutMs: number): [boole
 }
 
 // A group's test: every node of the group is pending from start() until its
-// own test time changes. The test ends when none is left, or when no result
-// has arrived for ITEM_TEST_TIMEOUT (nodes that failed without an earlier
-// result).
-export function useGroupTest(items: readonly TestedItem[]) {
+// marker (by default its test time) changes. The test ends when none is left,
+// or when no result has arrived for timeoutMs (nodes that failed without an
+// earlier result).
+export function useGroupTest<T extends TestedItem>(
+  items: readonly T[],
+  marker: (item: T) => string = urlTestMarker,
+  timeoutMs: number = ITEM_TEST_TIMEOUT,
+) {
   const [baseline, setBaseline] = useState<ReadonlyMap<string, string> | null>(null);
   const waiting =
     baseline === null
       ? NOTHING
-      : new Set(items.filter((item) => baseline.get(item.tag) === String(item.urlTestTime)).map((item) => item.tag));
+      : new Set(items.filter((item) => baseline.get(item.tag) === marker(item)).map((item) => item.tag));
   if (baseline !== null && waiting.size === 0) {
     setBaseline(null);
   }
-  const progress = baseline === null ? "" : items.map((item) => String(item.urlTestTime)).join();
+  const progress = baseline === null ? "" : items.map(marker).join();
   useEffect(() => {
     if (baseline === null) {
       return;
     }
-    const timer = window.setTimeout(() => setBaseline(null), ITEM_TEST_TIMEOUT);
+    const timer = window.setTimeout(() => setBaseline(null), timeoutMs);
     return () => window.clearTimeout(timer);
-  }, [baseline, progress]);
+  }, [baseline, progress, timeoutMs]);
   return {
     testing: baseline !== null,
     isTesting: (tag: string) => waiting.has(tag),
-    start: () => setBaseline(new Map(items.map((item) => [item.tag, String(item.urlTestTime)]))),
+    start: () => setBaseline(new Map(items.map((item) => [item.tag, marker(item)]))),
   };
 }
 

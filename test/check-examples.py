@@ -8,6 +8,8 @@ README.md and of README.zh-CN.md, in the same order (the comments are
 translated there, the JSON is not). Each example then goes through
 `sing-box check` as the only outbound (masque-client: the only endpoint), with
 the placeholders filled in and "encryption" dropped (a real key needs Xray).
+An example that is a list is a set of groups: it becomes the outbounds, with a
+direct outbound for each member it names but does not define.
 The WARP keys are throwaway test keys, valid only in form.
 """
 import json
@@ -23,6 +25,7 @@ EXAMPLES = [
     "examples/sing-box-client.jsonc",
     "examples/sing-box-warp-minimal.jsonc",
     "examples/sing-box-warp.jsonc",
+    "examples/sing-box-groups.jsonc",
 ]
 PLACEHOLDERS = {
     "<UUID>": "6d0f1a52-3c0e-4f0e-9b1f-5a8f4f0c7d11",
@@ -67,6 +70,17 @@ def load(text, where):
         sys.exit(f"FAIL: {where}: {e}")
 
 
+def groups_with_members(groups):
+    outbounds = list(groups)
+    defined = {group["tag"] for group in groups}
+    for group in groups:
+        for tag in group.get("outbounds", []):
+            if tag not in defined:
+                outbounds.append({"type": "direct", "tag": tag})
+                defined.add(tag)
+    return outbounds
+
+
 def main():
     singbox = sys.argv[1]
     examples = []
@@ -87,10 +101,14 @@ def main():
         for placeholder, value in PLACEHOLDERS.items():
             text = text.replace(placeholder, value)
         outbound = json.loads(text)
-        outbound.pop("encryption", None)
-        section = "endpoints" if outbound["type"] == "masque-client" else "outbounds"
+        if isinstance(outbound, list):
+            config = {"log": {"level": "error"}, "outbounds": groups_with_members(outbound)}
+        else:
+            outbound.pop("encryption", None)
+            section = "endpoints" if outbound["type"] == "masque-client" else "outbounds"
+            config = {"log": {"level": "error"}, section: [outbound]}
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump({"log": {"level": "error"}, section: [outbound]}, f)
+            json.dump(config, f)
         result = subprocess.run([singbox, "check", "-c", f.name], capture_output=True, text=True)
         os.unlink(f.name)
         if result.returncode != 0:

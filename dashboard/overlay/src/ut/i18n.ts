@@ -27,6 +27,22 @@ const STRINGS = {
   "Card opacity": { "zh-Hans": "卡片不透明度", "zh-Hant": "卡片不透明度" },
   "Background blur": { "zh-Hans": "背景模糊", "zh-Hant": "背景模糊" },
   "Background mask": { "zh-Hans": "背景遮罩", "zh-Hant": "背景遮罩" },
+  "Quality test": { "zh-Hans": "质量测试", "zh-Hant": "品質測試" },
+  "Quality samples": { "zh-Hans": "质量测试次数", "zh-Hant": "品質測試次數" },
+  "Quality samples note": {
+    en: "A quality test sends this many requests to each node and shows the median delay and the share that failed; the colour follows the 90th percentile plus a penalty for failures. Click a node's delay to test it, or the group's quality button to test every node.",
+    "zh-Hans": "质量测试对每个节点发送这么多次请求，显示中位延迟和失败比例；颜色按 p90 延迟加失败惩罚计算。点节点上的延迟测试该节点，点组标题栏的质量测试按钮测整组。",
+    "zh-Hant": "品質測試對每個節點發送這麼多次請求，顯示中位延遲和失敗比例；顏色依 p90 延遲加失敗懲罰計算。點節點上的延遲測試該節點，點群組標題列的品質測試按鈕測整組。",
+  },
+  "Click for a quality test": { "zh-Hans": "点击进行质量测试", "zh-Hant": "點擊進行品質測試" },
+  Failed: { "zh-Hans": "失败", "zh-Hant": "失敗" },
+  Median: { "zh-Hans": "中位", "zh-Hant": "中位" },
+  Jitter: { "zh-Hans": "抖动", "zh-Hant": "抖動" },
+  Degraded: {
+    en: "Degraded: left out by urltest groups with ut_quality and by ut_balance",
+    "zh-Hans": "已劣化：带 ut_quality 的 urltest 组和 ut_balance 不会选用",
+    "zh-Hant": "已劣化：帶 ut_quality 的 urltest 組和 ut_balance 不會選用",
+  },
 } satisfies Record<string, { en?: string; "zh-Hans": string; "zh-Hant": string }>;
 
 export type StringKey = keyof typeof STRINGS;

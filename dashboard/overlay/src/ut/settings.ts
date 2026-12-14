@@ -7,6 +7,8 @@ import { useSyncExternalStore } from "react";
 export const DEFAULT_TEST_URL = "https://cp.cloudflare.com";
 // Sent with every URL test; the kernel reads it in daemon/urltest_ut.go.
 export const TEST_URL_HEADER = "X-UT-URLTest-URL";
+// Sent with a quality test: requests per node (daemon/quality_ut.go).
+export const SAMPLES_HEADER = "X-UT-URLTest-Samples";
 export const LOCAL_IMAGE = "local-image";
 
 export const KEYS = {
@@ -16,6 +18,7 @@ export const KEYS = {
   cardOpacity: "ut.bg.cardOpacity",
   blur: "ut.bg.blur",
   mask: "ut.bg.mask",
+  qualitySamples: "ut.quality.samples",
 } as const;
 
 export interface RangeSetting {
@@ -29,6 +32,8 @@ export interface RangeSetting {
 export const CARD_OPACITY: RangeSetting = { key: KEYS.cardOpacity, min: 0, max: 100, step: 5, fallback: 75 };
 export const BLUR: RangeSetting = { key: KEYS.blur, min: 0, max: 40, step: 1, fallback: 0 };
 export const MASK: RangeSetting = { key: KEYS.mask, min: 0, max: 90, step: 5, fallback: 0 };
+// The kernel accepts 1 to 50; fewer than 3 says little about loss.
+export const QUALITY_SAMPLES: RangeSetting = { key: KEYS.qualitySamples, min: 3, max: 30, step: 1, fallback: 10 };
 
 const STORAGE_PREFIX = "sing-box-dashboard.";
 
@@ -102,6 +107,10 @@ export function testUrlOf(stored: string | null): string {
 
 export function loadTestUrl(): string {
   return testUrlOf(loadStoredString(KEYS.testUrl));
+}
+
+export function loadQualitySamples(): number {
+  return parseRange(loadStoredString(KEYS.qualitySamples) ?? "", QUALITY_SAMPLES);
 }
 
 // A background is an http(s) or data URL, or LOCAL_IMAGE for a picked file.

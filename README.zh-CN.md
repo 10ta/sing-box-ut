@@ -13,7 +13,8 @@
 - VLESS encryption（`mlkem768x25519plus`）、X-Padding 混淆、XMUX、uTLS 指纹。
 - HTTP/3 的拥塞控制可选 BBR 或 Brutal（Xray `finalmask.quicParams` 的 `force-brutal`）。
 - `masque-client` 端点支持走 MASQUE（HTTP/3）连接 Cloudflare WARP 和 Zero Trust，同样可用 Brutal 或 BBR。只对本地模拟的 Cloudflare 边缘测过，还没对 Cloudflare 本身测过。
-- 上游的网页面板，加上右键测速、可设置的测速地址和自定义背景，由 sing-box 的 `api` 服务提供。
+- 每个节点的质量测试（失败率、中位、p90），按它选节点并避开劣化节点的 `urltest` 选项，以及把网站分散到同一台服务器多个协议上的 `ut_balance` 组。
+- 上游的网页面板，加上右键测速、点击质量测试、可设置的测速地址和自定义背景，由 sing-box 的 `api` 服务提供。
 
 ## 目录
 
@@ -289,7 +290,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 }
 ```
 
-对应的服务端在 [`examples/`](examples/) 里：[`xray-server.json`](examples/xray-server.json)（一个 Xray inbound）和 [`Caddyfile`](examples/Caddyfile)（在它前面做 TLS 终结，两台服务器都用）。全部四份客户端示例（这两份和下面 WARP 的两份）每次构建都由 `test/check-examples.py` 跑 `sing-box check`，并核对和两份 README 里的一致；服务端示例通过了 `xray run -test`；Caddyfile 本文档的作者没有实际运行过。
+对应的服务端在 [`examples/`](examples/) 里：[`xray-server.json`](examples/xray-server.json)（一个 Xray inbound）和 [`Caddyfile`](examples/Caddyfile)（在它前面做 TLS 终结，两台服务器都用）。全部五份客户端示例（这两份、下面 WARP 的两份和组示例）每次构建都由 `test/check-examples.py` 跑 `sing-box check`，并核对和两份 README 里的一致；服务端示例通过了 `xray run -test`；Caddyfile 本文档的作者没有实际运行过。
 
 ### HTTP/3
 
@@ -399,6 +400,44 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 
 不开 `warp` 时，`masque-client` 的行为和上游完全一样，唯一的新增是 `quic_params`。
 
+### 质量测试与负载均衡
+
+一次 URL 测试只测一个请求。在丢包的线路上，延迟最低的节点可能恰好最不稳。**质量测试**经一个节点发多次请求（每次新建连接），记录失败率、中位延迟、p90 延迟和抖动（p90 − 中位）。在它之上有两个组选项，只有本仓库的内核认识，官方内核会拒绝。
+
+- `urltest` 组的 `ut_quality`：每轮检查改为质量测试，按分数 = p90 + 失败率 × `loss_penalty` 选节点，仍以 `tolerance` 防抖。成员劣化期间不被选用：连续两轮失败率超过 `degrade_loss`，或某一轮全部失败。不配 `ut_quality` 时，行为和上游完全一样。
+- 新的组类型 `ut_balance`：每个网站（注册域名，如 `example.co.uk`；没有域名时用 IP 地址）总是走同一个成员，在质量测试达标的成员之间用 rendezvous 哈希选出。不同网站分散到不同成员上，用于同一台服务器的多个协议：每个协议只承载一部分流量，某个协议或端口被封时，它承载的网站会挪到其余成员上。只有掉出的成员上的网站会挪动，其他网站不动。没有成员达标时，用最好的那个。已经建立的连接从不中断，也不能手动选成员。对按 IP 地址的封锁和统计没有帮助：所有成员连的仍是同一台服务器。
+
+下面两个组放进 `outbounds`，成员的 tag 换成自己的节点。文件：[`examples/sing-box-groups.jsonc`](examples/sing-box-groups.jsonc)。
+
+```jsonc
+[
+  {
+    "type": "urltest",
+    "tag": "auto",
+    "outbounds": ["us-hy2", "us-anytls", "kr-hy2"],
+    "url": "https://cp.cloudflare.com",
+    "interval": "3m", // 默认 3m；每轮检查对每个成员发 ut_quality.samples 次请求
+    "tolerance": 50, // 分数的毫秒数，默认 50；别的成员要好出这么多才切换
+    // "idle_timeout": "30m",
+    // "interrupt_exist_connections": false,
+    "ut_quality": {
+      "samples": 6, // 每个成员每轮的请求数，1-50，默认 6
+      "loss_penalty": 1000, // 毫秒，默认 1000；分数 = p90 延迟 + 失败率 × loss_penalty
+      "degrade_loss": 20 // 百分比，默认 20；连续两轮超过（或一轮全部失败）：暂不使用
+    }
+  },
+  {
+    "type": "ut_balance", // 每个网站（注册域名）固定一个成员，只用达标的成员
+    "tag": "spread-us",
+    "outbounds": ["us-hy2", "us-anytls", "us-naive"], // 用于同一台服务器的不同协议
+    "url": "https://cp.cloudflare.com",
+    "interval": "3m"
+    // "idle_timeout": "30m",
+    // "ut_quality": { "samples": 6, "loss_penalty": 1000, "degrade_loss": 20 } // 默认值，这里总是开启
+  }
+]
+```
+
 ### 面板（dashboard）
 
 每个 release 还会构建上游的网页面板 [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)，由 sing-box 自己的 `api` 服务提供，不再需要 Clash API 或外部面板。在上游基础上加了：
@@ -406,10 +445,11 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 - 右键节点卡片（触屏长按）：直接测这个节点，不弹菜单。
 - 右键组卡片的空白处：测整组。内核会逐层进入嵌套的组。组里每个节点都转圈，直到它自己的结果回来；结果逐个节点到达（官方内核要等组里最慢的节点回应或 15 秒超时后，才一次性显示整组结果）。
 - 左键组卡片的空白处：展开或收起。
-- **设置 → 偏好**（`#/settings/preferences`）：背景图片（URL 或本地文件），以及卡片不透明度、背景模糊和遮罩；还有测速地址，默认 `https://cp.cloudflare.com`。
+- 点节点的延迟（没测过时是“—”）：对这个节点做一次[质量测试](#质量测试与负载均衡)。显示“中位 ms · 丢包 %”，按分数着色；悬停提示里有 p90、抖动和样本数，⚠ 表示 `ut_quality` 或 `ut_balance` 暂不使用这个成员。组的 URL 测试按钮旁的图标对整组做质量测试，逐个节点出结果。
+- **设置 → 偏好**（`#/settings/preferences`）：背景图片（URL 或本地文件），以及卡片不透明度、背景模糊和遮罩；还有测速地址，默认 `https://cp.cloudflare.com`；以及每次质量测试的样本数，默认 10（3 到 30）。
 - 在浏览器里，面板的实时更新（组、状态、日志等）走 WebSocket，不再占着一直打开的 HTTP 请求。浏览器对同一主机只开 6 个 HTTP/1.1 连接（所有标签页共用），以前这些更新会把连接占满，测速请求要等好几秒才发得出去。如果中间的代理不转发 WebSocket，各个更新会退回原来的方式。
 
-测速地址用于单个节点和 selector 组。`urltest` 组仍用它自己配置里的 `url`，因为它要根据这些结果选节点；没配 `url` 时用 sing-box 的默认值 `https://www.gstatic.com/generate_204`。面板通过请求头 `X-UT-URLTest-URL` 发送这个地址。官方内核会忽略这个头、用默认地址；如果从别的源（origin）跨域连接官方内核，它会拒绝这个头（CORS），测速失败。
+测速地址用于单个节点和 selector 组。`urltest` 组仍用它自己配置里的 `url`，因为它要根据这些结果选节点；没配 `url` 时用 sing-box 的默认值 `https://www.gstatic.com/generate_204`。面板通过请求头 `X-UT-URLTest-URL` 发送这个地址，用 `X-UT-URLTest-Samples` 请求质量测试；内核把结果放进它本来就在推送的组数据里（一个其他客户端会跳过的未知 protobuf 字段）。官方内核会忽略这个头、用默认地址；如果从别的源（origin）跨域连接官方内核，它会拒绝这个头（CORS），测速失败。
 
 把 `api` 服务的面板指向 `dashboard-pages` 分支，每个 release 都会更新它（GitHub 不能直连时加上 `http_client`）：
 
@@ -532,8 +572,9 @@ flowchart LR
 │   ├── 0002-lx-xhttp-download.patch   # the download endpoint, on the copied lx files
 │   ├── 0003-xhttp-quic-params.patch   # quic_params (QUIC congestion control), on the copied lx files
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
-│   ├── 0005-urltest-url.patch         # dashboard URL tests: its test URL, results node by node
-│   └── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
+│   ├── 0005-urltest-url.patch         # dashboard URL and quality tests: test URL, samples, results node by node
+│   ├── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
+│   └── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
@@ -562,7 +603,7 @@ flowchart LR
 │   ├── report-issue.sh       # the issue opened when a build fails
 │   └── notify-telegram.sh    # the Telegram summary
 ├── test/interop/             # runs the client against a real Xray server
-├── examples/                 # complete configs: sing-box XHTTP and WARP clients, Xray server, Caddyfile
+├── examples/                 # complete configs: sing-box XHTTP and WARP clients, quality groups, Xray server, Caddyfile
 ├── .github/workflows/
 │   ├── build.yml             # test, build, promote to main, release
 │   └── update.yml            # the daily update
@@ -591,6 +632,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）、真实 Mac 上的 macOS 包（CI 在 macOS runner 上做了安装、更新和回滚）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 - 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。
+- 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；SFW 能否把质量结果传给它的面板也没验证。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。
 
 ## 🔀 上游与差异
 
@@ -603,7 +645,8 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 | 下行走另一台服务器 | ❌ | ❌ | ✅ |
 | HTTP/3 拥塞控制（BBR、Brutal） | ❌ | ❌ | ✅ |
 | 走 MASQUE 连接 Cloudflare WARP | ❌ | ✅ | ✅ 仅 HTTP/3 |
-| 面板：右键测速、测速地址、背景 | ❌ | ❌ | ✅ |
+| 质量测试、`ut_quality` 选节点、`ut_balance` 组 | ❌ | ❌ | ✅ |
+| 面板：右键测速、质量测试、测速地址、背景 | ❌ | ❌ | ✅ |
 | sing-box-lx 的其他改动 | ❌ | ✅ | ❌ |
 
 与两者的同步都是自动的，见[更新与维护](#-更新与维护)。

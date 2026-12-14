@@ -1,0 +1,26 @@
+[
+  {
+    "type": "urltest",
+    "tag": "auto",
+    "outbounds": ["us-hy2", "us-anytls", "kr-hy2"],
+    "url": "https://cp.cloudflare.com",
+    "interval": "3m", // default 3m; each check sends every member ut_quality.samples requests
+    "tolerance": 50, // ms of score, default 50; keeps the current member unless another beats it by more
+    // "idle_timeout": "30m",
+    // "interrupt_exist_connections": false,
+    "ut_quality": {
+      "samples": 6, // requests per member and check, 1-50, default 6
+      "loss_penalty": 1000, // ms, default 1000; score = p90 delay + failure rate × loss_penalty
+      "degrade_loss": 20 // %, default 20; over it in two checks in a row (or all failed once): left out
+    }
+  },
+  {
+    "type": "ut_balance", // one member per site (registrable domain), only members that pass
+    "tag": "spread-us",
+    "outbounds": ["us-hy2", "us-anytls", "us-naive"], // meant for different protocols of one server
+    "url": "https://cp.cloudflare.com",
+    "interval": "3m"
+    // "idle_timeout": "30m",
+    // "ut_quality": { "samples": 6, "loss_penalty": 1000, "degrade_loss": 20 } // defaults, always on here
+  }
+]

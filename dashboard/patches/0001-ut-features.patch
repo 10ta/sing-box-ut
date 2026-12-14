@@ -19,19 +19,20 @@ index 3dc3b01..0858fb3 100644
      </I18nProvider>
    );
 diff --git a/src/api/daemon.ts b/src/api/daemon.ts
-index f73b601..2a186ff 100644
+index f73b601..d2fde40 100644
 --- a/src/api/daemon.ts
 +++ b/src/api/daemon.ts
-@@ -27,6 +27,8 @@ import {
+@@ -27,6 +27,9 @@ import {
  } from "./bidirectional";
  import { serverConnectUrl, type Server } from "./config";
  import { StreamStore } from "./stream";
 +import { TEST_URL_HEADER, loadTestUrl } from "../ut/settings"; // ut:
 +import { withWebSocketStreams } from "../ut/transport"; // ut:
++import { qualityTestHeaders } from "../ut/quality"; // ut:
  
  export const STATUS_HISTORY_LENGTH = 30;
  const LOG_MAX_ENTRIES = 3000;
-@@ -138,6 +140,7 @@ export class DaemonApi {
+@@ -138,6 +141,7 @@ export class DaemonApi {
      this.client = createClient(
        StartedService,
        this.bidirectionalTransport ??
@@ -39,7 +40,7 @@ index f73b601..2a186ff 100644
          createGrpcWebTransport({
            baseUrl: serverConnectUrl(config.url),
            interceptors: [
-@@ -150,6 +153,7 @@ export class DaemonApi {
+@@ -150,6 +154,7 @@ export class DaemonApi {
              },
            ],
          }),
@@ -47,7 +48,7 @@ index f73b601..2a186ff 100644
      );
      this.serviceStatus = new StreamStore<ServiceStatusData>(
        () => ({ status: null }),
-@@ -418,7 +422,7 @@ export class DaemonApi {
+@@ -418,9 +423,14 @@ export class DaemonApi {
    }
  
    async urlTest(outboundTag: string): Promise<void> {
@@ -55,9 +56,16 @@ index f73b601..2a186ff 100644
 +    await this.client.uRLTest({ outboundTag }, { headers: { [TEST_URL_HEADER]: loadTestUrl() } }); // ut: dashboard test URL
    }
  
++  // ut: several requests per node: delay spread and loss (src/ut/quality.ts)
++  async qualityTest(outboundTag: string): Promise<void> { // ut:
++    await this.client.uRLTest({ outboundTag }, { headers: qualityTestHeaders() }); // ut:
++  } // ut:
++
    async selectOutbound(groupTag: string, outboundTag: string): Promise<void> {
+     await this.client.selectOutbound({ groupTag, outboundTag });
+   }
 diff --git a/src/views/GroupsView.tsx b/src/views/GroupsView.tsx
-index 94ce5d0..4899646 100644
+index 94ce5d0..8f29b21 100644
 --- a/src/views/GroupsView.tsx
 +++ b/src/views/GroupsView.tsx
 @@ -1,4 +1,4 @@
@@ -66,7 +74,7 @@ index 94ce5d0..4899646 100644
  
  import { proxyDisplayType, urlTestDelayTone } from "../api/format";
  import { useStream } from "../api/stream";
-@@ -9,10 +9,12 @@ import { useI18n } from "../app/i18n";
+@@ -9,10 +9,16 @@ import { useI18n } from "../app/i18n";
  import { Icon } from "../components/Icon";
  import { PageHeader } from "../components/PageHeader";
  import { StreamStates } from "../components/StreamBanner";
@@ -77,19 +85,27 @@ index 94ce5d0..4899646 100644
  import { cx } from "../lib/cx";
 +import { hasTextSelection, isBlankTarget, useSecondaryAction } from "../ut/pointer"; // ut:
 +import { ITEM_TEST_TIMEOUT, showTestError, useGroupTest, usePendingUntilChange } from "../ut/testing"; // ut:
++import { QualityBadge } from "../ut/QualityBadge"; // ut:
++import { useStrings } from "../ut/i18n"; // ut:
++import { qualityTimeout, testMarker } from "../ut/quality"; // ut:
++import { QUALITY_SAMPLES, useRangeSetting } from "../ut/settings"; // ut:
  
  export function GroupsView() {
    const api = useApi();
-@@ -40,7 +42,7 @@ function GroupCard(props: { group: Group }) {
+@@ -40,7 +46,11 @@ function GroupCard(props: { group: Group }) {
    const api = useApi();
    const { t } = useI18n();
    const group = props.group;
 -  const [testing, setTesting] = useState(false);
 +  const groupTest = useGroupTest(group.items); // ut: every node spins until its result arrives
++  const s = useStrings(); // ut:
++  const qualitySamples = useRangeSetting(QUALITY_SAMPLES); // ut:
++  const qualityWait = qualityTimeout(qualitySamples); // ut:
++  const qualityTest = useGroupTest(group.items, testMarker, qualityWait); // ut: quality test of every node
    const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
    const [selected, setPendingSelection] = usePendingValue(group.selected);
  
-@@ -51,12 +53,17 @@ function GroupCard(props: { group: Group }) {
+@@ -51,12 +61,21 @@ function GroupCard(props: { group: Group }) {
    };
  
    const runURLTest = () => {
@@ -104,6 +120,10 @@ index 94ce5d0..4899646 100644
 +  // ut: right click / long press on the card's blank area tests the group,
 +  // a left click there expands or collapses it.
 +  const blankAction = useSecondaryAction(runURLTest, isBlankTarget); // ut:
++  const runQualityTest = () => { // ut:
++    qualityTest.start(); // ut:
++    api.qualityTest(group.tag).catch(showTestError); // ut:
++  }; // ut:
 +  const onBlankClick = (event: MouseEvent<HTMLDivElement>) => { // ut:
 +    if (isBlankTarget(event) && !hasTextSelection()) { // ut:
 +      toggleExpand(); // ut:
@@ -112,7 +132,7 @@ index 94ce5d0..4899646 100644
  
    const selectItem = (item: GroupItem) => {
      if (!group.selectable || item.tag === selected) {
-@@ -70,7 +77,7 @@ function GroupCard(props: { group: Group }) {
+@@ -70,7 +89,7 @@ function GroupCard(props: { group: Group }) {
    };
  
    return (
@@ -121,7 +141,7 @@ index 94ce5d0..4899646 100644
        <Card
          title={
            <>
-@@ -83,8 +90,8 @@ function GroupCard(props: { group: Group }) {
+@@ -83,9 +102,12 @@ function GroupCard(props: { group: Group }) {
          actions={
            <>
              <Badge>{group.items.length}</Badge>
@@ -130,17 +150,21 @@ index 94ce5d0..4899646 100644
 +            <IconButton title={t("URL test")} onClick={runURLTest} disabled={groupTest.testing}>{/* ut: */}
 +              {groupTest.testing ? <Spinner /> : <Icon name="speed" />}
              </IconButton>
++            <IconButton title={s("Quality test")} onClick={runQualityTest} disabled={qualityTest.testing}>{/* ut: */}
++              {qualityTest.testing ? <Spinner /> : <Icon name="network_check" />}{/* ut: */}
++            </IconButton>{/* ut: */}
              <IconButton
                title={expanded ? t("Collapse") : t("Expand")}
-@@ -103,6 +110,7 @@ function GroupCard(props: { group: Group }) {
+               onClick={toggleExpand}
+@@ -103,6 +125,7 @@ function GroupCard(props: { group: Group }) {
                  item={item}
                  selected={item.tag === selected}
                  onSelect={() => selectItem(item)}
-+                groupTesting={groupTest.isTesting(item.tag)} // ut:
++                groupTesting={groupTest.isTesting(item.tag) || qualityTest.isTesting(item.tag)} // ut:
                />
              ))}
            </div>
-@@ -125,15 +133,16 @@ function GroupCard(props: { group: Group }) {
+@@ -125,15 +148,23 @@ function GroupCard(props: { group: Group }) {
    );
  }
  
@@ -161,10 +185,17 @@ index 94ce5d0..4899646 100644
 +    startTesting(); // ut:
 +    api.urlTest(item.tag).catch(showTestError); // ut:
 +  }); // ut:
++  // ut: a click on the delay runs a quality test of this node.
++  const qualitySamples = useRangeSetting(QUALITY_SAMPLES); // ut:
++  const [qualityTesting, startQualityTest] = usePendingUntilChange(testMarker(item), qualityTimeout(qualitySamples)); // ut:
++  const runQualityTest = () => { // ut:
++    startQualityTest(); // ut:
++    api.qualityTest(item.tag).catch(showTestError); // ut:
++  }; // ut:
  
    return (
      <>
-@@ -141,19 +150,19 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
+@@ -141,19 +172,15 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
          type="button"
          className={cx(styles.groupItem, props.selected && styles.selected)}
          onClick={props.onSelect}
@@ -175,12 +206,12 @@ index 94ce5d0..4899646 100644
          <span className={styles.itemMeta}>
            <span>{proxyDisplayType(item.type)}</span>
 -          {item.urlTestDelay > 0 && (
-+          {testing && <Spinner />}{/* ut: */}
-+          {!testing && item.urlTestDelay > 0 && ( // ut: !testing
-             <span className={cx(styles.delayText, styles[urlTestDelayTone(item.urlTestDelay)])}>
-               {item.urlTestDelay}ms
-             </span>
-           )}
+-            <span className={cx(styles.delayText, styles[urlTestDelayTone(item.urlTestDelay)])}>
+-              {item.urlTestDelay}ms
+-            </span>
+-          )}
++          {(testing || qualityTesting) && <Spinner />}{/* ut: */}
++          {!(testing || qualityTesting) && <QualityBadge item={item} onQualityTest={runQualityTest} />}{/* ut: delay and loss; a click runs a quality test */}
          </span>
        </button>
 -      {menu.element}

@@ -17,6 +17,7 @@ import {
   KEYS,
   LOCAL_IMAGE,
   MASK,
+  QUALITY_SAMPLES,
   isValidBackground,
   isValidTestUrl,
   saveSetting,
@@ -158,9 +159,11 @@ export function PreferencesUT() {
               <Icon name="undo" size={14} />
             </Button>
           </div>
+          <RangeRow icon="network_check" label="Quality samples" range={QUALITY_SAMPLES} unit="" />
         </div>
         {testUrlInvalid && <p style={errorStyle}>{s("Invalid URL")}</p>}
         <p style={noteStyle}>{s("Test URL note")}</p>
+        <p style={noteStyle}>{s("Quality samples note")}</p>
       </div>
       <div>
         <div className="list-section-title">{s("Background")}</div>

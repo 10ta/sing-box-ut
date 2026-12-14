@@ -288,3 +288,11 @@
 - **用户的提议**：设置里加个按钮，用浏览器打开最新 APK。其实更新对话框里已经有"查看发布"按钮（打开 release 页面）。
 - **决定（和用户确认）**：系统安装方式改成把已下载的 APK 交给系统安装界面（`ACTION_VIEW` + 现成的 FileProvider `<applicationId>.cache`），从用户点"更新"的那个界面启动：确认一次即可，失败时系统安装界面自己会说原因。整文件替换 `SystemPackageInstaller.kt`，和检查更新一样放在 `android/overlay`，`android-update.sh` 检查上游的函数签名、manifest 的 authority 和 `cache_paths.xml`。它不是静默的，所以 `canSystemSilentInstall()` 返回 false：后台自动更新没有 root/Shizuku 时不装，下次打开应用时提示。root/Shizuku 不动。
 - 本机只验证了脚本在 beta.1 客户端（`4593912`）上能跑。Kotlin 编译等 CI；手机上要等下一个 release 才能验证（应用内只会提示比已装版本新的 release）。
+
+## 2026-12-14：节点质量测试、`ut_quality` 和 `ut_balance`
+- **起因**：用户研究了 mimic、tachyon-core、tsubasa/yamabiko，想从中找对 sing-box 有实际提升的东西。结论：mimic（eBPF 伪 TCP）在 Windows/Android 上无法用纯用户态实现；tachyon-core 闭源，不值得追；tsubasa/yamabiko 是 PolyForm-Noncommercial 许可，代码不能进 GPL 的 sing-box，只借鉴思路："测分布，不只测一次延迟"。
+- **不做的**：预连接池 / 预热备用节点。hy2、tuic、naive、AnyTLS、XHTTP 都是多路复用的，第一条连接建好后新请求不再握手；预连接只在空闲超时后的第一个请求上省 1–2 个 RTT，代价是长期挂着带心跳的空闲连接，正是 sing-box 主动关闭空闲连接想避开的特征。多路径：等 portprobe 的测量结果再定。FEC、自动避开包长区间也不做（包长用 gecko 的 `min/max_packet_size` 手动避开）。
+- **做的（和用户确认）**：① 质量测试：每个节点连发 N 次请求（每次新建连接），得到失败率、中位、p90、抖动。面板里点延迟徽章触发（用户要求不占右键、长按；双击和选中、展开冲突，没用），组标题栏加一个按钮。② urltest 的 `ut_quality`：按 p90 + 失败率 × 惩罚选节点，保留 `tolerance`，连续两轮丢包超标（或一轮全失败）就不用它。不配时与上游一致。③ 新组 `ut_balance`：用户的想法是把流量分到同一台服务器的多个协议上，让特征分散、难统计。按注册域名做 rendezvous 哈希，只在达标成员之间分；掉出一个成员只挪它的网站。不中断已有连接，不实现 `Referrer`，让所有成员都保持空闲连接（和 ② 一起，成员是否可用由质量测试决定）。对按 IP 的封锁没有帮助，README 里写明。
+- **数据怎么到面板**：改 proto 会让补丁和上游的每次 proto 改动冲突；响应头和 trailer 在 SFW 的 IPC 传输里会丢。所以内核在 `GroupItem` 末尾追加未知字段 9001（JSON），protobuf-es 把它留在 `$unknown` 里，其他客户端直接跳过。请求方向沿用测速地址的做法，加请求头 `X-UT-URLTest-Samples`。
+- `0005` 顺便改成纯插入：`URLTest` 在上游代码之前交给 `group.URLTestUT`。
+- 本机只检查了 gofmt、补丁在干净的 beta.1 上不用 3-way 就能应用且结果和编辑过的树一致、面板补丁在干净的 `ed54661` 上无警告、README 的示例块一致。编译、vet、单元测试、面板 lint/tsc/vitest 都等 CI；SFW 是否保留字段 9001、浏览器里的实际效果、真实部署上的行为都没验证。

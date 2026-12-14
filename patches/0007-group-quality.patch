@@ -1,0 +1,83 @@
+diff --git a/include/registry.go b/include/registry.go
+index 56769c0..7487b3e 100644
+--- a/include/registry.go
++++ b/include/registry.go
+@@ -89,6 +89,7 @@ func OutboundRegistry() *outbound.Registry {
+ 
+ 	group.RegisterSelector(registry)
+ 	group.RegisterURLTest(registry)
++	group.RegisterBalanceUT(registry) // ut: ut_balance
+ 
+ 	socks.RegisterOutbound(registry)
+ 	http.RegisterOutbound(registry)
+diff --git a/option/group.go b/option/group.go
+index bc0c07e..c02c88b 100644
+--- a/option/group.go
++++ b/option/group.go
+@@ -15,4 +15,6 @@ type URLTestOutboundOptions struct {
+ 	Tolerance                 uint16             `json:"tolerance,omitempty"`
+ 	IdleTimeout               badoption.Duration `json:"idle_timeout,omitempty"`
+ 	InterruptExistConnections bool               `json:"interrupt_exist_connections,omitempty"`
++
++	UTQuality *UTQualityOptions `json:"ut_quality,omitempty"` // ut: option/group_ut.go
+ }
+diff --git a/protocol/group/urltest.go b/protocol/group/urltest.go
+index f4063a0..4aaaa2d 100644
+--- a/protocol/group/urltest.go
++++ b/protocol/group/urltest.go
+@@ -49,6 +49,8 @@ type URLTest struct {
+ 	group                        *URLTestGroup
+ 	checkAccess                  sync.Mutex
+ 	interruptExternalConnections bool
++
++	ut *urlTestQualityUT // ut: ut_quality, protocol/group/urltest_ut.go
+ }
+ 
+ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.URLTestOutboundOptions) (adapter.Outbound, error) {
+@@ -75,6 +77,9 @@ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLo
+ 		}
+ 		tagSet[tag] = struct{}{}
+ 	}
++	if err := outbound.initUT(options.UTQuality); err != nil { // ut:
++		return nil, err // ut:
++	} // ut:
+ 	return outbound, nil
+ }
+ 
+@@ -94,6 +99,7 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 			return err
+ 		}
+ 		s.group = group
++		group.ut = s.ut // ut:
+ 	case adapter.StartStateStarted:
+ 		s.group.PostStart()
+ 		scope.Add(s.group.Close)
+@@ -246,6 +252,8 @@ type URLTestGroup struct {
+ 	started                      atomic.Bool
+ 	closed                       atomic.Bool
+ 	lastActive                   common.TypedValue[time.Time]
++
++	ut *urlTestQualityUT // ut: ut_quality, protocol/group/urltest_ut.go
+ }
+ 
+ func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManager, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, tolerance uint16, idleTimeout time.Duration, interruptExternalConnections bool) (*URLTestGroup, error) {
+@@ -326,6 +334,9 @@ func (g *URLTestGroup) Close() error {
+ }
+ 
+ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
++	if g.ut != nil { // ut: by quality score
++		return g.selectUT(network) // ut:
++	} // ut:
+ 	var minDelay uint16
+ 	var minOutbound adapter.Outbound
+ 	var selectedOutbound adapter.Outbound
+@@ -405,6 +416,9 @@ func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint
+ 		return make(map[string]uint16), nil
+ 	}
+ 	defer g.checking.Store(false)
++	if g.ut != nil { // ut: quality tests
++		return g.qualityCheckUT(ctx, force), nil // ut:
++	} // ut:
+ 	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
+ 	g.performUpdateCheck()
+ 	g.history.NotifyUpdated()
