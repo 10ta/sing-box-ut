@@ -80,7 +80,10 @@ func TestQualityOfUT(t *testing.T) {
 }
 
 func TestQualityTestUTCountsFailures(t *testing.T) {
+	// The delay keeps every sample at 1 ms or more: on loopback a request
+	// takes under a millisecond, and urltest reports whole milliseconds.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(3 * time.Millisecond)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
