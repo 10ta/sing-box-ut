@@ -323,7 +323,7 @@ func (r *rerouteUT) CheckRoutesUT(ctx context.Context, sampler reroute.Sampler, 
 		r.logger.Info("ut_reroute: new connections take a new route: score ", results[1+chosen].Score, "ms against ", scoreTextUT(results[0]))
 	} else {
 		current.SetKeepIdleConnections(keep)
-		r.logger.Debug("ut_reroute: route kept: score ", scoreTextUT(results[0]))
+		r.logger.Info("ut_reroute: route kept: score ", scoreTextUT(results[0]), ", best of ", len(candidates), " fresh routes ", bestTextUT(results[1:]))
 	}
 	reroute.Store(r.tag, report)
 	return report, true
@@ -347,6 +347,20 @@ func allMeasuredUT(measured []bool) bool {
 		}
 	}
 	return true
+}
+
+// bestTextUT is scoreTextUT of the lowest score.
+func bestTextUT(results []reroute.Result) string {
+	if len(results) == 0 {
+		return "none"
+	}
+	best := results[0]
+	for _, result := range results[1:] {
+		if result.Score < best.Score {
+			best = result
+		}
+	}
+	return scoreTextUT(best)
 }
 
 func scoreTextUT(result reroute.Result) string {

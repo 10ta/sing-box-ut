@@ -298,7 +298,13 @@ func (t *urlTestStreamUT) checkRoute(tag string, detour adapter.Outbound, link s
 		return
 	}
 	report, checked := checker.CheckRoutesUT(t.ctx, reroute.NewSampler(link, t.samples, 0), t.urgent)
-	if !checked || report.Chosen < 0 || t.ctx.Err() != nil {
+	if !checked || t.ctx.Err() != nil {
+		return
+	}
+	if report.Chosen < 0 {
+		// The report arrives seconds after the node's quality, which
+		// already notified: tell the dashboard again.
+		t.history.NotifyUpdated()
 		return
 	}
 	chosen := report.Candidates[report.Chosen]

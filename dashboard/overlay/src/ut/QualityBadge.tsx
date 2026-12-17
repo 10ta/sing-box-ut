@@ -79,6 +79,8 @@ export function QualityBadge(props: { item: BadgeItem; onQualityTest: () => void
   }
   const routes = readRouteCheck(props.item);
   if (routes !== undefined) {
+    // Visible on the badge: the route was checked, and how often it moved.
+    text = `${text} ⇄${routes.switches}`;
     title = `${describeRoutes(routes, s)}\n${title}`;
   }
 
