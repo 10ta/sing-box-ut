@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/reroute"
 	"github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
@@ -44,6 +45,7 @@ func URLTestUT(ctx context.Context, outboundManager adapter.OutboundManager, his
 	default:
 		go func() {
 			tester := newURLTestStreamUT(ctx, outboundManager, history, logger, samples)
+			tester.urgent = true
 			tester.testOne(outbound.Tag(), outbound, link)
 		}()
 	}
@@ -58,6 +60,7 @@ func URLTestOutboundsUT(ctx context.Context, outboundManager adapter.OutboundMan
 
 func urlTestMembersUT(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, samples int) {
 	tester := newURLTestStreamUT(ctx, outboundManager, history, logger, samples)
+	tester.urgent = true
 	tester.test(outbounds, link)
 	tester.batch.Wait()
 	history.NotifyUpdated()
@@ -80,6 +83,7 @@ func (g *URLTestGroup) urlTestUT(ctx context.Context, samples int) {
 		samples = g.ut.samples
 	}
 	tester := newURLTestStreamUT(ctx, g.outbound, g.history, g.logger, samples)
+	tester.urgent = true
 	tester.test(g.outbounds, g.link)
 	tester.batch.Wait()
 	g.performUpdateCheck()
@@ -158,6 +162,7 @@ type urlTestStreamUT struct {
 	batch    *batch.Batch[any]
 	samples  int             // > 0: quality tests
 	fresh    time.Duration   // > 0: skip members tested within it
+	urgent   bool            // the dashboard asked: route checks run at once
 	checked  map[string]bool // only test touches it, on the caller's goroutine
 	access   sync.Mutex
 	result   map[string]uint16
@@ -249,6 +254,7 @@ func (t *urlTestStreamUT) testOne(tag string, detour adapter.Outbound, link stri
 			t.result[tag] = quality.Median
 			t.access.Unlock()
 		}
+		t.checkRoute(tag, detour, link)
 		return
 	}
 	testCtx, cancel := context.WithTimeout(t.ctx, C.TCPTimeout)
@@ -279,5 +285,32 @@ func (t *urlTestStreamUT) testOne(tag string, detour adapter.Outbound, link stri
 	})
 	t.access.Lock()
 	t.result[tag] = result.delay
+	t.access.Unlock()
+}
+
+// checkRoute checks the route of an outbound that keeps one connection
+// (common/reroute): at once for the dashboard's test, under the outbound's
+// own conditions for a group's checks. When new connections move to
+// another route, the node's quality is that route's, measured by the check.
+func (t *urlTestStreamUT) checkRoute(tag string, detour adapter.Outbound, link string) {
+	checker, isChecker := detour.(reroute.Checker)
+	if !isChecker {
+		return
+	}
+	report, checked := checker.CheckRoutesUT(t.ctx, reroute.NewSampler(link, t.samples, 0), t.urgent)
+	if !checked || report.Chosen < 0 || t.ctx.Err() != nil {
+		return
+	}
+	chosen := report.Candidates[report.Chosen]
+	quality := QualityUT{
+		Time:     report.Time,
+		Samples:  chosen.Samples,
+		Failures: chosen.Failures,
+		Median:   chosen.Median,
+		P90:      chosen.P90,
+	}
+	storeQualityUT(t.history, t.logger, tag, quality)
+	t.access.Lock()
+	t.result[tag] = quality.Median
 	t.access.Unlock()
 }

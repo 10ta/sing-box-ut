@@ -1,0 +1,115 @@
+diff --git a/option/hysteria2.go b/option/hysteria2.go
+index 1450a51..e4f3f7f 100644
+--- a/option/hysteria2.go
++++ b/option/hysteria2.go
+@@ -221,6 +221,8 @@ type Hysteria2OutboundOptions struct {
+ 	BrutalDebug         bool            `json:"brutal_debug,omitempty"`
+ 	DisableChromeParrot bool            `json:"disable_chrome_parrot,omitempty"`
+ 	Realm               *Hysteria2Realm `json:"realm,omitempty"`
++
++	UTReroute *UTRerouteOptions `json:"ut_reroute,omitempty"`
+ }
+ 
+ type HysteriaRealmUser struct {
+diff --git a/protocol/hysteria2/outbound.go b/protocol/hysteria2/outbound.go
+index 8376810..6605404 100644
+--- a/protocol/hysteria2/outbound.go
++++ b/protocol/hysteria2/outbound.go
+@@ -44,6 +44,8 @@ type Outbound struct {
+ 	outbound.Adapter
+ 	logger logger.ContextLogger
+ 	client *hysteria2.Client
++
++	ut *rerouteUT
+ }
+ 
+ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2OutboundOptions) (adapter.Outbound, error) {
+@@ -132,7 +134,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
+ 		}
+ 	}
+ 	networkList := options.Network.Build()
+-	client, err := hysteria2.NewClient(hysteria2.ClientOptions{
++	clientOptions := hysteria2.ClientOptions{
+ 		Context:            ctx,
+ 		Dialer:             outboundDialer,
+ 		Logger:             logger,
+@@ -162,7 +164,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
+ 		BBRProfile:   options.BBRProfile,
+ 		ChromeParrot: !options.DisableChromeParrot,
+ 		RealmOptions: realmOptions,
+-	})
++	}
++	client, err := hysteria2.NewClient(clientOptions)
++	if err != nil {
++		return nil, err
++	}
++	ut, err := newRerouteUT(ctx, logger, tag, options, clientOptions, client)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -170,6 +177,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
+ 		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeHysteria2, tag, networkList, options.DialerOptions),
+ 		logger:  logger,
+ 		client:  client,
++
++		ut: ut,
+ 	}, nil
+ }
+ 
+@@ -196,6 +205,9 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination
+ 	switch N.NetworkName(network) {
+ 	case N.NetworkTCP:
+ 		h.logger.InfoContext(ctx, "outbound connection to ", destination)
++		if h.ut != nil {
++			return h.ut.dialConn(ctx, destination)
++		}
+ 		return h.client.DialConn(ctx, destination)
+ 	case N.NetworkUDP:
+ 		conn, err := h.ListenPacket(ctx, destination)
+@@ -210,10 +222,17 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination
+ 
+ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+ 	h.logger.InfoContext(ctx, "outbound packet connection to ", destination)
++	if h.ut != nil {
++		return h.ut.listenPacket(ctx)
++	}
+ 	return h.client.ListenPacket(ctx)
+ }
+ 
+ func (h *Outbound) InterfaceUpdated(ctx context.Context) {
++	if h.ut != nil {
++		h.ut.closeAll(E.New("network changed"))
++		return
++	}
+ 	h.client.CloseWithError(E.New("network changed"))
+ }
+ 
+@@ -222,10 +241,18 @@ func (h *Outbound) MultiplexEnabled() bool {
+ }
+ 
+ func (h *Outbound) SetKeepIdleConnections(keep bool) {
++	if h.ut != nil {
++		h.ut.setKeepIdle(keep)
++		return
++	}
+ 	h.client.SetKeepIdleConnections(keep)
+ }
+ 
+ func (h *Outbound) CloseIdleConnections() {
++	if h.ut != nil {
++		h.ut.closeIdle()
++		return
++	}
+ 	h.client.CloseIdleConnections()
+ }
+ 
+@@ -236,5 +263,9 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 	scope.Add(func() error {
+ 		return h.client.CloseWithError(os.ErrClosed)
+ 	})
++	if h.ut != nil {
++		h.ut.start()
++		scope.Add(h.ut.close)
++	}
+ 	return nil
+ }

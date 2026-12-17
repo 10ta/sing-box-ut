@@ -13,7 +13,7 @@
 - VLESS encryption（`mlkem768x25519plus`）、X-Padding 混淆、XMUX、uTLS 指纹。
 - HTTP/3 的拥塞控制可选 BBR 或 Brutal（Xray `finalmask.quicParams` 的 `force-brutal`）。
 - `masque-client` 端点支持走 MASQUE（HTTP/3）连接 Cloudflare WARP 和 Zero Trust，同样可用 Brutal 或 BBR。只对本地模拟的 Cloudflare 边缘测过，还没对 Cloudflare 本身测过。
-- 每个节点的质量测试（失败率、中位、p90），按它选节点并避开劣化节点的 `urltest` 选项，以及把网站分散到同一台服务器多个协议上的 `ut_balance` 组。
+- 每个节点的质量测试（失败率、中位、p90），按它选节点并避开劣化节点的 `urltest` 选项，以及把网站分散到同一台服务器多个协议上的 `ut_balance` 组。hysteria2 出站可以拿新的源端口检查自己的通路，并把新连接换到更好的那条上（`ut_reroute`）。
 - 上游的网页面板，加上右键测速、点击质量测试、可设置的测速地址和自定义背景，由 sing-box 的 `api` 服务提供。
 
 ## 目录
@@ -406,8 +406,9 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 
 - `urltest` 组的 `ut_quality`：每轮检查改为质量测试，按分数 = p90 + 失败率 × `loss_penalty` 选节点，仍以 `tolerance` 防抖。成员劣化期间不被选用：连续两轮失败率超过 `degrade_loss`，或某一轮全部失败。不配 `ut_quality` 时，行为和上游完全一样。
 - 新的组类型 `ut_balance`：每个网站（注册域名，如 `example.co.uk`；没有域名时用 IP 地址）总是走同一个成员，在质量测试达标的成员之间用 rendezvous 哈希选出。不同网站分散到不同成员上，用于同一台服务器的多个协议：每个协议只承载一部分流量，某个协议或端口被封时，它承载的网站会挪到其余成员上。只有掉出的成员上的网站会挪动，其他网站不动。没有成员达标时，用最好的那个。已经建立的连接从不中断，也不能手动选成员。对按 IP 地址的封锁和统计没有帮助：所有成员连的仍是同一台服务器。
+- `hysteria2` 出站的 `ut_reroute`：检查它走的通路。路由器按地址和端口的哈希把流量分到并行的链路上，所以同一台服务器，换一个源端口可能从 95 ms 变成 340 ms；hysteria2 客户端把所有连接都放在一条 QUIC 连接里，它的 socket 抽到哪条路由，就一直用到这条连接关闭。每次检查新开 `candidates` 条连接，每条用一个新 socket；同时、用同样的方法测它们和当前这条，某条明显更好时（分数低 `margin` 毫秒以上，且低于当前分数的 15 %；或者当前通路全部失败），新连接就改走它。进行中的连接留在原处；旧的 QUIC 连接在最后一个流结束后关闭，最晚 10 分钟。不做连接迁移，服务端不用改。定时检查每 `interval` 一次，只在上次检查后有真实流量时才做；在面板里对这个节点做质量测试会立即检查，并在悬停提示里显示测到的各条通路。不能和 `realm` 一起用。思路（多个源端口就是多条路由；测量它们；留在最好的那条上并留余量）来自 tsubasa，它在自己的协议里逐包做这件事。
 
-下面两个组放进 `outbounds`，成员的 tag 换成自己的节点。文件：[`examples/sing-box-groups.jsonc`](examples/sing-box-groups.jsonc)。
+下面的组和一个带 `ut_reroute` 的成员放进 `outbounds`，成员的 tag 换成自己的节点。文件：[`examples/sing-box-groups.jsonc`](examples/sing-box-groups.jsonc)。
 
 ```jsonc
 [
@@ -434,6 +435,21 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
     "interval": "3m"
     // "idle_timeout": "30m",
     // "ut_quality": { "samples": 6, "loss_penalty": 1000, "degrade_loss": 20 } // 默认值，这里总是开启
+  },
+  {
+    "type": "hysteria2", // 一个成员；ut_reroute 只用于 hysteria2 出站
+    "tag": "us-hy2",
+    "server": "203.0.113.10",
+    "server_port": 443,
+    "password": "<PASSWORD>",
+    "tls": { "enabled": true, "server_name": "example.com" },
+    "ut_reroute": {
+      "candidates": 2, // 每次检查新试几条通路，1-4，默认 2；每条是一个新 socket，也就是新的源端口
+      "samples": 6, // 每条通路的请求数，1-50，默认 6；之前另有一次不计入的请求（握手）
+      "interval": "10m", // 默认 10m，至少 1m；节点有真实流量时才做定时检查
+      "margin": 30 // 毫秒，默认 30；新通路的分数要比当前通路低这么多，且低于当前分数的 15 %
+      // "url": "" // 默认用 urltest 的默认地址；面板的质量测试用面板设置的测速地址
+    }
   }
 ]
 ```
@@ -445,7 +461,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 - 右键节点卡片（触屏长按）：直接测这个节点，不弹菜单。
 - 右键组卡片的空白处：测整组。内核会逐层进入嵌套的组。组里每个节点都转圈，直到它自己的结果回来；结果逐个节点到达（官方内核要等组里最慢的节点回应或 15 秒超时后，才一次性显示整组结果）。
 - 左键组卡片的空白处：展开或收起。
-- 点节点的延迟（没测过时是“—”）：对这个节点做一次[质量测试](#质量测试与负载均衡)。显示“中位 ms · 丢包 %”，按分数着色；悬停提示里有 p90、抖动和样本数，⚠ 表示 `ut_quality` 或 `ut_balance` 暂不使用这个成员。组的 URL 测试按钮旁的图标对整组做质量测试，逐个节点出结果。
+- 点节点的延迟（没测过时是“—”）：对这个节点做一次[质量测试](#质量测试与负载均衡)。显示“中位 ms · 丢包 %”，按分数着色；悬停提示里有 p90、抖动和样本数，⚠ 表示 `ut_quality` 或 `ut_balance` 暂不使用这个成员。带 `ut_reroute` 的节点，这次测试还会检查它的通路，悬停提示里显示当前通路和新试通路的结果，以及新连接是否已经换过去。组的 URL 测试按钮旁的图标对整组做质量测试，逐个节点出结果。
 - **设置 → 偏好**（`#/settings/preferences`）：背景图片（URL 或本地文件），以及卡片不透明度、背景模糊和遮罩；还有测速地址，默认 `https://cp.cloudflare.com`；以及每次质量测试的样本数，默认 10（3 到 30）。
 - 在浏览器里，面板的实时更新（组、状态、日志等）走 WebSocket，不再占着一直打开的 HTTP 请求。浏览器对同一主机只开 6 个 HTTP/1.1 连接（所有标签页共用），以前这些更新会把连接占满，测速请求要等好几秒才发得出去。如果中间的代理不转发 WebSocket，各个更新会退回原来的方式。
 
@@ -574,7 +590,8 @@ flowchart LR
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
 │   ├── 0005-urltest-url.patch         # dashboard URL and quality tests: test URL, samples, results node by node
 │   ├── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
-│   └── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
+│   ├── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
+│   └── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
@@ -632,7 +649,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）、真实 Mac 上的 macOS 包（CI 在 macOS runner 上做了安装、更新和回滚）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 - 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。
-- 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；SFW 能否把质量结果传给它的面板也没验证。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。
+- 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；SFW 能否把质量结果传给它的面板也没验证。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。`ut_reroute` 只有用替身客户端的单元测试；每次检查会开 `candidates` 条 QUIC 连接，持续几秒。
 
 ## 🔀 上游与差异
 
@@ -646,6 +663,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 | HTTP/3 拥塞控制（BBR、Brutal） | ❌ | ❌ | ✅ |
 | 走 MASQUE 连接 Cloudflare WARP | ❌ | ✅ | ✅ 仅 HTTP/3 |
 | 质量测试、`ut_quality` 选节点、`ut_balance` 组 | ❌ | ❌ | ✅ |
+| hysteria2 通路检查（`ut_reroute`） | ❌ | ❌ | ✅ |
 | 面板：右键测速、质量测试、测速地址、背景 | ❌ | ❌ | ✅ |
 | sing-box-lx 的其他改动 | ❌ | ✅ | ❌ |
 

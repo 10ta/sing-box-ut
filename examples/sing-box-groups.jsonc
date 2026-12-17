@@ -22,5 +22,20 @@
     "interval": "3m"
     // "idle_timeout": "30m",
     // "ut_quality": { "samples": 6, "loss_penalty": 1000, "degrade_loss": 20 } // defaults, always on here
+  },
+  {
+    "type": "hysteria2", // a member; ut_reroute is for hysteria2 outbounds only
+    "tag": "us-hy2",
+    "server": "203.0.113.10",
+    "server_port": 443,
+    "password": "<PASSWORD>",
+    "tls": { "enabled": true, "server_name": "example.com" },
+    "ut_reroute": {
+      "candidates": 2, // fresh routes per check, 1-4, default 2; each is a new socket, so a new source port
+      "samples": 6, // requests per route, 1-50, default 6, after one uncounted request (the handshake)
+      "interval": "10m", // default 10m, at least 1m; a timed check runs only if real traffic used the node
+      "margin": 30 // ms, default 30; a fresh route must beat the one in use by this and by 15 % of its score
+      // "url": "" // default: urltest's default; the dashboard's quality test uses its own test URL
+    }
   }
 ]

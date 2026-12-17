@@ -7,7 +7,16 @@ import { urlTestDelayTone } from "../api/format";
 import { cx } from "../lib/cx";
 import styles from "../views/GroupsView.module.css";
 import { useStrings } from "./i18n";
-import { currentQuality, lossPercent, qualityTone, type Quality } from "./quality";
+import {
+  currentQuality,
+  lossPercent,
+  qualityTone,
+  readRouteCheck,
+  routeLossPercent,
+  type Quality,
+  type RouteCheck,
+  type RouteResult,
+} from "./quality";
 
 interface BadgeItem {
   urlTestTime: bigint | number;
@@ -25,6 +34,20 @@ function describe(quality: Quality, s: ReturnType<typeof useStrings>): string {
     lines.unshift(s("Degraded"));
   }
   return lines.join("\n");
+}
+
+function routeText(result: RouteResult): string {
+  return result.failures >= result.samples ? "✕" : `${result.median}ms · ${routeLossPercent(result)}%`;
+}
+
+function describeRoutes(check: RouteCheck, s: ReturnType<typeof useStrings>): string {
+  return [
+    `${s("Route check")} ${new Date(check.time).toLocaleTimeString()}`,
+    `${s("Route in use")} ${routeText(check.current)}`,
+    `${s("Fresh routes")} ${check.candidates.map(routeText).join(" / ") || "—"}`,
+    check.chosen >= 0 ? s("Moved to a fresh route") : s("Kept the route in use"),
+    `${s("Moves")} ${check.switches}`,
+  ].join("\n");
 }
 
 export function QualityBadge(props: { item: BadgeItem; onQualityTest: () => void }) {
@@ -53,6 +76,10 @@ export function QualityBadge(props: { item: BadgeItem; onQualityTest: () => void
   } else {
     text = "—";
     tone = "neutral";
+  }
+  const routes = readRouteCheck(props.item);
+  if (routes !== undefined) {
+    title = `${describeRoutes(routes, s)}\n${title}`;
   }
 
   return (

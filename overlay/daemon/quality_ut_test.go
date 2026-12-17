@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/common/reroute"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -85,6 +88,36 @@ func TestQualityPayloadOnTheWireUT(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Samples != 10 || got.Failures != 2 || got.P90 != 300 {
+		t.Fatalf("payload %+v", got)
+	}
+}
+
+// A node with a route check gets field 9002 next to its other fields.
+func TestRoutePayloadUT(t *testing.T) {
+	t.Parallel()
+	reroute.Store("route-node", reroute.Report{
+		Time:       time.UnixMilli(5),
+		Current:    reroute.Result{Samples: 6, Failures: 1, Median: 300, P90: 340},
+		Candidates: []reroute.Result{{Samples: 6, Median: 180, P90: 200}, {Samples: 6, Failures: 6}},
+		Chosen:     0,
+		Switches:   3,
+	})
+	item := &GroupItem{Tag: "route-node", Type: "hysteria2"}
+	appendQualityUT(item, "route-node")
+	raw := item.ProtoReflect().GetUnknown()
+	number, wireType, length := protowire.ConsumeTag(raw)
+	if length < 0 || number != routeFieldUT || wireType != protowire.BytesType {
+		t.Fatalf("field %d type %d", number, wireType)
+	}
+	value, n := protowire.ConsumeBytes(raw[length:])
+	if n < 0 {
+		t.Fatal("truncated payload")
+	}
+	var got routePayloadUT
+	if err := json.Unmarshal(value, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Time != 5 || got.Chosen != 0 || got.Switches != 3 || got.Current.P90 != 340 || len(got.Candidates) != 2 || got.Candidates[1].Failures != 6 {
 		t.Fatalf("payload %+v", got)
 	}
 }

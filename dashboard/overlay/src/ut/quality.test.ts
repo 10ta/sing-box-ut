@@ -5,12 +5,16 @@ import { describe, expect, it } from "vitest";
 import { GroupItemSchema } from "../gen/daemon/started_service_pb";
 import {
   QUALITY_FIELD,
+  ROUTE_FIELD,
   currentQuality,
   lossPercent,
   parseQuality,
+  parseRouteCheck,
   qualityScore,
   qualityTone,
   readQuality,
+  readRouteCheck,
+  routeLossPercent,
   testMarker,
   type Quality,
 } from "./quality";
@@ -86,3 +90,51 @@ describe("score", () => {
     expect(qualityTone({ ...base, failures: 10 })).toBe("bad");
   });
 });
+
+const route = JSON.stringify({
+  t: 1_700_000_001_000,
+  c: { n: 6, f: 1, m: 300, p: 340 },
+  a: [
+    { n: 6, f: 0, m: 180, p: 200 },
+    { n: 6, f: 6, m: 0, p: 0 },
+  ],
+  x: 0,
+  k: 3,
+});
+
+describe("route field", () => {
+  it("survives decoding next to the quality field", () => {
+    const writer = new BinaryWriter();
+    writer.tag(1, WireType.LengthDelimited).string("node");
+    writer.tag(QUALITY_FIELD, WireType.LengthDelimited).string(payload);
+    writer.tag(ROUTE_FIELD, WireType.LengthDelimited).string(route);
+    const item = fromBinary(GroupItemSchema, writer.finish());
+    expect(readQuality(item)?.p90).toBe(300);
+    expect(readRouteCheck(item)).toEqual({
+      time: 1_700_000_001_000,
+      current: { samples: 6, failures: 1, median: 300, p90: 340 },
+      candidates: [
+        { samples: 6, failures: 0, median: 180, p90: 200 },
+        { samples: 6, failures: 6, median: 0, p90: 0 },
+      ],
+      chosen: 0,
+      switches: 3,
+    });
+  });
+
+  it("is absent on items without it", () => {
+    expect(readRouteCheck(wireItem(1_700_000_000, payload))).toBeUndefined();
+  });
+
+  it("rejects malformed payloads", () => {
+    expect(parseRouteCheck("not json")).toBeUndefined();
+    expect(parseRouteCheck(JSON.stringify({ t: 1, c: { n: 6, f: 0, m: 1, p: 1 }, a: [], x: 0, k: 0 }))).toBeUndefined();
+    expect(parseRouteCheck(JSON.stringify({ t: 1, c: { n: 0, f: 0, m: 0, p: 0 }, a: [], x: -1, k: 0 }))).toBeUndefined();
+    expect(parseRouteCheck(JSON.stringify({ t: 1, c: { n: 6, f: 0, m: 1, p: 1 }, a: [], x: -1, k: 0 }))).toBeDefined();
+  });
+
+  it("gives the loss of a route", () => {
+    expect(routeLossPercent({ samples: 6, failures: 3, median: 1, p90: 1 })).toBe(50);
+  });
+});
+

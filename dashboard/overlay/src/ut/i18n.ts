@@ -43,6 +43,16 @@ const STRINGS = {
     "zh-Hans": "已劣化：带 ut_quality 的 urltest 组和 ut_balance 不会选用",
     "zh-Hant": "已劣化：帶 ut_quality 的 urltest 組和 ut_balance 不會選用",
   },
+  "Route check": { "zh-Hans": "通路检查", "zh-Hant": "通路檢查" },
+  "Route in use": { "zh-Hans": "当前通路", "zh-Hant": "目前通路" },
+  "Fresh routes": { "zh-Hans": "新试通路", "zh-Hant": "新試通路" },
+  "Moved to a fresh route": {
+    en: "New connections moved to a fresh route; the old one closes once idle",
+    "zh-Hans": "新连接已换到新通路，旧通路空闲后关闭",
+    "zh-Hant": "新連線已換到新通路，舊通路閒置後關閉",
+  },
+  "Kept the route in use": { "zh-Hans": "保持当前通路", "zh-Hant": "保持目前通路" },
+  Moves: { en: "Moves so far", "zh-Hans": "累计切换", "zh-Hant": "累計切換" },
 } satisfies Record<string, { en?: string; "zh-Hans": string; "zh-Hant": string }>;
 
 export type StringKey = keyof typeof STRINGS;

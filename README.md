@@ -13,7 +13,7 @@ What works today, each XHTTP item tested against a real Xray server:
 - VLESS encryption (`mlkem768x25519plus`), X-Padding obfuscation, XMUX, uTLS fingerprints.
 - BBR or Brutal congestion control over HTTP/3 (`force-brutal` in Xray's `finalmask.quicParams`).
 - Cloudflare WARP and Zero Trust over MASQUE (HTTP/3) in the `masque-client` endpoint, Brutal or BBR included. Tested against a local stand-in for Cloudflare's edge, not yet against Cloudflare itself.
-- Quality tests (failure rate, median, p90) per node, a `urltest` option that selects by them and leaves out degraded nodes, and a `ut_balance` group that spreads sites over several protocols of one server.
+- Quality tests (failure rate, median, p90) per node, a `urltest` option that selects by them and leaves out degraded nodes, and a `ut_balance` group that spreads sites over several protocols of one server. A hysteria2 outbound can check its route against fresh source ports and move new connections to a better one (`ut_reroute`).
 - Upstream's web dashboard with right-click URL tests, click-for-quality tests, a configurable test URL and a custom background, served by sing-box's `api` service.
 
 ## Contents
@@ -406,8 +406,9 @@ A single URL test measures one request. On a lossy route the fastest node can st
 
 - `ut_quality` in a `urltest` group: each check is a quality test. The group selects by score = p90 + failure rate × `loss_penalty`, and keeps `tolerance` as hysteresis. A member is left out while it is degraded: over `degrade_loss` percent failed in two checks in a row, or every sample failed once. Without `ut_quality` the group behaves exactly as upstream's.
 - `ut_balance`, a new group type: each site (registrable domain, e.g. `example.co.uk`; an IP address when there is none) always goes through the same member, chosen by rendezvous hashing among the members that pass their quality test. Different sites spread over different members, which is meant for several protocols of one server: each protocol carries a share of the traffic, and if one protocol or port is blocked, the sites it carried move to the rest. Only the sites of a member that drops out move; the others stay where they are. When no member passes, the group uses the best one. Connections that are already open are never interrupted, and you cannot select a member by hand. It does not help against blocking or statistics by IP address: every member still reaches the same server.
+- `ut_reroute` on a `hysteria2` outbound: a check of its route. Routers spread flows over parallel links by a hash of addresses and ports, so the same server can be 95 ms away through one source port and 340 ms through another; a hysteria2 client carries every connection over one QUIC connection and keeps the route its socket drew until that connection closes. A check opens `candidates` fresh connections, each on a new socket, measures them and the one in use the same way at the same time, and when one is clearly better (by `margin` ms and by 15 % of the score in use, or the route in use failed every sample) new connections take it. Connections under way stay where they are; the old QUIC connection closes once its last stream ends, after 10 minutes at the latest. Nothing is migrated and the server needs no change. A timed check runs every `interval`, only if real traffic used the node since the last one; a quality test of the node from the dashboard checks at once, and then shows the measured routes in its tooltip. Not with `realm`. The idea (several source ports are several routes; measure them; keep the best with a margin) is tsubasa's, which does it per packet inside its own protocol.
 
-Both groups below go into `outbounds`; the member tags are your own nodes. As a file: [`examples/sing-box-groups.jsonc`](examples/sing-box-groups.jsonc).
+The groups below, and a member with `ut_reroute`, go into `outbounds`; the member tags are your own nodes. As a file: [`examples/sing-box-groups.jsonc`](examples/sing-box-groups.jsonc).
 
 ```jsonc
 [
@@ -434,6 +435,21 @@ Both groups below go into `outbounds`; the member tags are your own nodes. As a 
     "interval": "3m"
     // "idle_timeout": "30m",
     // "ut_quality": { "samples": 6, "loss_penalty": 1000, "degrade_loss": 20 } // defaults, always on here
+  },
+  {
+    "type": "hysteria2", // a member; ut_reroute is for hysteria2 outbounds only
+    "tag": "us-hy2",
+    "server": "203.0.113.10",
+    "server_port": 443,
+    "password": "<PASSWORD>",
+    "tls": { "enabled": true, "server_name": "example.com" },
+    "ut_reroute": {
+      "candidates": 2, // fresh routes per check, 1-4, default 2; each is a new socket, so a new source port
+      "samples": 6, // requests per route, 1-50, default 6, after one uncounted request (the handshake)
+      "interval": "10m", // default 10m, at least 1m; a timed check runs only if real traffic used the node
+      "margin": 30 // ms, default 30; a fresh route must beat the one in use by this and by 15 % of its score
+      // "url": "" // default: urltest's default; the dashboard's quality test uses its own test URL
+    }
   }
 ]
 ```
@@ -445,7 +461,7 @@ Each release also builds upstream's web dashboard, [sing-box-dashboard](https://
 - Right click a node card (long press on touch): tests that node at once, without a menu.
 - Right click the blank area of a group card: tests the whole group. The core goes through nested groups level by level. Every node of the group spins until its own result arrives; results come in node by node (an official core shows a group's results only once its slowest node has answered or timed out after 15 s).
 - Left click the blank area of a group card: expands or collapses it.
-- Click a node's delay (or "—" when it has none): runs a [quality test](#quality-tests-and-balancing) of that node. It shows "median ms · loss %", coloured by score; the tooltip has p90, jitter and the sample count, and ⚠ marks a member that `ut_quality` or `ut_balance` leaves out. The icon next to a group's URL test button quality-tests the whole group, node by node.
+- Click a node's delay (or "—" when it has none): runs a [quality test](#quality-tests-and-balancing) of that node. It shows "median ms · loss %", coloured by score; the tooltip has p90, jitter and the sample count, and ⚠ marks a member that `ut_quality` or `ut_balance` leaves out. For a node with `ut_reroute` the test also checks its route, and the tooltip shows the route in use against the fresh ones and whether new connections moved. The icon next to a group's URL test button quality-tests the whole group, node by node.
 - **Settings → Preferences** (`#/settings/preferences`): a background image (URL or local file) with card opacity, background blur and a mask; the test URL, `https://cp.cloudflare.com` by default; and the samples per quality test, 10 by default (3 to 30).
 - In a browser, the dashboard's live updates (groups, status, logs, …) run over WebSocket instead of HTTP requests that stay open. Browsers allow six HTTP/1.1 connections per host across all tabs, and these updates used to fill them, so a URL test waited seconds before it was even sent. Behind a proxy that does not pass WebSocket, each update falls back to the old way.
 
@@ -574,7 +590,8 @@ flowchart LR
 │   ├── 0004-masque-warp.patch         # masque-client warp mode and quic_params, on upstream files
 │   ├── 0005-urltest-url.patch         # dashboard URL and quality tests: test URL, samples, results node by node
 │   ├── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
-│   └── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
+│   ├── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
+│   └── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
@@ -632,7 +649,7 @@ All six test packages report `ok`. To change the download, `quic_params` or WARP
 - The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW), the macOS package on a real Mac (CI installs, updates and rolls it back on a macOS runner).
 - Client only. sing-box-lx has no XHTTP server.
 - The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.
-- Quality tests, `ut_quality` and `ut_balance` are checked by unit tests in CI, not yet on a real deployment; whether SFW passes the quality results through to its dashboard is unchecked. A quality test sends `samples` requests per node, so short intervals over many nodes add up. `ut_balance` spreads traffic over protocols, not over IP addresses.
+- Quality tests, `ut_quality` and `ut_balance` are checked by unit tests in CI, not yet on a real deployment; whether SFW passes the quality results through to its dashboard is unchecked. A quality test sends `samples` requests per node, so short intervals over many nodes add up. `ut_balance` spreads traffic over protocols, not over IP addresses. `ut_reroute` is checked by unit tests with stand-in clients; each check opens `candidates` QUIC connections for a few seconds.
 
 ## 🔀 Upstream & Differences
 
@@ -646,6 +663,7 @@ Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag 
 | HTTP/3 congestion control (BBR, Brutal) | ❌ | ❌ | ✅ |
 | Cloudflare WARP over MASQUE | ❌ | ✅ | ✅ HTTP/3 only |
 | Quality tests, `ut_quality` selection, `ut_balance` group | ❌ | ❌ | ✅ |
+| hysteria2 route checks (`ut_reroute`) | ❌ | ❌ | ✅ |
 | Dashboard: right-click tests, quality tests, test URL, background | ❌ | ❌ | ✅ |
 | Everything else in sing-box-lx | ❌ | ✅ | ❌ |
 
