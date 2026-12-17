@@ -44,6 +44,11 @@ const STRINGS = {
     "zh-Hant": "已劣化：帶 ut_quality 的 urltest 組和 ut_balance 不會選用",
   },
   "Route check": { "zh-Hans": "通路检查", "zh-Hant": "通路檢查" },
+  "Probes per route": {
+    en: "probes per route: round trip · packet loss",
+    "zh-Hans": "个探测包/条通路：往返 · 丢包",
+    "zh-Hant": "個探測封包/條通路：往返 · 丟包",
+  },
   "Route in use": { "zh-Hans": "当前通路", "zh-Hant": "目前通路" },
   "Fresh routes": { "zh-Hans": "新试通路", "zh-Hant": "新試通路" },
   "Moved to a fresh route": {

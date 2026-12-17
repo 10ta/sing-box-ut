@@ -43,6 +43,7 @@ function routeText(result: RouteResult): string {
 function describeRoutes(check: RouteCheck, s: ReturnType<typeof useStrings>): string {
   return [
     `${s("Route check")} ${new Date(check.time).toLocaleTimeString()}`,
+    `${check.current.samples} ${s("Probes per route")}`,
     `${s("Route in use")} ${routeText(check.current)}`,
     `${s("Fresh routes")} ${check.candidates.map(routeText).join(" / ") || "—"}`,
     check.chosen >= 0 ? s("Moved to a fresh route") : s("Kept the route in use"),

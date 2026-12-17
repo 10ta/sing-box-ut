@@ -307,16 +307,17 @@ func (t *urlTestStreamUT) checkRoute(tag string, detour adapter.Outbound, link s
 		t.history.NotifyUpdated()
 		return
 	}
-	chosen := report.Candidates[report.Chosen]
-	quality := QualityUT{
-		Time:     report.Time,
-		Samples:  chosen.Samples,
-		Failures: chosen.Failures,
-		Median:   chosen.Median,
-		P90:      chosen.P90,
+	// The route moved: the node's quality was measured on the old one.
+	// Probes measure packets, not requests, so measure the new route the
+	// way the node was measured.
+	quality, ok := qualityTestUT(t.ctx, link, detour, t.samples)
+	if !ok {
+		return
 	}
 	storeQualityUT(t.history, t.logger, tag, quality)
-	t.access.Lock()
-	t.result[tag] = quality.Median
-	t.access.Unlock()
+	if quality.Failures < quality.Samples {
+		t.access.Lock()
+		t.result[tag] = quality.Median
+		t.access.Unlock()
+	}
 }

@@ -19,7 +19,8 @@ import (
 )
 
 type fakeRerouteClientUT struct {
-	score uint32 // what the fake sampler measures for this client
+	score  uint32          // what the fake sampler (URL tests) measures for this client
+	probed *reroute.Result // what the fake probe measures; nil: no probe came back
 
 	access  sync.Mutex
 	keep    []bool
@@ -81,6 +82,7 @@ func newTestRerouteUT(t *testing.T, current *fakeRerouteClientUT, fresh ...*fake
 		t.Fatal(err)
 	}
 	r.current = current
+	r.probe = probe()
 	next := 0
 	var access sync.Mutex
 	r.newClient = func() (rerouteClientUT, error) {
@@ -104,6 +106,57 @@ func sampler() reroute.Sampler {
 			return reroute.Result{Samples: 4, Failures: 4}, true
 		}
 		return reroute.Result{Samples: 4, Median: uint16(client.score), P90: uint16(client.score), Score: client.score}, true
+	}
+}
+
+// probe measures each fake client as its probed says; without it every
+// probe is lost, which makes the check fall back to the sampler, as with a
+// server that has UDP off.
+func probe() reroute.Sampler {
+	return func(ctx context.Context, dialer N.Dialer) (reroute.Result, bool) {
+		client := dialer.(rerouteDialerUT).client.(*fakeRerouteClientUT)
+		if client.probed == nil {
+			return reroute.Result{Samples: 60, Failures: 60}, true
+		}
+		return *client.probed, true
+	}
+}
+
+func probed(failures int, p90 uint16) *reroute.Result {
+	return &reroute.Result{Samples: 60, Failures: failures, Median: p90, P90: p90, Score: uint32(p90) + uint32(failures*1000/60)}
+}
+
+// The probes decide, not URL tests: a route that loses 15 % of its packets
+// gives way to a lossless one with a longer round trip, though URL tests
+// (whose losses QUIC retransmits) found it the faster one.
+func TestRerouteProbesPreferLowLoss(t *testing.T) {
+	current := &fakeRerouteClientUT{score: 200, probed: probed(9, 210)}
+	lossless := &fakeRerouteClientUT{score: 260, probed: probed(0, 240)}
+	r := newTestRerouteUT(t, current, lossless)
+	report, ok := r.CheckRoutesUT(context.Background(), sampler(), true)
+	if !ok || report.Chosen != 0 {
+		t.Fatalf("report %+v ok %v", report, ok)
+	}
+	if report.Current.Failures != 9 || report.Current.Samples != 60 {
+		t.Fatalf("the report does not carry the probes: %+v", report.Current)
+	}
+	if r.client() != lossless {
+		t.Fatal("stayed on the lossy route")
+	}
+}
+
+// Probes that come back on the route in use only are no reason to fall back
+// to URL tests: the fresh routes lost them.
+func TestRerouteProbesLostOnFreshRoutesOnly(t *testing.T) {
+	current := &fakeRerouteClientUT{score: 300, probed: probed(0, 200)}
+	fresh := &fakeRerouteClientUT{score: 100}
+	r := newTestRerouteUT(t, current, fresh)
+	report, ok := r.CheckRoutesUT(context.Background(), sampler(), true)
+	if !ok || report.Chosen != -1 || report.Candidates[0].Usable() {
+		t.Fatalf("report %+v ok %v", report, ok)
+	}
+	if r.client() != current {
+		t.Fatal("moved to a route whose probes were all lost")
 	}
 }
 
@@ -224,6 +277,9 @@ func TestRerouteOptions(t *testing.T) {
 		{Candidates: 5},
 		{Samples: 51},
 		{Interval: badoption.Duration(30 * time.Second)},
+		{Probes: 10},
+		{Probes: 201},
+		{Probe: "dns.google:53"},
 	}
 	for _, options := range bad {
 		if _, err := newRerouteUT(ctx, logger, "t", option.Hysteria2OutboundOptions{UTReroute: &options}, hysteria2.ClientOptions{}, nil); err == nil {

@@ -32,10 +32,12 @@
     "tls": { "enabled": true, "server_name": "example.com" },
     "ut_reroute": {
       "candidates": 2, // fresh routes per check, 1-4, default 2; each is a new socket, so a new source port
-      "samples": 6, // requests per route, 1-50, default 6, after one uncounted request (the handshake)
+      "probes": 60, // UDP probes per route, 20-200, default 60: DNS queries over QUIC datagrams, never retransmitted, so the unanswered share is the route's packet loss
+      // "probe": "1.1.1.1:53", // default; where probes go, IP:port of a DNS resolver the server reaches
+      "samples": 6, // URL tests per route, 1-50, default 6; only when no probe came back on any route (UDP off on the server)
       "interval": "10m", // default 10m, at least 1m; a timed check runs only if real traffic used the node
-      "margin": 30 // ms, default 30; a fresh route must beat the one in use by this and by 15 % of its score
-      // "url": "" // default: urltest's default; the dashboard's quality test uses its own test URL
+      "margin": 30 // ms, default 30; score = p90 round trip + 10 ms per % of loss; a fresh route must beat the one in use by this and by 15 % of its score
+      // "url": "" // the URL tests' URL; default: urltest's default; the dashboard's quality test uses its own test URL
     }
   }
 ]

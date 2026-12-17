@@ -59,6 +59,7 @@ type rerouteUT struct {
 	interval   time.Duration
 	margin     uint16
 	link       string
+	probe      reroute.Sampler // loss and round trip by UDP probes; tests replace it
 	newClient  func() (rerouteClientUT, error)
 
 	ctx    context.Context // ends when the outbound closes
@@ -125,6 +126,18 @@ func newRerouteUT(ctx context.Context, logger logger.ContextLogger, tag string, 
 	if r.margin == 0 {
 		r.margin = reroute.DefaultMargin
 	}
+	probes := rerouteOptions.Probes
+	if probes == 0 {
+		probes = reroute.DefaultProbes
+	}
+	if probes < reroute.MinProbes || probes > reroute.MaxProbes {
+		return nil, E.New("ut_reroute: probes must be from ", reroute.MinProbes, " to ", reroute.MaxProbes)
+	}
+	target, err := reroute.ParseProbe(rerouteOptions.Probe)
+	if err != nil {
+		return nil, E.Cause(err, "ut_reroute")
+	}
+	r.probe = reroute.NewProbe(target, probes)
 	r.ctx, r.cancel = context.WithCancel(ctx)
 	return r, nil
 }
@@ -273,17 +286,14 @@ func (r *rerouteUT) CheckRoutesUT(ctx context.Context, sampler reroute.Sampler, 
 	// pay a handshake.
 	current.SetKeepIdleConnections(true)
 	clients := append([]rerouteClientUT{current}, candidates...)
-	results := make([]reroute.Result, len(clients))
-	measured := make([]bool, len(clients))
-	var wg sync.WaitGroup
-	for i, client := range clients {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i], measured[i] = sampler(ctx, rerouteDialerUT{client})
-		}()
+	// Loss and round trip by UDP probes; a URL test cannot see loss, which
+	// QUIC retransmits. When no probe came back on any route, the server
+	// has UDP off or the probe target is out of reach: score by URL tests.
+	results, measured := measureRoutesUT(ctx, r.probe, clients)
+	if allMeasuredUT(measured) && noneUsableUT(results) && ctx.Err() == nil {
+		r.logger.Warn("ut_reroute: no UDP probe came back on any route, measuring by URL tests")
+		results, measured = measureRoutesUT(ctx, sampler, clients)
 	}
-	wg.Wait()
 
 	r.access.Lock()
 	if r.closed || r.current != current || ctx.Err() != nil || !allMeasuredUT(measured) {
@@ -320,10 +330,10 @@ func (r *rerouteUT) CheckRoutesUT(ctx context.Context, sampler reroute.Sampler, 
 		// Closes the old connection now if nothing uses it, else when the
 		// last stream or UDP session on it ends.
 		current.SetKeepIdleConnections(false)
-		r.logger.Info("ut_reroute: new connections take a new route: score ", results[1+chosen].Score, "ms against ", scoreTextUT(results[0]))
+		r.logger.Info("ut_reroute: new connections take a new route: ", scoreTextUT(results[1+chosen]), " against ", scoreTextUT(results[0]))
 	} else {
 		current.SetKeepIdleConnections(keep)
-		r.logger.Info("ut_reroute: route kept: score ", scoreTextUT(results[0]), ", best of ", len(candidates), " fresh routes ", bestTextUT(results[1:]))
+		r.logger.Info("ut_reroute: route kept: ", scoreTextUT(results[0]), "; best of ", len(candidates), " fresh routes: ", bestTextUT(results[1:]))
 	}
 	reroute.Store(r.tag, report)
 	return report, true
@@ -338,6 +348,31 @@ func (r *rerouteUT) retire(client rerouteClientUT) {
 	if draining {
 		client.CloseWithError(errRerouteRetiredUT)
 	}
+}
+
+// measureRoutesUT measures every client at once.
+func measureRoutesUT(ctx context.Context, sampler reroute.Sampler, clients []rerouteClientUT) ([]reroute.Result, []bool) {
+	results := make([]reroute.Result, len(clients))
+	measured := make([]bool, len(clients))
+	var wg sync.WaitGroup
+	for i, client := range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], measured[i] = sampler(ctx, rerouteDialerUT{client})
+		}()
+	}
+	wg.Wait()
+	return results, measured
+}
+
+func noneUsableUT(results []reroute.Result) bool {
+	for _, result := range results {
+		if result.Usable() {
+			return false
+		}
+	}
+	return true
 }
 
 func allMeasuredUT(measured []bool) bool {
@@ -365,9 +400,9 @@ func bestTextUT(results []reroute.Result) string {
 
 func scoreTextUT(result reroute.Result) string {
 	if !result.Usable() {
-		return "every sample failed"
+		return F.ToString("every one of ", result.Samples, " samples lost")
 	}
-	return F.ToString(result.Score, "ms")
+	return F.ToString("score ", result.Score, "ms (median ", result.Median, "ms, p90 ", result.P90, "ms, lost ", result.Failures, "/", result.Samples, ")")
 }
 
 // rerouteDialerUT dials through one client, as Outbound does.

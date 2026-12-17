@@ -11,4 +11,6 @@ type UTRerouteOptions struct {
 	Interval   badoption.Duration `json:"interval,omitempty"`
 	Margin     uint16             `json:"margin,omitempty"`
 	URL        string             `json:"url,omitempty"`
+	Probes     int                `json:"probes,omitempty"`
+	Probe      string             `json:"probe,omitempty"`
 }
