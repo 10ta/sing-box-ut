@@ -328,7 +328,7 @@ jobs:
           set -euo pipefail
           curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
           unzip -q xray.zip xray -d xray-bin && chmod +x xray-bin/xray
-          xray-bin/xray version | head -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          xray-bin/xray version | sed -n 1p | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Interop
         run: test/interop/run.sh pkg/usr/bin/sing-box xray-bin/xray
       - name: Client examples
