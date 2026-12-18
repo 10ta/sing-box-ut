@@ -89,7 +89,7 @@ Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（�
 2. 右键 `安装.command` → **打开**（只有第一次需要，因为脚本没有签名），输入本机登录密码。
 3. 粘贴配置的订阅地址（完整的 sing-box JSON，和 SFA 的远程配置一样）；或者直接回车，把 `config.json` 放进文件夹后再运行一次安装。
 
-服务以 root 运行（TUN 需要），开机自启，退出后自动拉起。每小时按 `settings.conf` 看哪些更新到期了：`CONFIG_URL` 的配置（默认每 12 小时：`sing-box check` 通过、内容有变化才替换，然后重新加载），以及本仓库的新 release（每 24 小时：先用新本体检查当前配置再安装，服务起不来就回滚）。`管理.command` 查看状态、启动、停止、立即更新、看日志、打开面板；`卸载.command` 删除服务。所有文件（包括日志、备份和下载）都在这个文件夹里，只有两个 launchd plist 放在 `/Library/LaunchDaemons`。
+服务以 root 运行（TUN 需要），开机自启，退出后自动拉起。每小时按 `settings.conf` 看哪些更新到期了：`CONFIG_URL` 的配置（默认每 12 小时：`sing-box check` 通过、内容有变化才替换，然后重新加载），以及本仓库的新 release（每 24 小时：先用新本体检查当前配置再安装，服务起不来就回滚）。`管理.command` 查看状态、启动、停止、立即更新、看日志、打开面板；`卸载.command` 删除服务。macOS 上的 sing-box 不会修改系统 DNS（SFM 会），发往路由器的查询（路由器地址通常被排除在 TUN 之外）会绕过它，拿到被污染的结果：所以配置里有 TUN 时，服务会把所有网络的 DNS 设为 `settings.conf` 里的 `SYSTEM_DNS`（`223.5.5.5 119.29.29.29`，TUN 会截获这些公网地址的查询，服务停止时也能直接用；留空则不改），卸载时恢复原来的设置。所有文件（包括日志、备份和下载）都在这个文件夹里，只有两个 launchd plist 放在 `/Library/LaunchDaemons`。
 
 本体支持 macOS 12 及以上。naive 出站要加载文件夹里的 `libcronet.dylib`，它需要 macOS 13（当前的 Chromium）：在 macOS 12 上，带 naive 出站的配置用不了。USB/IP 服务（`with_usbip`）没有编进去，和上游给旧版 macOS 的构建一样：它需要 macOS 15 的 API。服务以 root 身份运行用户自己的文件夹里的程序，所以能改动这个文件夹的程序就能以 root 执行代码。
 

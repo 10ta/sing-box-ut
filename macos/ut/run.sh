@@ -11,5 +11,6 @@ if [ ! -f "$CONFIG" ]; then
   sleep 30
   exit 1
 fi
+dns_take
 # Absolute paths: -D changes the directory before the config is read.
 exec "$SING_BOX" run -c "$CONFIG" -D "$DATA"

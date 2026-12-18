@@ -333,3 +333,9 @@
 - **现象**：用户在 `~/Downloads/sing-box-ut` 里运行安装（beta.1-ut.7），配置下载、检查都通过，服务却起不来：`getcwd: … Operation not permitted`、`/bin/bash: …/.ut/run.sh: Operation not permitted`。
 - **原因**：TCC 保护「下载」「桌面」「文稿」、iCloud 云盘和外接卷。终端被授权过，所以安装脚本读得到；launchd 以 root 启动的 `/bin/bash` 没有授权，连脚本都读不了。CI 的冒烟测试解压在 `mktemp -d`（不受保护），所以没发现。使用说明里还建议了「文稿」，也改了。
 - **做法**：`install.sh` 发现自己在这些位置（个人文件夹下的 Downloads、Desktop、Documents、Library、Movies、Music、Pictures、Public，或 `/Volumes`）时，把整个文件夹 `mv` 到 `~/sing-box-ut`，在那里重新运行自己；目标已存在就停下并说明。没选择给 `/bin/bash` 授予完全磁盘访问权限：要用户手动去系统设置里操作，而且等于把这个权限给了所有 bash 脚本。冒烟测试现在解压到假的 `Downloads`，用 `UT_HOME` 指定个人文件夹，检查文件夹被移走后服务照常运行。
+
+## 2026-12-18：macOS 上 DNS 被污染，dashboard 是 zashboard
+- **现象**：Mac 装好后服务在跑但没网；服务端日志里 Mac 的 hy2 连接全是 `104.244.42.197:443`、`185.45.5.35:443` 这类 IP（GFW 的假地址），直连超时。
+- **原因**：sing-tun 在 darwin 上不改系统 DNS，也没有 strict route（SFM 靠 network extension 设 DNS）。Mac 的 DNS 是路由器 192.168.x.x（配置的 `route_exclude_address` 排除了它）或 IPv6 路由器地址，查询不进 TUN，被污染；sniff 只取域名分流，不改目标，服务端收到的就是假 IP。Windows 有 `DNS-IN` + strict_route，Android 走 VPN 的 DNS，所以只有 Mac 有这个问题。
+- **做法**：`run.sh` 启动前 `dns_take`：配置有 TUN 时用 `networksetup` 把所有网络服务的 DNS 设为 `SYSTEM_DNS`（默认 `223.5.5.5 119.29.29.29`：公网地址，进 TUN 被 hijack-dns 截获；服务停了也能直接解析，不会断网）；原设置第一次保存到 `state/dns-original`，卸载时恢复。没有选「服务停止就恢复」：KeepAlive 重启、被 kill 时都恢复不了，而公网地址本来就能用。
+- **dashboard**：Mac 用的是 `sbs.json`，它只有 zashboard（clash_api 9011），没有 api 服务（9010）。`sync-configs.py` 的 services 按客户端各自保留，后加到 win/android/sbx 的 api 服务从没进过 sbs。在 MesDonnees 里补上。

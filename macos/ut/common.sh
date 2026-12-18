@@ -32,6 +32,7 @@ CONFIG_URL=""
 CONFIG_UPDATE_HOURS=12
 CORE_UPDATE_HOURS=24
 GITHUB_TOKEN=""
+SYSTEM_DNS="223.5.5.5 119.29.29.29"
 if [ -f "$UT_DIR/settings.conf" ]; then
   # shellcheck disable=SC1091
   . "$UT_DIR/settings.conf"
@@ -124,4 +125,50 @@ dashboard_url() {
     0.0.0.0:* | :* | "[::]":*) addr="127.0.0.1:${addr##*:}" ;;
   esac
   printf 'http://%s%s\n' "$addr" "$path"
+}
+
+# System DNS. sing-box on macOS (unlike SFM) leaves the system's DNS servers
+# alone, and its TUN only sees queries to addresses routed into it: a router
+# (192.168.x.x, excluded by most configs) or an IPv6 router address is asked
+# directly, and the GFW answers for it. So while a config with a TUN inbound is
+# in use, every network service gets SYSTEM_DNS: public addresses, which the TUN
+# captures (hijack-dns), and which still work directly when sing-box is stopped.
+# The user's own settings are saved once in state/dns-original and put back by
+# dns_restore (uninstall, a config without TUN, or SYSTEM_DNS="").
+DNS_ORIGINAL="$STATE/dns-original"
+
+config_has_tun() {
+  grep -Eq '"type"[[:space:]]*:[[:space:]]*"tun"' "$CONFIG" 2>/dev/null
+}
+
+network_services() { # one per line; a leading * marks a disabled one
+  networksetup -listallnetworkservices 2>/dev/null | sed 1d | sed 's/^\*//'
+}
+
+dns_take() {
+  [ -n "$SYSTEM_DNS" ] && config_has_tun || { dns_restore; return 0; }
+  mkdir -p "$STATE"
+  if [ ! -f "$DNS_ORIGINAL" ]; then
+    network_services | while IFS= read -r svc; do
+      cur=$(networksetup -getdnsservers "$svc" 2>/dev/null < /dev/null | tr '\n' ' ' | sed 's/ *$//')
+      case "$cur" in ""|There*) cur=Empty ;; esac
+      printf '%s\t%s\n' "$svc" "$cur"
+    done > "$DNS_ORIGINAL.new" && mv "$DNS_ORIGINAL.new" "$DNS_ORIGINAL"
+  fi
+  network_services | while IFS= read -r svc; do
+    # shellcheck disable=SC2086 # one argument per server
+    networksetup -setdnsservers "$svc" $SYSTEM_DNS 2>/dev/null < /dev/null || true
+  done
+  log "系统 DNS 设为 ${SYSTEM_DNS}（原设置在 state/dns-original）"
+}
+
+dns_restore() {
+  [ -f "$DNS_ORIGINAL" ] || return 0
+  while IFS="$(printf '\t')" read -r svc servers; do
+    [ -n "$svc" ] || continue
+    # shellcheck disable=SC2086 # one argument per server
+    networksetup -setdnsservers "$svc" $servers 2>/dev/null < /dev/null || true
+  done < "$DNS_ORIGINAL"
+  rm -f "$DNS_ORIGINAL"
+  log "系统 DNS 已恢复原设置"
 }

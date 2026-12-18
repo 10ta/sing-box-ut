@@ -30,6 +30,7 @@ on:
       - overlay/**
       - dashboard/**
       - android/**
+      - macos/**
       - scripts/**
       - test/**
       - lx-files.txt

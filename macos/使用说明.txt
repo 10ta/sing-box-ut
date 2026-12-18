@@ -26,4 +26,6 @@ sing-box-ut（macOS）
   · 服务以管理员身份运行（TUN 需要），这个文件夹里的程序也就有管理员权限，
     不要让不信任的程序改动它。
   · naive 出站需要 macOS 13 或更高版本；macOS 12 上其他功能都正常。
+  · 配置里有 TUN 时，安装后系统 DNS 会改成 settings.conf 里的 SYSTEM_DNS
+    （否则发往路由器的 DNS 查询绕过 sing-box，会被污染）；卸载时恢复原设置。
   · 只支持完整的 sing-box JSON 配置订阅，不转换 Clash / v2ray 订阅。
