@@ -18,6 +18,8 @@ become_root "$@"
 # UT_HOME (tests) replaces the home folder.
 owner=$(stat -f %Su "$UT_DIR")
 home=${UT_HOME:-$(dscl . -read "/Users/$owner" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')}
+# Compared with UT_DIR, which is resolved (pwd -P; /var is /private/var).
+[ -z "$home" ] || home=$(cd "$home" 2>/dev/null && pwd -P || printf '%s' "$home")
 case "$UT_DIR/" in
   "$home"/Downloads/*|"$home"/Desktop/*|"$home"/Documents/*|"$home"/Library/*|\
   "$home"/Movies/*|"$home"/Music/*|"$home"/Pictures/*|"$home"/Public/*|/Volumes/*)
