@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install or repair: run by 安装.command. Idempotent; after moving the folder,
-# run it again. Everything stays in this folder except the two launchd plists,
+# run it again (a folder in Downloads, Desktop, Documents etc. moves itself to
+# the home folder first). Everything stays in this folder except the two launchd plists,
 # which launchd only reads from /Library/LaunchDaemons.
 #
 # Non-interactive (tests): UT_CONFIG_URL=... or an existing config.json, and
@@ -9,6 +10,33 @@ set -euo pipefail
 # shellcheck source=common.sh
 . "$(dirname "$0")/common.sh"
 become_root "$@"
+
+# macOS protects Downloads, Desktop, Documents, iCloud Drive and external
+# volumes (TCC): Terminal may read them, but the launchd service (root
+# /bin/bash) gets "Operation not permitted" and never starts. Move the folder
+# to the user's home folder, which is not protected, and go on from there.
+# UT_HOME (tests) replaces the home folder.
+owner=$(stat -f %Su "$UT_DIR")
+home=${UT_HOME:-$(dscl . -read "/Users/$owner" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')}
+case "$UT_DIR/" in
+  "$home"/Downloads/*|"$home"/Desktop/*|"$home"/Documents/*|"$home"/Library/*|\
+  "$home"/Movies/*|"$home"/Music/*|"$home"/Pictures/*|"$home"/Public/*|/Volumes/*)
+    [ -n "$home" ] || die "这个文件夹在系统保护的位置（$UT_DIR），后台服务读不到。请把它移到你的个人文件夹（主目录）下，再双击「安装.command」"
+    target="$home/sing-box-ut"
+    say "这个位置（${UT_DIR}）受 macOS 保护，开机运行的服务读不到。"
+    if [ -e "$target" ]; then
+      say "${target} 已经存在（以前装过）。"
+      say "要更新的话不必重新下载：已安装的会自动更新。要重装就用那个文件夹里的「安装.command」；"
+      say "或者先把它删掉（先用里面的「卸载.command」），再双击这里的「安装.command」。"
+      [ -n "${UT_NO_OPEN:-}" ] || sudo -u "$owner" open "$target"
+      die "没有移动，安装未完成"
+    fi
+    say "移动到 ${target} ……"
+    mv "$UT_DIR" "$target" || die "移动失败，请手动把文件夹拖到个人文件夹（主目录）下，再双击那里的「安装.command」"
+    cd "$target"
+    exec /bin/bash "$target/.ut/install.sh" "$@"
+    ;;
+esac
 
 say "== sing-box-ut 安装 =="
 say "目录：$UT_DIR"

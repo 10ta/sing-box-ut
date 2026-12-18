@@ -85,7 +85,7 @@ The Windows client is signed with a self-signed certificate, so SmartScreen warn
 
 Upstream's macOS client (SFM) needs macOS 13 and lacks these patches. The macOS archive is a folder, `sing-box-ut/`, that runs the patched core as a launchd service:
 
-1. Unpack it where it will stay (moved later: run the installer again).
+1. Unpack it anywhere (moved later: run the installer again). macOS does not let a background service read Downloads, Desktop, Documents, iCloud Drive or external disks, so an installer started there first moves the folder to your home folder (`~/sing-box-ut`) and goes on from there.
 2. Right-click `安装.command` (Install) → **Open** (the first time only: the scripts are unsigned), enter your login password.
 3. Paste the URL of your config (a complete sing-box JSON, like SFA's remote profiles), or press Enter and put `config.json` into the folder, then run the installer again.
 

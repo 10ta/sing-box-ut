@@ -10,15 +10,20 @@
 set -euo pipefail
 pkg=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); arch=$2
 root=$(mktemp -d)
-dir="$root/with space/sing-box-ut" # paths with spaces must work
-mkdir -p "$root/with space" "$root/releases"
-tar -xzf "$pkg" -C "$root/with space"
-label=$(sed -n 's/^UT_LABEL="\([^"]*\)".*/\1/p' "$dir/.ut/common.sh")
+# Unpacked into Downloads (protected by TCC, the service could not read it):
+# install moves the folder to the home folder, here UT_HOME. Paths with spaces
+# must work.
+home="$root/with space"
+src="$home/Downloads/sing-box-ut"
+dir="$home/sing-box-ut"
+mkdir -p "$home/Downloads" "$root/releases"
+tar -xzf "$pkg" -C "$home/Downloads"
+label=$(sed -n 's/^UT_LABEL="\([^"]*\)".*/\1/p' "$src/.ut/common.sh")
 [ -n "$label" ] || { echo "FAIL: no label in common.sh"; exit 1; }
-version=$(cat "$dir/VERSION")
+version=$(cat "$src/VERSION")
 
 cleanup() {
-  sudo /bin/bash "$dir/.ut/uninstall.sh" >/dev/null 2>&1 || true
+  for d in "$dir" "$src"; do [ -f "$d/.ut/uninstall.sh" ] && { sudo /bin/bash "$d/.ut/uninstall.sh" >/dev/null 2>&1 || true; }; done
   sudo rm -rf "$root"
 }
 trap cleanup EXIT
@@ -74,19 +79,20 @@ update_now() {
 }
 
 step "install ($version, $label)"
-config 20808 > "$dir/config.json"
+config 20808 > "$src/config.json"
 # launchd runs update.sh at load, against the real GitHub releases: mark both
 # updates as just done so that run has nothing to do (otherwise it may download
 # a real release, a candidate's version being unpublished, and hold the lock
 # while the steps below run update.sh; seen in CI on 2026-12-13).
-mkdir -p "$dir/state"
-date +%s > "$dir/state/core-checked"
-date +%s > "$dir/state/config-updated"
-sudo UT_NO_OPEN=1 /bin/bash "$dir/.ut/install.sh" < /dev/null || fail "install"
+mkdir -p "$src/state"
+date +%s > "$src/state/core-checked"
+date +%s > "$src/state/config-updated"
+sudo UT_NO_OPEN=1 UT_HOME="$home" /bin/bash "$src/.ut/install.sh" < /dev/null || fail "install"
+[ ! -e "$src" ] && [ -x "$dir/sing-box" ] || fail "folder not moved out of Downloads"
 [ -f "/Library/LaunchDaemons/$label.plist" ] && [ -f "/Library/LaunchDaemons/$label.update.plist" ] || fail "plists missing"
 running || fail "service not running"
 through 20808 || fail "no request through port 20808"
-echo "ok: installed, request through the proxy"
+echo "ok: moved out of Downloads, installed, request through the proxy"
 
 step "config from a subscription, reloaded"
 config 20818 > "$root/sub.json"
