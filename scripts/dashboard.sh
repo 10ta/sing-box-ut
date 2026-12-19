@@ -39,7 +39,7 @@ apply_3way() { # PATCH LAST
     echo "dashboard: PATCH CONFLICT in $(basename "$1"): the dashboard and the patch changed the same lines." >&2
     echo "dashboard: conflicted files:" >&2
     git -C "$dir" diff --name-only --diff-filter=U | sed 's/^/  /' >&2
-    git -C "$dir" diff --diff-filter=U | head -n 80 >&2
+    git -C "$dir" diff --diff-filter=U | sed -n 1,80p >&2
     return 1
   fi
   if [ "$2" = 1 ]; then git -C "$dir" read-tree "$staged"; fi

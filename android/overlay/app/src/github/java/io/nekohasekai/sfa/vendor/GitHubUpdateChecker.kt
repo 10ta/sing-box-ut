@@ -6,12 +6,12 @@ package io.nekohasekai.sfa.vendor
 // repository the APK was built from. Every -ut release is a prerelease, so
 // the track setting is ignored (releases/latest would skip them all). The
 // version comes from the release's sing-box_<version>_android_arm64.json
-// ({"version_code": N}), not from the tag: Libbox.compareSemver ignores the
+// ({"version_code": N}), not from the tag: libbox's compareSemver ignores the
 // "-ut.N" part, so ut.2 and ut.3 of one tag would compare equal.
+// libbox calls as in upstream's checker (sing-ffi bindings since 1.15.0-beta.3).
 
-import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.newHTTPClient
 import io.nekohasekai.sfa.BuildConfig
-import io.nekohasekai.sfa.ktx.unwrap
 import io.nekohasekai.sfa.update.UpdateInfo
 import io.nekohasekai.sfa.update.UpdateTrack
 import io.nekohasekai.sfa.utils.HTTPClient
@@ -31,7 +31,7 @@ class GitHubUpdateChecker : Closeable {
         private const val METADATA_SUFFIX = "_android_arm64.json"
     }
 
-    private val client = Libbox.newHTTPClient().apply {
+    private val client = checkNotNull(newHTTPClient()).apply {
         modernTLS()
         keepAlive()
     }
@@ -40,15 +40,16 @@ class GitHubUpdateChecker : Closeable {
 
     @Suppress("UNUSED_PARAMETER")
     fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo? {
-        val request = client.newRequest()
-        request.setURL(RELEASES_URL)
-        request.setHeader("Accept", "application/vnd.github+json")
-        val token = githubToken.trim()
-        if (token.isNotEmpty()) {
-            request.setHeader("Authorization", "Bearer $token")
+        val content = checkNotNull(client.newRequest()).use { request ->
+            request.setURL(RELEASES_URL)
+            request.setHeader("Accept", "application/vnd.github+json")
+            val token = githubToken.trim()
+            if (token.isNotEmpty()) {
+                request.setHeader("Authorization", "Bearer $token")
+            }
+            request.setUserAgent(HTTPClient.userAgent)
+            checkNotNull(request.execute()).use { it.getContent() }
         }
-        request.setUserAgent(HTTPClient.userAgent)
-        val content = request.execute().content.unwrap
         val releases = json.decodeFromString<List<GitHubRelease>>(content)
 
         // Newest first. The first release with a usable APK is the newest
@@ -76,15 +77,16 @@ class GitHubUpdateChecker : Closeable {
     }
 
     private fun downloadMetadata(asset: GitHubAsset): VersionMetadata {
-        val request = client.newRequest()
-        request.setURL(asset.browserDownloadUrl)
-        request.setUserAgent(HTTPClient.userAgent)
-        val content = request.execute().content.unwrap
+        val content = checkNotNull(client.newRequest()).use { request ->
+            request.setURL(asset.browserDownloadUrl)
+            request.setUserAgent(HTTPClient.userAgent)
+            checkNotNull(request.execute()).use { it.getContent() }
+        }
         return json.decodeFromString<VersionMetadata>(content)
     }
 
     override fun close() {
-        client.close()
+        client.use { it.goClose() }
     }
 
     @Serializable

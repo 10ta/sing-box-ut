@@ -23,6 +23,10 @@ need() { # FILE SIGNATURE
   grep -qF "$2" "$client/$1" || { echo "android-update: upstream's $1 no longer has \"$2\"; update android/overlay" >&2; exit 1; }
 }
 need "$rel" 'fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo?'
+# The libbox calls the replacement makes, as upstream's checker makes them
+# (sing-ffi bindings since 1.15.0-beta.3; gomobile's Libbox.* before).
+need "$rel" 'import io.nekohasekai.libbox.newHTTPClient'
+need "$rel" 'it.getContent()'
 need "$vendor/SystemPackageInstaller.kt" 'fun install(context: Context, apkFile: File)'
 need "$vendor/SystemPackageInstaller.kt" 'fun canSystemSilentInstall(): Boolean'
 # The replacement installer serves the APK through this FileProvider.

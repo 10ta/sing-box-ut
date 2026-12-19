@@ -8,21 +8,16 @@ import { cx } from "../lib/cx";
 import styles from "../views/GroupsView.module.css";
 import { useStrings } from "./i18n";
 import {
-  currentQuality,
+  currentQualityOf,
   lossPercent,
   qualityTone,
-  readRouteCheck,
+  routeCheckOf,
   routeLossPercent,
   type Quality,
+  type QualityProps,
   type RouteCheck,
   type RouteResult,
 } from "./quality";
-
-interface BadgeItem {
-  urlTestTime: bigint | number;
-  urlTestDelay: number;
-  $unknown?: { no: number; data: Uint8Array }[];
-}
 
 function describe(quality: Quality, s: ReturnType<typeof useStrings>): string {
   const lines = [
@@ -51,9 +46,9 @@ function describeRoutes(check: RouteCheck, s: ReturnType<typeof useStrings>): st
   ].join("\n");
 }
 
-export function QualityBadge(props: { item: BadgeItem; onQualityTest: () => void }) {
+export function QualityBadge(props: { delay: number; ut: QualityProps; onQualityTest: () => void }) {
   const s = useStrings();
-  const quality = currentQuality(props.item);
+  const quality = currentQualityOf(props.ut);
   const run = (event: MouseEvent<HTMLSpanElement> | KeyboardEvent<HTMLSpanElement>) => {
     event.preventDefault();
     event.stopPropagation();
@@ -71,14 +66,14 @@ export function QualityBadge(props: { item: BadgeItem; onQualityTest: () => void
     }
     tone = qualityTone(quality);
     title = `${describe(quality, s)}\n${title}`;
-  } else if (props.item.urlTestDelay > 0) {
-    text = `${props.item.urlTestDelay}ms`;
-    tone = urlTestDelayTone(props.item.urlTestDelay);
+  } else if (props.delay > 0) {
+    text = `${props.delay}ms`;
+    tone = urlTestDelayTone(props.delay);
   } else {
     text = "—";
     tone = "neutral";
   }
-  const routes = readRouteCheck(props.item);
+  const routes = routeCheckOf(props.ut);
   if (routes !== undefined) {
     // Visible on the badge: the route was checked, and how often it moved.
     text = `${text} ⇄${routes.switches}`;

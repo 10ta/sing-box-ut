@@ -3,4 +3,4 @@
 # or its "Bump version" commit) for the sing-box version in upstream.ref.
 # scripts/dashboard.sh fetches it to retry a patch with a 3-way merge when the
 # dashboard moved on. Update it whenever the patches are regenerated.
-DASHBOARD_REF=ed54661d6d61699bae24eeddaf83594c05e9c868
+DASHBOARD_REF=3cc290cc372f06e2da8ae7ecbbe7b754ee17894a

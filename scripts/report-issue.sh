@@ -40,8 +40,8 @@ excerpt() { # job log on stdin -> the lines worth reading
     echo "--- error lines ---"
     {
       grep -E '^##\[error\]|^e: |FAILED|^--- FAIL|^FAIL|panic:|fatal error|\.go:[0-9]+:[0-9]+: |undefined: |[Ee]rror: ' \
-        "$tmp/until-error" | head -n 40
-      grep -A 4 'What went wrong' "$tmp/until-error" | head -n 10
+        "$tmp/until-error" | sed -n 1,40p
+      grep -A 4 'What went wrong' "$tmp/until-error" | sed -n 1,10p
     } || true
     echo "--- last 60 lines of the failed step ---"
     tail -n 60 "$tmp/until-error"

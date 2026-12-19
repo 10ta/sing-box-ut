@@ -349,3 +349,14 @@
 - **代价**：原生 SFW 没有网页面板，我们面板上的功能（质量徽标、右键测速、测试 URL、背景图）在 SFW 里看不到，只能用浏览器开 `api` 服务的面板；内核功能照常。`desktop-csp.sh` 删除。面板仍取自桌面客户端的 dashboard 子模块：beta.2 用 dev 头 `22da085`（上游 SFL beta.2 也是从它编的）。
 - 补编规则：只给提交里有 `scripts/windows-client.sh` 的 release 补 SFW（旧 release 是 Electron 版，作业已经没了）。
 - **本机检查**：新的 beta.2 树上八个补丁全部直接应用（不走 3-way）、gofmt、`ffi.json` 追加逻辑在 beta.2 的文件上跑通、YAML 解析、脚本 `bash -n`。没编译。`[skip ci]` 推送：补丁只适配 beta.2。下一次 `update` 构建 beta.2 候选，验证 sing-ffi 的 Android 构建、Linux 上编 Windows 库、原生安装包。
+
+## 2026-12-19：beta.3 候选通过（run 50445815586），仪表盘与 APK 失败
+
+- 手动跑的 update 直接拿到了已发布的 beta.3：内核补丁全部无 3-way 应用，二进制、互操作、原生 SFW、macOS 全过，beta.3 被晋升，`v1.15.0-beta.3-ut` 发布时缺 APK 和仪表盘。
+- **仪表盘**：beta.3 的桌面客户端指向仪表盘 `3cc290c`（VPN 状态重构、52 种语言、分组页性能改写：节点卡片 `memo` 化、只收基本类型的 props；标题栏和收起时的圆点可点击展开）。补丁冲突，而 `dashboard.sh` 打印冲突时 `| head` 触发 SIGPIPE（退出码 141），什么也没留下；所有脚本里的 `| head -n N` 改为 `| sed -n 1,Np`。
+  - 按“上游有就用上游”：删掉我们的“左键空白处展开 / 收起”，用上游的标题栏 / 圆点切换；右键空白处、标题栏、圆点仍测整组（`isInsideClass`）。
+  - 节点卡片：不把 `GroupItem` 对象传进去（每次流更新都是新对象，memo 失效），而是 `qualityProps(item)` 给出三个字符串 `utTime`、`utQuality`、`utRoute`；`QualityBadge` 改为吃这些值。
+  - 我们的字符串：上游新增 `zh-HK`，归到繁体。
+- **APK**：安卓客户端改用 sing-ffi 绑定（`newHTTPClient()`、`use { }`、`getContent()`、`goClose()`），我们替换的 `GitHubUpdateChecker.kt` 仍调用 gomobile 的 `Libbox.*`，Kotlin 编译失败。照上游写法移植；`android-update.sh` 检查上游文件仍有这些 import，下次 API 再变会在脚本里报出来。
+- beta.3 的三个客户端提交记入 `.ref`（安卓 `2c9cb24`、桌面 `b160a35`、Windows `e4c41fa`）。
+- 未验证：tsc / eslint / vitest、Kotlin 编译（推送后的构建，`-ut.2`），然后在浏览器里看分组页。

@@ -66,8 +66,11 @@ export function useStrings(): (key: StringKey) => string {
   const { language } = useI18n();
   return (key) => {
     const entry: { en?: string; "zh-Hans": string; "zh-Hant": string } = STRINGS[key];
-    if (language === "zh-Hans" || language === "zh-Hant") {
-      return entry[language];
+    if (language === "zh-Hans") {
+      return entry["zh-Hans"];
+    }
+    if (language === "zh-Hant" || language === "zh-HK") {
+      return entry["zh-Hant"];
     }
     return entry.en ?? key;
   };

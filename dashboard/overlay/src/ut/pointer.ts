@@ -16,9 +16,15 @@ export function isBlankTarget(event: { target: EventTarget | null; currentTarget
   return interactive === null || !event.currentTarget.contains(interactive);
 }
 
-export function hasTextSelection(): boolean {
-  const selection = window.getSelection();
-  return selection !== null && !selection.isCollapsed && selection.toString() !== "";
+// A target inside an element with one of these classes. Upstream's group
+// header and collapsed grid are toggle buttons; a right click there still
+// means the group.
+export function isInsideClass(event: { target: EventTarget | null }, ...classNames: (string | undefined)[]): boolean {
+  const target = event.target;
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return classNames.some((name) => name !== undefined && name !== "" && target.closest(`.${CSS.escape(name)}`) !== null);
 }
 
 // Handlers for an element: right click, or a long press on touch, calls action.

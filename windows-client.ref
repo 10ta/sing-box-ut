@@ -7,3 +7,4 @@
 # heads (scripts/find-bump-commit.sh) and the "Fetch the Windows client" step
 # prints a notice with the line to add here. Pin it anyway.
 1.15.0-beta.2 bb59d06f7f16ca740485c08f5da051cf47733225
+1.15.0-beta.3 e4c41fa972538874709c65e3eab97a9fcae3f20f

@@ -156,15 +156,40 @@ export function routeLossPercent(result: RouteResult): number {
   return Math.round((result.failures / result.samples) * 100);
 }
 
+// A node's ut fields as plain strings ("" when absent). Upstream's node card
+// is memoized and compares its props one by one: passed like this, a card
+// re-renders only when its own result changes.
+export interface QualityProps {
+  utTime: string; // urlTestTime
+  utQuality: string; // JSON of the quality field
+  utRoute: string; // JSON of the route field
+}
+
+export function qualityProps(item: WithUnknown & { urlTestTime: bigint | number }): QualityProps {
+  return {
+    utTime: String(item.urlTestTime),
+    utQuality: readUnknownString(item, QUALITY_FIELD) ?? "",
+    utRoute: readUnknownString(item, ROUTE_FIELD) ?? "",
+  };
+}
+
 // A plain URL test after the quality test makes the quality result stale:
 // the delay shown is then the plain one.
-export function currentQuality(item: WithUnknown & { urlTestTime: bigint | number }): Quality | undefined {
-  const quality = readQuality(item);
+export function currentQualityOf(props: QualityProps): Quality | undefined {
+  const quality = props.utQuality === "" ? undefined : parseQuality(props.utQuality);
   if (quality === undefined) {
     return undefined;
   }
-  const tested = Number(item.urlTestTime);
+  const tested = Number(props.utTime);
   return tested === 0 || tested <= Math.floor(quality.time / 1000) ? quality : undefined;
+}
+
+export function currentQuality(item: WithUnknown & { urlTestTime: bigint | number }): Quality | undefined {
+  return currentQualityOf(qualityProps(item));
+}
+
+export function routeCheckOf(props: QualityProps): RouteCheck | undefined {
+  return props.utRoute === "" ? undefined : parseRouteCheck(props.utRoute);
 }
 
 export function failureRate(quality: Quality): number {
@@ -190,8 +215,13 @@ export function qualityTone(quality: Quality): DelayTone {
 }
 
 // Marks a node's results: changes when a plain or a quality test ends.
+export function testMarkerOf(props: QualityProps): string {
+  const quality = props.utQuality === "" ? undefined : parseQuality(props.utQuality);
+  return `${props.utTime}/${quality?.time ?? 0}`;
+}
+
 export function testMarker(item: WithUnknown & { urlTestTime: bigint | number }): string {
-  return `${String(item.urlTestTime)}/${readQuality(item)?.time ?? 0}`;
+  return testMarkerOf(qualityProps(item));
 }
 
 // How long a node's quality test may take before the page stops waiting.

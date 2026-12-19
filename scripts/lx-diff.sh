@@ -48,4 +48,4 @@ if printf '%s\n' "$new_files" | grep -q '^lx-files:'; then
 fi
 echo "commits:"
 # shellcheck disable=SC2086
-git -C "$repo" log --format='  %h %s' "$old..$new" -- $paths | cut -c1-160 | head -n 30
+git -C "$repo" log --format='  %h %s' "$old..$new" -- $paths | cut -c1-160 | sed -n 1,30p

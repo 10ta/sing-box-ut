@@ -103,7 +103,7 @@ apply_3way() { # PATCH LAST
     echo "prepare: PATCH CONFLICT in $(basename "$1"): upstream and the patch changed the same lines." >&2
     echo "prepare: conflicted files:" >&2
     git -C "$out" diff --name-only --diff-filter=U | sed 's/^/  /' >&2
-    git -C "$out" diff --diff-filter=U | head -n 80 >&2
+    git -C "$out" diff --diff-filter=U | sed -n 1,80p >&2
     return 1
   fi
   if [ "$2" = 1 ]; then git -C "$out" read-tree "$staged"; fi

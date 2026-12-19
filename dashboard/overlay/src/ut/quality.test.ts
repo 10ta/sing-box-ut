@@ -10,10 +10,12 @@ import {
   lossPercent,
   parseQuality,
   parseRouteCheck,
+  qualityProps,
   qualityScore,
   qualityTone,
   readQuality,
   readRouteCheck,
+  routeCheckOf,
   routeLossPercent,
   testMarker,
   type Quality,
@@ -63,6 +65,16 @@ describe("quality field", () => {
   it("changes the test marker", () => {
     const later = JSON.stringify({ t: 1_700_000_009_000, n: 10, f: 0, m: 100, p: 150 });
     expect(testMarker(wireItem(1_700_000_000, payload))).not.toBe(testMarker(wireItem(1_700_000_000, later)));
+  });
+
+  it("passes to the memoized node card as plain strings", () => {
+    const item = wireItem(1_700_000_000, payload);
+    const props = qualityProps(item);
+    expect(props).toEqual({ utTime: "1700000000", utQuality: payload, utRoute: "" });
+    expect(routeCheckOf(props)).toBeUndefined();
+    // Equal strings for an unchanged item, so memo skips the card.
+    expect(qualityProps(wireItem(1_700_000_000, payload))).toEqual(props);
+    expect(qualityProps(wireItem(1_700_000_000, null))).toEqual({ utTime: "1700000000", utQuality: "", utRoute: "" });
   });
 
   it("rejects malformed payloads", () => {

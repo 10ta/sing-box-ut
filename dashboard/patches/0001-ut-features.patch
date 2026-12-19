@@ -1,16 +1,16 @@
 diff --git a/src/App.tsx b/src/App.tsx
-index 3dc3b01..0858fb3 100644
+index 7312655..ca03082 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
-@@ -106,6 +106,7 @@ import { OpenConnectView } from "./views/OpenConnectView";
- import { OpenVPNView } from "./views/OpenVPNView";
+@@ -105,6 +105,7 @@ import { UsbipView } from "./views/UsbipView";
+ import { VPNView, VPNToolbarTitle } from "./views/VPNView";
  import styles from "./App.module.css";
  import { cx } from "./lib/cx";
 +import { BackgroundUT } from "./ut/BackgroundUT"; // ut:
  
  export type Route =
    | { page: "overview" }
-@@ -390,6 +391,7 @@ export function App(props: { desktop?: DesktopHost } = {}) {
+@@ -383,6 +384,7 @@ export function App(props: { desktop?: DesktopHost } = {}) {
        <DesktopHostContext.Provider value={desktop}>
          {desktop !== null ? <DesktopApp host={desktop} /> : <WebApp />}
          <GlobalErrorDialog />
@@ -19,36 +19,36 @@ index 3dc3b01..0858fb3 100644
      </I18nProvider>
    );
 diff --git a/src/api/daemon.ts b/src/api/daemon.ts
-index f73b601..d2fde40 100644
+index efdcac2..d41e631 100644
 --- a/src/api/daemon.ts
 +++ b/src/api/daemon.ts
-@@ -27,6 +27,9 @@ import {
- } from "./bidirectional";
- import { serverConnectUrl, type Server } from "./config";
- import { StreamStore } from "./stream";
+@@ -29,6 +29,9 @@ import { serverConnectUrl, type Server } from "./config";
+ import { consumeBatches, StreamStore } from "./stream";
+ import { unifiedVPN, type VPNData, type VPNResponse, type VPNService } from "./vpn";
+ import { legacyVPN } from "./vpnLegacy";
 +import { TEST_URL_HEADER, loadTestUrl } from "../ut/settings"; // ut:
 +import { withWebSocketStreams } from "../ut/transport"; // ut:
 +import { qualityTestHeaders } from "../ut/quality"; // ut:
  
  export const STATUS_HISTORY_LENGTH = 30;
  const LOG_MAX_ENTRIES = 3000;
-@@ -138,6 +141,7 @@ export class DaemonApi {
-     this.client = createClient(
-       StartedService,
-       this.bidirectionalTransport ??
-+        withWebSocketStreams( // ut: subscriptions over WebSocket, leaving HTTP connections to calls
-         createGrpcWebTransport({
-           baseUrl: serverConnectUrl(config.url),
-           interceptors: [
-@@ -150,6 +154,7 @@ export class DaemonApi {
-             },
-           ],
-         }),
-+        config, language), // ut:
-     );
-     this.serviceStatus = new StreamStore<ServiceStatusData>(
-       () => ({ status: null }),
-@@ -418,9 +423,14 @@ export class DaemonApi {
+@@ -106,6 +109,7 @@ const SUBSCRIPTION_INTERVAL = 1_000_000_000n;
+ export function createRemoteClient(config: Server, language: string) {
+   return createClient(
+     StartedService,
++    withWebSocketStreams( // ut: subscriptions over WebSocket, leaving HTTP connections to calls
+     createGrpcWebTransport({
+       baseUrl: serverConnectUrl(config.url),
+       interceptors: [
+@@ -118,6 +122,7 @@ export function createRemoteClient(config: Server, language: string) {
+         },
+       ],
+     }),
++    config, language), // ut:
+   );
+ }
+ 
+@@ -321,9 +326,14 @@ export class DaemonApi {
    }
  
    async urlTest(outboundTag: string): Promise<void> {
@@ -65,29 +65,23 @@ index f73b601..d2fde40 100644
      await this.client.selectOutbound({ groupTag, outboundTag });
    }
 diff --git a/src/views/GroupsView.tsx b/src/views/GroupsView.tsx
-index 94ce5d0..8f29b21 100644
+index 455f4c4..1646278 100644
 --- a/src/views/GroupsView.tsx
 +++ b/src/views/GroupsView.tsx
-@@ -1,4 +1,4 @@
--import { useState } from "react";
-+import type { MouseEvent } from "react"; // ut: was useState
- 
- import { proxyDisplayType, urlTestDelayTone } from "../api/format";
- import { useStream } from "../api/stream";
 @@ -9,10 +9,16 @@ import { useI18n } from "../app/i18n";
  import { Icon } from "../components/Icon";
  import { PageHeader } from "../components/PageHeader";
  import { StreamStates } from "../components/StreamBanner";
 -import { Badge, Card, IconButton, MenuItem, Spinner, useContextMenu } from "../components/ui";
 +import { Badge, Card, IconButton, Spinner } from "../components/ui"; // ut: no context menu
- import type { Group, GroupItem } from "../gen/daemon/started_service_pb";
+ import type { Group } from "../gen/daemon/started_service_pb";
  import styles from "./GroupsView.module.css";
  import { cx } from "../lib/cx";
-+import { hasTextSelection, isBlankTarget, useSecondaryAction } from "../ut/pointer"; // ut:
++import { isBlankTarget, isInsideClass, useSecondaryAction } from "../ut/pointer"; // ut:
 +import { ITEM_TEST_TIMEOUT, showTestError, useGroupTest, usePendingUntilChange } from "../ut/testing"; // ut:
 +import { QualityBadge } from "../ut/QualityBadge"; // ut:
 +import { useStrings } from "../ut/i18n"; // ut:
-+import { qualityTimeout, testMarker } from "../ut/quality"; // ut:
++import { qualityProps, qualityTimeout, testMarker, testMarkerOf, type QualityProps } from "../ut/quality"; // ut:
 +import { QUALITY_SAMPLES, useRangeSetting } from "../ut/settings"; // ut:
  
  export function GroupsView() {
@@ -98,14 +92,14 @@ index 94ce5d0..8f29b21 100644
    const group = props.group;
 -  const [testing, setTesting] = useState(false);
 +  const groupTest = useGroupTest(group.items); // ut: every node spins until its result arrives
++  const testing = groupTest.testing; // ut: was useState
 +  const s = useStrings(); // ut:
 +  const qualitySamples = useRangeSetting(QUALITY_SAMPLES); // ut:
-+  const qualityWait = qualityTimeout(qualitySamples); // ut:
-+  const qualityTest = useGroupTest(group.items, testMarker, qualityWait); // ut: quality test of every node
++  const qualityTest = useGroupTest(group.items, testMarker, qualityTimeout(qualitySamples)); // ut: quality test of every node
    const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
    const [selected, setPendingSelection] = usePendingValue(group.selected);
- 
-@@ -51,12 +61,21 @@ function GroupCard(props: { group: Group }) {
+   const groupBody = useRef<HTMLDivElement>(null);
+@@ -72,12 +82,19 @@ function GroupCard(props: { group: Group }) {
    };
  
    const runURLTest = () => {
@@ -117,109 +111,108 @@ index 94ce5d0..8f29b21 100644
 +    groupTest.start(); // ut:
 +    api.urlTest(group.tag).catch(showTestError); // ut: the kernel tests nested groups too
    };
-+  // ut: right click / long press on the card's blank area tests the group,
-+  // a left click there expands or collapses it.
-+  const blankAction = useSecondaryAction(runURLTest, isBlankTarget); // ut:
++  // ut: right click / long press on the card's blank area, its header or its
++  // collapsed grid tests the group (a left click there is upstream's toggle).
++  const blankAction = useSecondaryAction( // ut:
++    runURLTest, // ut:
++    (event) => isBlankTarget(event) || isInsideClass(event, styles.groupToggle, styles.groupDots), // ut:
++  ); // ut:
 +  const runQualityTest = () => { // ut:
 +    qualityTest.start(); // ut:
 +    api.qualityTest(group.tag).catch(showTestError); // ut:
 +  }; // ut:
-+  const onBlankClick = (event: MouseEvent<HTMLDivElement>) => { // ut:
-+    if (isBlankTarget(event) && !hasTextSelection()) { // ut:
-+      toggleExpand(); // ut:
-+    } // ut:
-+  }; // ut:
  
-   const selectItem = (item: GroupItem) => {
-     if (!group.selectable || item.tag === selected) {
-@@ -70,7 +89,7 @@ function GroupCard(props: { group: Group }) {
-   };
+   const selectItem = useCallback((tag: string) => {
+     if (!group.selectable || tag === selected) {
+@@ -91,7 +108,7 @@ function GroupCard(props: { group: Group }) {
+   }, [api, group.selectable, group.tag, selected, setPendingSelection]);
  
    return (
--    <div className={cx(styles.groupCard, expanded && styles.expanded)}>
-+    <div className={cx(styles.groupCard, expanded && styles.expanded)} {...blankAction} onClick={onBlankClick}>{/* ut: */}
+-    <div className={cx(styles.groupCard, itemsMounted && styles.expanded)}>
++    <div className={cx(styles.groupCard, itemsMounted && styles.expanded)} {...blankAction}>{/* ut: */}
        <Card
          title={
            <>
-@@ -83,9 +102,12 @@ function GroupCard(props: { group: Group }) {
-         actions={
-           <>
-             <Badge>{group.items.length}</Badge>
--            <IconButton title={t("URL test")} onClick={runURLTest} disabled={testing}>
--              {testing ? <Spinner /> : <Icon name="speed" />}
-+            <IconButton title={t("URL test")} onClick={runURLTest} disabled={groupTest.testing}>{/* ut: */}
-+              {groupTest.testing ? <Spinner /> : <Icon name="speed" />}
+@@ -112,6 +129,9 @@ function GroupCard(props: { group: Group }) {
+             >
+               {testing ? <Spinner /> : <Icon name="speed" />}
              </IconButton>
-+            <IconButton title={s("Quality test")} onClick={runQualityTest} disabled={qualityTest.testing}>{/* ut: */}
++            <IconButton className={styles.groupTest} title={s("Quality test")} onClick={runQualityTest} disabled={qualityTest.testing}>{/* ut: */}
 +              {qualityTest.testing ? <Spinner /> : <Icon name="network_check" />}{/* ut: */}
 +            </IconButton>{/* ut: */}
              <IconButton
+               className={styles.groupToggle}
                title={expanded ? t("Collapse") : t("Expand")}
-               onClick={toggleExpand}
-@@ -103,6 +125,7 @@ function GroupCard(props: { group: Group }) {
-                 item={item}
+@@ -152,6 +172,8 @@ function GroupCard(props: { group: Group }) {
+                 delay={item.urlTestDelay}
                  selected={item.tag === selected}
-                 onSelect={() => selectItem(item)}
+                 onSelect={selectItem}
 +                groupTesting={groupTest.isTesting(item.tag) || qualityTest.isTesting(item.tag)} // ut:
++                {...qualityProps(item)} // ut: plain values, so the memo still works
                />
              ))}
            </div>
-@@ -125,15 +148,23 @@ function GroupCard(props: { group: Group }) {
-   );
- }
- 
--function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void }) {
-+function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: () => void; groupTesting: boolean }) { // ut: groupTesting
+@@ -167,18 +189,25 @@ const GroupItemCard = memo(function GroupItemCard(props: {
+   delay: number;
+   selected: boolean;
+   onSelect: (tag: string) => void;
+-}) {
++
++  groupTesting: boolean; // ut:
++} & QualityProps) { // ut:
    const api = useApi();
 -  const { t } = useI18n();
-   const item = props.item;
+   const { tag, type, delay } = props;
 -  const menu = useContextMenu(
--    <MenuItem icon="speed" onSelect={() => api.urlTest(item.tag).catch(showError)}>
--      {t("URL test")}
--    </MenuItem>,
+-    <>
+-      <div className={styles.itemMenuTag}>{tag}</div>
+-      <MenuItem icon="speed" onSelect={() => api.urlTest(tag).catch(showError)}>
+-        {t("URL test")}
+-      </MenuItem>
+-    </>,
 -  );
 +  // ut: right click / long press tests this node at once, without a menu.
-+  const [ownTest, startTesting] = usePendingUntilChange(String(item.urlTestTime), ITEM_TEST_TIMEOUT); // ut:
++  const [ownTest, startTesting] = usePendingUntilChange(props.utTime, ITEM_TEST_TIMEOUT); // ut:
 +  const testing = ownTest || props.groupTesting; // ut:
 +  const testAction = useSecondaryAction(() => { // ut:
 +    startTesting(); // ut:
-+    api.urlTest(item.tag).catch(showTestError); // ut:
++    api.urlTest(tag).catch(showTestError); // ut:
 +  }); // ut:
 +  // ut: a click on the delay runs a quality test of this node.
 +  const qualitySamples = useRangeSetting(QUALITY_SAMPLES); // ut:
-+  const [qualityTesting, startQualityTest] = usePendingUntilChange(testMarker(item), qualityTimeout(qualitySamples)); // ut:
++  const [qualityTesting, startQualityTest] = usePendingUntilChange(testMarkerOf(props), qualityTimeout(qualitySamples)); // ut:
 +  const runQualityTest = () => { // ut:
 +    startQualityTest(); // ut:
-+    api.qualityTest(item.tag).catch(showTestError); // ut:
++    api.qualityTest(tag).catch(showTestError); // ut:
 +  }; // ut:
  
    return (
      <>
-@@ -141,19 +172,15 @@ function GroupItemCard(props: { item: GroupItem; selected: boolean; onSelect: ()
-         type="button"
+@@ -187,19 +216,15 @@ const GroupItemCard = memo(function GroupItemCard(props: {
          className={cx(styles.groupItem, props.selected && styles.selected)}
-         onClick={props.onSelect}
+         title={tag}
+         onClick={() => props.onSelect(tag)}
 -        {...menu.triggerProps}
 +        {...testAction} // ut:
        >
-         <span className={styles.itemTag}>{item.tag}</span>
+         <span className={styles.itemTag}>{tag}</span>
          <span className={styles.itemMeta}>
-           <span>{proxyDisplayType(item.type)}</span>
--          {item.urlTestDelay > 0 && (
--            <span className={cx(styles.delayText, styles[urlTestDelayTone(item.urlTestDelay)])}>
--              {item.urlTestDelay}ms
+           <span>{proxyDisplayType(type)}</span>
+-          {delay > 0 && (
+-            <span className={cx(styles.delayText, styles[urlTestDelayTone(delay)])}>
+-              {delay}ms
 -            </span>
 -          )}
 +          {(testing || qualityTesting) && <Spinner />}{/* ut: */}
-+          {!(testing || qualityTesting) && <QualityBadge item={item} onQualityTest={runQualityTest} />}{/* ut: delay and loss; a click runs a quality test */}
++          {!(testing || qualityTesting) && <QualityBadge delay={delay} ut={props} onQualityTest={runQualityTest} />}{/* ut: delay and loss; a click runs a quality test */}
          </span>
        </button>
 -      {menu.element}
      </>
    );
- }
+ });
 diff --git a/src/views/SettingsView.tsx b/src/views/SettingsView.tsx
-index 61278c5..dba9d92 100644
+index 730a00e..e0681c7 100644
 --- a/src/views/SettingsView.tsx
 +++ b/src/views/SettingsView.tsx
 @@ -36,6 +36,7 @@ import { parseCustomTheme, type Scheme, type TerminalThemeEntry } from "../lib/t
@@ -229,16 +222,16 @@ index 61278c5..dba9d92 100644
 +import { PreferencesUT } from "../ut/PreferencesUT"; // ut:
  
  export function SettingsView() {
-   const { t } = useI18n();
-@@ -282,6 +283,7 @@ function AppSettingsContent({
+   const { t, language } = useI18n();
+@@ -283,6 +284,7 @@ function AppSettingsContent({
                  </button>
                )}
              </div>
 +            <PreferencesUT />{/* ut: */}
-             <UpdateSettingsSection host={host} />
+             {host.updates && <UpdateSettingsSection updater={host.updates} />}
              <div>
                <div className="list-section-title">Tailscale</div>
-@@ -709,6 +711,7 @@ export function PreferencesView(props: {
+@@ -710,6 +712,7 @@ export function PreferencesView(props: {
              <LanguageSelect />
            </div>
          </div>
