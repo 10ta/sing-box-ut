@@ -98,10 +98,11 @@ if [ -n "$latest" ]; then
   assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
   missing=
   grep -q '\.apk$' <<< "$assets" || missing+=" apk"
-  # Releases made before the Windows client existed have no script to build it.
+  # Only releases with the native Windows client's script (sing-box 1.15.0-beta.2
+  # and later): build.yml no longer has the old Electron client's jobs.
   # (Asked of GitHub: this checkout is shallow and has no tags.)
   if ! grep -q '^SFW_.*\.exe$' <<< "$assets" &&
-    gh api --silent "repos/$repo/contents/scripts/desktop-client.sh?ref=$latest" 2>/dev/null; then
+    gh api --silent "repos/$repo/contents/scripts/windows-client.sh?ref=$latest" 2>/dev/null; then
     missing+=" sfw"
   fi
   missing=${missing# }

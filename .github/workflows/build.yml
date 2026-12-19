@@ -36,6 +36,7 @@ on:
       - lx-files.txt
       - android-client.ref
       - desktop-client.ref
+      - windows-client.ref
       - lx.ref
       - upstream.ref
       - .github/workflows/build.yml
@@ -381,19 +382,39 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # sing-box 1.15.0-beta.2 builds libbox with sing-ffi (experimental/libbox/ffi.json,
+      # where prepare.sh adds with_xhttp), which needs kotlinc; as upstream's job.
+      - name: Kotlin compiler
+        if: hashFiles('work/experimental/libbox/ffi.json') != ''
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.4.10/kotlin-compiler-2.4.10.zip -o kotlin.zip
+          echo '473dd66c7a3ef4b182065b3da670466c1bf2773a9dbb0ed8b33a39fe9d4f876d  kotlin.zip' | sha256sum -c -
+          unzip -q kotlin.zip && rm kotlin.zip
+          echo "$PWD/kotlinc/bin" >> "$GITHUB_PATH"
+          echo "KOTLIN_HOME=$PWD/kotlinc" >> "$GITHUB_ENV"
       - name: Build libbox
         working-directory: work
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          GOTOOLCHAIN: local
         run: |
           set -euo pipefail
-          make lib_install
-          gopath=$(go env GOPATH)
-          export PATH="$PATH:$gopath/bin"
-          # overlay/cmd/internal/build_libbox/ut_tags.go adds with_xhttp.
-          go run ./cmd/internal/build_libbox -target android -platform android/arm64
           mkdir -p clients/android/app/libs
-          cp libbox.aar libbox-legacy.aar clients/android/app/libs/
+          if [ -f experimental/libbox/ffi.json ]; then
+            # The version comes from git describe (set-version.sh).
+            make lib_android TARGET=android/arm64 OUT="$PWD/clients/android/app/libs"
+            ls -la clients/android/app/libs
+          else
+            # Releases before beta.2 (a backfill): gomobile, and
+            # overlay/cmd/internal/build_libbox/ut_tags.go adds with_xhttp.
+            make lib_install
+            gopath=$(go env GOPATH)
+            export PATH="$PATH:$gopath/bin"
+            go run ./cmd/internal/build_libbox -target android -platform android/arm64
+            cp libbox.aar libbox-legacy.aar clients/android/app/libs/
+          fi
       - name: Signing key
         id: signing
         working-directory: work/clients/android
@@ -462,19 +483,20 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # SFW, upstream's Windows client (SagerNet/sing-box-for-desktop): Electron
-  # app + Rust module + the daemon, which the client builds from this tree with
-  # cmd/internal/build_boxdd, so the daemon carries our patches. The tree is
-  # prepared on Linux (prepare.sh needs bash and python3) and built on Windows
-  # (NSIS, MSVC), like upstream's build_windows_client job.
+  # SFW, upstream's native Windows client since sing-box 1.15.0-beta.2
+  # (SagerNet/sing-box-for-windows: WinUI app, Windows service, Libbox.dll),
+  # built like upstream's build_windows_library + build_windows_client.
+  # Libbox.dll is built here on Linux from this tree (sing-ffi, Zig, .NET:
+  # `make -C clients/windows libbox` runs `make lib_windows` in ../..), so the
+  # core carries our patches and with_xhttp (prepare.sh adds it to ffi.json).
+  # Then the app, the service and the NSIS installer are built on Windows.
+  # The client has no web dashboard (native UI), so dashboard/ does not apply.
   windows-client-source:
-    name: Windows client source
+    name: Windows client library
     needs: resolve
     if: needs.resolve.outputs.mode != 'backfill' || contains(needs.resolve.outputs.backfill, 'sfw')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      go: ${{ steps.go.outputs.version }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -484,41 +506,35 @@ jobs:
           UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
           LX_REF: ${{ needs.resolve.outputs.lx_ref }}
         run: scripts/prepare.sh work
-      - name: Fetch the desktop client
+      - name: Fetch the Windows client
         env:
           # find-bump-commit.sh reads the client's dev activity from GitHub's API.
           GH_TOKEN: ${{ github.token }}
-        run: scripts/desktop-client.sh work
+        run: scripts/windows-client.sh work
       - name: Release version
-        # The daemon's version comes from git describe, the window's and the
-        # installer's from version.json; both become this release's.
-        if: hashFiles('scripts/set-version.sh') != ''
+        # git describe (Libbox) and Directory.Build.props (app, installer) become this release's.
         run: scripts/set-version.sh work "${{ needs.resolve.outputs.version }}"
-      - name: Patch the dashboard
-        # The client bundles the dashboard from this submodule. A backfill of a
-        # release made before dashboard/ existed keeps upstream's dashboard.
-        if: hashFiles('scripts/dashboard.sh') != ''
-        run: scripts/dashboard.sh work/clients/desktop/dashboard
-      - name: Allow the dashboard's background images
-        # The client's CSP allows images only from 'self' and data:.
-        if: hashFiles('scripts/desktop-csp.sh') != ''
-        run: scripts/desktop-csp.sh work/clients/desktop
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
-      - name: Add the XHTTP tag and pack the tree
-        run: |
-          set -euo pipefail
-          # build_boxdd reads its tags from this file (DEFAULT_BUILD_TAGS_OTHERS for 386, not built).
-          f=work/release/DEFAULT_BUILD_TAGS_WINDOWS
-          printf '%s,with_xhttp\n' "$(tr -d '[:space:]' < "$f")" > "$f.new" && mv "$f.new" "$f"
-          cat "$f"
-          # A tarball keeps .git (build_boxdd and the client read versions from git).
-          tar -czf sfw-source.tar.gz work
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache-dependency-path: work/go.sum
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - name: Build libbox and collect the Windows dependencies
+        env:
+          GOTOOLCHAIN: local
+        run: make -C work/clients/windows libbox
       - uses: actions/upload-artifact@v4
         with:
           name: windows-client-source
-          path: sfw-source.tar.gz
+          path: work/clients/windows
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -526,43 +542,28 @@ jobs:
   windows-client:
     name: Windows client ${{ matrix.arch }}
     needs: [resolve, windows-client-source]
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, desktop_arch: x64, rust_target: x86_64-pc-windows-msvc }
-          - { arch: arm64, desktop_arch: arm64, rust_target: aarch64-pc-windows-msvc }
-    defaults:
-      run:
-        shell: bash
+          - { arch: amd64, client_arch: x64 }
+          - { arch: arm64, client_arch: arm64 }
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: windows-client-source
-      - name: Unpack the source
-        run: tar -xzf sfw-source.tar.gz && rm sfw-source.tar.gz
-      - uses: actions/setup-go@v6
+          path: clients/windows
+      - uses: actions/setup-dotnet@v5
         with:
-          go-version: ${{ needs.windows-client-source.outputs.go }}
-          cache-dependency-path: work/go.sum
-      - name: Rust toolchain
-        working-directory: work/clients/desktop
+          dotnet-version: 11.0.x
+      - name: Install packaging tools
         run: |
-          set -euo pipefail
-          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --target "${{ matrix.rust_target }}"
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: work/clients/desktop/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: work/clients/desktop/package.json
-          cache: pnpm
-          cache-dependency-path: |
-            work/clients/desktop/pnpm-lock.yaml
-            work/clients/desktop/dashboard/pnpm-lock.yaml
+          choco install make nsis -y --no-progress
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+      - name: Publish client and service
+        run: ./clients/windows/Build.ps1 -Architecture ${{ matrix.client_arch }}
       - name: Signing certificate
         id: signing
         shell: pwsh
@@ -570,8 +571,8 @@ jobs:
           WINDOWS_SIGNING_P12_BASE64: ${{ secrets.WINDOWS_SIGNING_P12_BASE64 }}
           WINDOWS_SIGNING_P12_PASS: ${{ secrets.WINDOWS_SIGNING_P12_PASS }}
         run: |
-          # The client refuses to package unsigned. Its daemon accepts a
-          # self-signed signer as long as the app and the daemon share it.
+          # The installer signs SFW.exe, SFW.Service.exe, Libbox.dll and itself
+          # when signing.local.json exists (upstream's Sign.ps1).
           $path = Join-Path $env:RUNNER_TEMP "windows-signing.p12"
           if ($env:WINDOWS_SIGNING_P12_BASE64) {
             [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_SIGNING_P12_BASE64))
@@ -588,20 +589,19 @@ jobs:
             Write-Output "::warning::WINDOWS_SIGNING_P12_BASE64 is not set: the Windows client is signed with a throwaway self-signed certificate"
           }
           @{ windows = @{ certificateFile = $path; certificatePassword = $password } } |
-            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8NoBOM work/clients/desktop/signing.local.json
-      - name: Build
+            ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8NoBOM clients/windows/signing.local.json
+      - name: Sign and package
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
-          pnpm -C work/clients/desktop install
-          pnpm -C work/clients/desktop package:win -- ${{ matrix.desktop_arch }}
+          make -C clients/windows setup ARCH=${{ matrix.client_arch }}
           shopt -s nullglob
-          files=(work/clients/desktop/release/SFW-*.exe)
+          files=(clients/windows/build/SFW-*-${{ matrix.client_arch }}.exe)
           if [ ${#files[@]} -ne 1 ]; then
-            echo "::error::expected 1 Windows installer for ${{ matrix.desktop_arch }}, found ${#files[@]}"
-            ls -la work/clients/desktop/release || true
+            echo "::error::expected 1 Windows installer for ${{ matrix.client_arch }}, found ${#files[@]}"
+            ls -la clients/windows/build || true
             exit 1
           fi
           mkdir -p dist
@@ -873,9 +873,9 @@ jobs:
             fi
             echo
             if [ "$WINDOWS_CLIENT" = success ]; then
-              echo "Windows client (SFW, \`SFW_*.exe\`): included. Its daemon is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
+              echo "Windows client (SFW, \`SFW_*.exe\`): upstream's native client (sing-box-for-windows), its core is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
             else
-              echo "Windows client (SFW): not built in this run (usually the desktop client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
+              echo "Windows client (SFW): not built in this run (usually the Windows client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
             fi
             echo
             if [ "$MACOS" = success ]; then

@@ -69,7 +69,7 @@ sing-box version 1.15.0-alpha.17-ut
 | `sing-box_<version>_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何带 glibc 的 Linux：`sing-box` 和 `libcronet.so` 在同一个目录里，免安装 |
 | `sing-box_<version>_windows_amd64.zip`、`…_arm64.zip` | Windows：一个文件夹，里面是 `sing-box.exe` 和 naive 出站需要的 `libcronet.dll`（两者要放在一起） |
 | `sing-box_<version>_android_arm64.apk` | Android：sing-box for Android（SFA），内核换成打过补丁的，适用于 arm64-v8a 设备。应用和内核显示的都是 `-ut` 版本号 |
-| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：sing-box for Windows（SFW，上游的图形客户端）安装包，后台服务是打过补丁的内核。应用和内核显示的都是 `-ut` 版本号 |
+| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：SFW 安装包，上游的原生 Windows 客户端（[sing-box-for-windows](https://github.com/SagerNet/sing-box-for-windows)，sing-box 1.15.0-beta.2 起取代 Electron 版），服务里跑的是打过补丁的内核。应用和内核显示的都是 `-ut` 版本号 |
 | `sing-box_<version>_darwin_amd64.tar.gz`、`…_arm64.tar.gz` | macOS 12 及以上（Intel 用 amd64，Apple 芯片用 arm64）：一个文件夹，安装成系统服务，开机自启，自动更新配置和本体，见 [macOS](#macos) |
 | `sing-box-dashboard_<version>.zip` | `api` 服务用的网页面板，见[面板](#面板dashboard)。`dashboard-pages` 分支上也有 |
 
@@ -79,7 +79,7 @@ Android 应用沿用官方的 application id，所以不能和官方 SFA 同时�
 
 安装方式用默认的（系统软件包安装程序）时，点**更新**会下载 APK，然后打开 Android 自己的安装界面，点**更新**确认即可（第一次 Android 会要求允许 SFA 安装应用）。上游的静默安装在下载完后什么都不显示。打开安装界面前 VPN 会被停止；如果在那里取消，需要手动再打开。Root 和 Shizuku 仍是上游的静默安装；后台的**自动更新**只有用这两种方式时才会安装，否则下次打开应用时提示更新。安装失败时，更新对话框里的**查看发布**会打开 release 页面，可以在那里下载 APK 手动安装。
 
-Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW。不要打开它的检查更新：它提供的官方安装包签名者和已装服务不同，反正会被拒。某个 release 没编出安装包时，等桌面客户端跟上，每日更新会补上。
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW（`1.15.0-beta.1-ut.*` 及以前）先卸载。不要打开它的检查更新：它提供的是上游官方安装包，会把打过补丁的内核换掉。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
 
 ### macOS
 
@@ -583,7 +583,8 @@ flowchart LR
 ├── lx.ref                    # the sing-box-lx commit the build copies files from
 ├── lx-files.txt              # which sing-box-lx files are copied
 ├── android-client.ref        # Android client commits no longer on its dev branch
-├── desktop-client.ref        # the same for the Windows client (SFW)
+├── desktop-client.ref        # the same for the desktop client (source of the web dashboard)
+├── windows-client.ref        # the same for the native Windows client (SFW)
 ├── patches/
 │   ├── BASE                           # the upstream tag and lx commit the patches were generated on
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
@@ -609,12 +610,12 @@ flowchart LR
 │   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── find-bump-commit.sh   # finds a client commit a force push removed from dev
-│   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
+│   ├── desktop-client.sh     # checks out the matching desktop client, for its dashboard (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
-│   ├── desktop-csp.sh        # lets the Windows client show the dashboard's background images
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
+│   ├── windows-client.sh     # checks out the matching native Windows client (windows-client.ref)
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?
@@ -651,7 +652,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - 自动化测试跑在 Linux amd64 上，对接的是自己做 TLS 终结的 Xray。发布的 Linux 和 Android 构建也在真实的双服务器部署（前面是 Caddy）上跑通了。没测过：CDN、下行端点用 REALITY、经 detour 拨号、Windows 构建（命令行和 SFW）、真实 Mac 上的 macOS 包（CI 在 macOS runner 上做了安装、更新和回滚）。
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 - 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。
-- 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；SFW 能否把质量结果传给它的面板也没验证。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。`ut_reroute` 只有用替身客户端的单元测试；每次检查会开 `candidates` 条 QUIC 连接，持续几秒。
+- 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；原生 SFW 不显示质量结果。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。`ut_reroute` 只有用替身客户端的单元测试；每次检查会开 `candidates` 条 QUIC 连接，持续几秒。
 
 ## 🔀 上游与差异
 

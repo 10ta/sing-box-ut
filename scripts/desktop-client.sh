@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Check out sing-box-for-desktop (SFW, the Windows client) inside a prepared
-# tree, at the commit that matches the sing-box version being built, with its
-# submodules (the dashboard).
+# Check out sing-box-for-desktop inside a prepared tree, at the commit that
+# matches the sing-box version being built, with its submodules: the web
+# dashboard, which the dashboard job patches and publishes. (Until 1.15.0-beta.1
+# this was also SFW, the Windows client; since beta.2 SFW is the native client
+# of windows-client.sh.)
 #
 # Same rules as android-client.sh: the commit upstream pins is only right for
 # stable tags; for alpha tags upstream builds the client's "dev" branch, which
@@ -13,9 +15,6 @@
 #   3. that commit among the dev heads upstream's force pushes replaced
 #      (scripts/find-bump-commit.sh, GitHub's activity API);
 #   4. stable versions only: the pinned commit.
-#
-# The client builds the daemon from this tree (../.. of clients/desktop) with
-# cmd/internal/build_boxdd, so it carries our patches.
 #
 # usage: scripts/desktop-client.sh TREE
 set -euo pipefail

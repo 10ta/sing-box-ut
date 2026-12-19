@@ -1,0 +1,9 @@
+# Windows client (SagerNet/sing-box-for-windows, the native SFW) commit per
+# sing-box version, for versions whose "Bump version <version>" commit is no
+# longer on the client's dev branch (upstream rewrites dev, as it does for the
+# other clients). One "<version> <full SHA>" per line; scripts/windows-client.sh
+# fetches the commit by its SHA, which GitHub keeps serving after a force push.
+# When the commit is gone from dev, the script finds it among dev's earlier
+# heads (scripts/find-bump-commit.sh) and the "Fetch the Windows client" step
+# prints a notice with the line to add here. Pin it anyway.
+1.15.0-beta.2 bb59d06f7f16ca740485c08f5da051cf47733225

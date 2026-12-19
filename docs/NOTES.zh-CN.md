@@ -339,3 +339,13 @@
 - **原因**：sing-tun 在 darwin 上不改系统 DNS，也没有 strict route（SFM 靠 network extension 设 DNS）。Mac 的 DNS 是路由器 192.168.x.x（配置的 `route_exclude_address` 排除了它）或 IPv6 路由器地址，查询不进 TUN，被污染；sniff 只取域名分流，不改目标，服务端收到的就是假 IP。Windows 有 `DNS-IN` + strict_route，Android 走 VPN 的 DNS，所以只有 Mac 有这个问题。
 - **做法**：`run.sh` 启动前 `dns_take`：配置有 TUN 时用 `networksetup` 把所有网络服务的 DNS 设为 `SYSTEM_DNS`（默认 `223.5.5.5 119.29.29.29`：公网地址，进 TUN 被 hijack-dns 截获；服务停了也能直接解析，不会断网）；原设置第一次保存到 `state/dns-original`，卸载时恢复。没有选「服务停止就恢复」：KeepAlive 重启、被 kill 时都恢复不了，而公网地址本来就能用。
 - **dashboard**：Mac 用的是 `sbs.json`，它只有 zashboard（clash_api 9011），没有 api 服务（9010）。`sync-configs.py` 的 services 按客户端各自保留，后加到 win/android/sbx 的 api 服务从没进过 sbs。在 MesDonnees 里补上。
+
+## 2026-12-18：sing-box v1.15.0-beta.2（issue #10）+ 原生 Windows 客户端
+
+- **失败原因**：只有 `0004` 的 HTTP/3 拨号那一行冲突。上游把"可回退时只给一半超时"从 `dialConn` 挪到了 `openStream`，拨号又改回用 `ctx`；我们那行跟着改成 `c.dialQUICUT(ctx, rawConn)`，其余不变。
+- **按"上游 / lx 已有就用它们的"检查**：beta.2 新增 SSTP、VPN 服务端按用户分配地址、`disorder` TLS 分片、绑定地址支持 CIDR，都和我们的补丁不重叠；lx 没动。没有可以换掉的 ut 功能。
+- **libbox 构建方式变了**：beta.2 删掉了 `cmd/internal/build_libbox`，改用 `go tool sing-ffi build experimental/libbox/ffi.json`。原来靠 overlay 的 `ut_tags.go` 给 libbox 加 `with_xhttp`，现在这个文件没地方挂了，不处理的话 APK 和 SFW 的内核会悄悄丢掉 XHTTP。改成 `prepare.sh` 往 `ffi.json` 的 `build.tags` 里追加 `with_xhttp`（改 JSON，不用补丁：这个列表上游每加一个功能就变）。Android 作业改用 `make lib_android`，并照上游装 kotlinc；补编旧 release 时仍走旧路径。
+- **SFW 换成原生客户端（用户要求）**：beta.2 起上游的 Windows 客户端是新仓库 sing-box-for-windows（WinUI 界面 + Windows 服务 + Libbox.dll，.NET AOT），Electron 版 sing-box-for-desktop 只剩 Linux（SFL）在用，dev 上也没有 beta.2 的 Bump 提交。照上游的 `build_windows_library` + `build_windows_client` 重写两个作业：Linux 上准备源码、`windows-client.sh` 选客户端提交（beta.2 → `bb59d06`）、`set-version.sh` 写 `Directory.Build.props`、`make -C clients/windows libbox` 从我们的树编 Libbox.dll；Windows（`windows-2025-vs2026`）上 `Build.ps1` + `make setup` 出 NSIS 安装包，签名照旧（仓库证书或一次性自签名）。产物名不变：`SFW_<版本>_windows_<arch>.exe`。
+- **代价**：原生 SFW 没有网页面板，我们面板上的功能（质量徽标、右键测速、测试 URL、背景图）在 SFW 里看不到，只能用浏览器开 `api` 服务的面板；内核功能照常。`desktop-csp.sh` 删除。面板仍取自桌面客户端的 dashboard 子模块：beta.2 用 dev 头 `22da085`（上游 SFL beta.2 也是从它编的）。
+- 补编规则：只给提交里有 `scripts/windows-client.sh` 的 release 补 SFW（旧 release 是 Electron 版，作业已经没了）。
+- **本机检查**：新的 beta.2 树上八个补丁全部直接应用（不走 3-way）、gofmt、`ffi.json` 追加逻辑在 beta.2 的文件上跑通、YAML 解析、脚本 `bash -n`。没编译。`[skip ci]` 推送：补丁只适配 beta.2。下一次 `update` 构建 beta.2 候选，验证 sing-ffi 的 Android 构建、Linux 上编 Windows 库、原生安装包。

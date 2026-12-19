@@ -69,7 +69,7 @@ Prebuilt files are attached to each [release](https://github.com/10ta/sing-box-u
 | `sing-box_<version>_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so` in one directory, no installation |
 | `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: one folder with `sing-box.exe` and `libcronet.dll` for the naive outbound (keep them together) |
 | `sing-box_<version>_android_arm64.apk` | Android: sing-box for Android (SFA) with the patched core, for arm64-v8a devices. The app and its core report the `-ut` version |
-| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of sing-box for Windows (SFW), upstream's graphical client, whose background service is the patched core. The app and its core report the `-ut` version |
+| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of SFW, upstream's native Windows client ([sing-box-for-windows](https://github.com/SagerNet/sing-box-for-windows), since sing-box 1.15.0-beta.2; it replaced the Electron client), whose service runs the patched core. The app and its core report the `-ut` version |
 | `sing-box_<version>_darwin_amd64.tar.gz`, `…_arm64.tar.gz` | macOS 12 or later (Intel: amd64, Apple silicon: arm64): a folder that installs itself as a service, starts at boot and updates its config and itself, see [macOS](#macos) |
 | `sing-box-dashboard_<version>.zip` | The web dashboard for the `api` service, see [Dashboard](#dashboard). Also on the `dashboard-pages` branch |
 
@@ -79,7 +79,7 @@ The app's update check (**Settings → App → Check for updates**, and **Auto u
 
 With the default install method (system package installer), **Update** downloads the APK and opens Android's own install screen for it: confirm with **Update** (the first time, Android asks to allow SFA to install apps). Upstream's silent install showed nothing once the download finished. The VPN is stopped before the install screen opens; if you cancel there, start it again. Root and Shizuku keep upstream's silent install; background **Auto update** installs only with one of those, otherwise the update is offered at the next launch. If installing fails, **View release** in the update dialog opens the release page, where the APK can be downloaded and installed by hand.
 
-The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW. Leave its update check off: the official installer it offers is refused anyway, as its signer differs from the installed service's. A release without the installer gets it from the daily update once the desktop client has caught up.
+The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW; uninstall the old Electron SFW (releases up to `1.15.0-beta.1-ut.*`) first. Leave its update check off: it offers upstream's official installer, which would replace the patched core. The native client has its own interface, not the web dashboard: the dashboard's additions (quality badges, right-click tests, test URL, background) are in the browser only, while the core's (`ut_quality`, `ut_balance`, `ut_reroute`, XHTTP, WARP) work in SFW too. A release without the installer gets it from the daily update once the Windows client has caught up.
 
 ### macOS
 
@@ -583,7 +583,8 @@ flowchart LR
 ├── lx.ref                    # the sing-box-lx commit the build copies files from
 ├── lx-files.txt              # which sing-box-lx files are copied
 ├── android-client.ref        # Android client commits no longer on its dev branch
-├── desktop-client.ref        # the same for the Windows client (SFW)
+├── desktop-client.ref        # the same for the desktop client (source of the web dashboard)
+├── windows-client.ref        # the same for the native Windows client (SFW)
 ├── patches/
 │   ├── BASE                           # the upstream tag and lx commit the patches were generated on
 │   ├── 0001-upstream-seams.patch      # hooks XHTTP and VLESS encryption into upstream files
@@ -609,12 +610,12 @@ flowchart LR
 │   ├── android-update.sh     # points the Android app's update check at this repository (android/overlay)
 │   ├── android-client.sh     # checks out the matching Android client (android-client.ref)
 │   ├── find-bump-commit.sh   # finds a client commit a force push removed from dev
-│   ├── desktop-client.sh     # checks out the matching Windows client (desktop-client.ref)
+│   ├── desktop-client.sh     # checks out the matching desktop client, for its dashboard (desktop-client.ref)
 │   ├── dashboard.sh          # applies dashboard/ to the client's dashboard submodule
-│   ├── desktop-csp.sh        # lets the Windows client show the dashboard's background images
 │   ├── make-keystore.sh      # creates the APK signing keystore, once
 │   ├── make-windows-cert.sh  # creates the Windows client's signing certificate, once (optional)
 │   ├── set-version.sh        # makes the SFA / SFW builds report the -ut version
+│   ├── windows-client.sh     # checks out the matching native Windows client (windows-client.ref)
 │   ├── go-version.sh         # the Go version upstream builds with
 │   ├── auto-update.sh        # decides what the daily update tries
 │   ├── lx-diff.sh            # did a new lx commit change the copied files?
@@ -651,7 +652,7 @@ All six test packages report `ok`. To change the download, `quic_params` or WARP
 - The automated tests run on Linux amd64 against Xray terminating TLS itself. The released Linux and Android builds also work against a real two-server deployment behind Caddy. Not tested: a CDN, REALITY on the download endpoint, dialing through a detour, the Windows builds (CLI and SFW), the macOS package on a real Mac (CI installs, updates and rolls it back on a macOS runner).
 - Client only. sing-box-lx has no XHTTP server.
 - The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.
-- Quality tests, `ut_quality` and `ut_balance` are checked by unit tests in CI, not yet on a real deployment; whether SFW passes the quality results through to its dashboard is unchecked. A quality test sends `samples` requests per node, so short intervals over many nodes add up. `ut_balance` spreads traffic over protocols, not over IP addresses. `ut_reroute` is checked by unit tests with stand-in clients; each check opens `candidates` QUIC connections for a few seconds.
+- Quality tests, `ut_quality` and `ut_balance` are checked by unit tests in CI, not yet on a real deployment; SFW (native) does not show them. A quality test sends `samples` requests per node, so short intervals over many nodes add up. `ut_balance` spreads traffic over protocols, not over IP addresses. `ut_reroute` is checked by unit tests with stand-in clients; each check opens `candidates` QUIC connections for a few seconds.
 
 ## 🔀 Upstream & Differences
 

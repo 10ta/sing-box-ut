@@ -2,5 +2,5 @@
 # scripts/prepare.sh fetches these to retry a patch with a 3-way merge when the
 # pinned versions moved on. Update both lines whenever the patches are
 # regenerated (AGENTS.md → Commands).
-UPSTREAM_REF=v1.15.0-beta.1
-LX_REF=26f44acdd51ac30a8423b382c84ea98ab100415a
+UPSTREAM_REF=v1.15.0-beta.2
+LX_REF=5e138c3857f355c22a08f6bc0ecca673ba01df87

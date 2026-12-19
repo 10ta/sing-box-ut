@@ -1,5 +1,9 @@
-# Desktop client (SagerNet/sing-box-for-desktop, SFW) commit per sing-box
-# version, for versions whose "Bump version <version>" commit is no longer on
+# Desktop client (SagerNet/sing-box-for-desktop) commit per sing-box version.
+# Since 1.15.0-beta.2 it only supplies the web dashboard (its submodule): SFW is
+# the native client of windows-client.ref. Its dev branch has no "Bump version
+# 1.15.0-beta.2" (upstream builds SFL from dev's head, the beta.1 bump), so
+# beta.2 names that commit and the fetch step warns about the subject. For
+# versions whose "Bump version <version>" commit is no longer on
 # the client's dev branch (upstream rewrites dev, as it does for Android). One
 # "<version> <full SHA>" per line; scripts/desktop-client.sh fetches the commit
 # by its SHA, which GitHub keeps serving after a force push.
@@ -10,3 +14,4 @@
 1.15.0-alpha.17 b4cfebe1840ec470cf6ed7871540823d71d0c6f0
 1.15.0-alpha.18 f9983c357b1f7493aa43214772aaa77a4c04d90b
 1.15.0-beta.1 22da085a511f4851a82fe34a054c3530a5208f80
+1.15.0-beta.2 22da085a511f4851a82fe34a054c3530a5208f80

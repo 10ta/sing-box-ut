@@ -48,6 +48,27 @@ echo "prepare: copied $copied files from lx"
 # Our own files.
 cp -r "$root/overlay/." "$out/"
 
+# libbox is built by sing-ffi from experimental/libbox/ffi.json since sing-box
+# 1.15.0-beta.2 (before: cmd/internal/build_libbox, where an overlay file added
+# the tag). Add with_xhttp to its shared tags, so SFA's and SFW's cores carry
+# the XHTTP transport. A JSON edit rather than a patch: that tag list changes
+# with every new upstream option.
+if [ -f "$out/experimental/libbox/ffi.json" ]; then
+  python3 - "$out/experimental/libbox/ffi.json" <<'PY' || { echo "prepare: cannot add with_xhttp to ffi.json" >&2; exit 1; }
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    data = json.load(f)
+tags = data["build"]["tags"]
+if "with_xhttp" not in tags:
+    tags.append("with_xhttp")
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+  echo "prepare: added with_xhttp to experimental/libbox/ffi.json"
+fi
+
 # Patches, in name order. Everything before the last patch is staged (not
 # committed), so "git diff" in the tree shows exactly the last patch and can
 # regenerate it after edits:

@@ -1,8 +1,8 @@
 diff --git a/option/masque.go b/option/masque.go
-index bf4222e..0d81fe4 100644
+index af9624e..b6f111e 100644
 --- a/option/masque.go
 +++ b/option/masque.go
-@@ -41,6 +41,9 @@ type _MASQUEClientEndpointOptions struct {
+@@ -40,6 +40,9 @@ type _MASQUEClientEndpointOptions struct {
  	OnDemand                bool                             `json:"on_demand,omitempty"`
  	HTTP2Options            HTTP2Options                     `json:"-"`
  	HTTP3Options            QUICOptions                      `json:"-"`
@@ -13,7 +13,7 @@ index bf4222e..0d81fe4 100644
  
  type MASQUEClientEndpointOptions _MASQUEClientEndpointOptions
 diff --git a/protocol/masque/client.go b/protocol/masque/client.go
-index dc2a7bd..bf8b1a9 100644
+index 5639019..a6e59a8 100644
 --- a/protocol/masque/client.go
 +++ b/protocol/masque/client.go
 @@ -77,6 +77,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
@@ -37,7 +37,7 @@ index dc2a7bd..bf8b1a9 100644
  	if err != nil {
  		return nil, err
 diff --git a/transport/http/client.go b/transport/http/client.go
-index b9a6fe2..4f6c5fc 100644
+index 4406e41..a60c059 100644
 --- a/transport/http/client.go
 +++ b/transport/http/client.go
 @@ -49,6 +49,8 @@ type ClientOptions struct {
@@ -50,10 +50,10 @@ index b9a6fe2..4f6c5fc 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index 9247f87..c6e3dba 100644
+index a161179..6b68879 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
-@@ -25,6 +25,7 @@ import (
+@@ -26,6 +26,7 @@ import (
  
  func init() {
  	NewHTTP3Client = newHTTP3Client
@@ -61,7 +61,7 @@ index 9247f87..c6e3dba 100644
  }
  
  type http3ClientImpl struct {
-@@ -41,11 +42,15 @@ type http3ClientImpl struct {
+@@ -42,11 +43,15 @@ type http3ClientImpl struct {
  	access        sync.Mutex
  	conn          *http3Conn
  	dial          *dialOffer
@@ -77,16 +77,16 @@ index 9247f87..c6e3dba 100644
  }
  
  func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
-@@ -121,7 +126,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -116,7 +121,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	var quicConn *quic.Conn
- 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(dialCtx), N.NetworkUDP, c.server)
+ 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
  	if err == nil {
--		quicConn, err = qtls.DialEarly(dialCtx, rawConn, c.tlsConfig, c.quicConfig, nil)
-+		quicConn, err = c.dialQUICUT(dialCtx, rawConn) // ut: was qtls.DialEarly
+-		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
++		quicConn, err = c.dialQUICUT(ctx, rawConn) // ut: was qtls.DialEarly
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -150,6 +155,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -145,6 +150,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  		return nil, net.ErrClosed
  	}
  	c.conn = &http3Conn{ClientConn: c.transport.NewClientConn(quicConn), streams: 1}
@@ -94,7 +94,7 @@ index 9247f87..c6e3dba 100644
  	return c.conn, nil
  }
  
-@@ -177,6 +183,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -172,6 +178,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  				if !conn.Settings().EnableExtendedConnect {
  					err = errHTTP3ExtendedConnectUnsupported
  				}
@@ -104,7 +104,7 @@ index 9247f87..c6e3dba 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -279,11 +288,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
+@@ -292,11 +301,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}
