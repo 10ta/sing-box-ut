@@ -105,6 +105,35 @@ type plainPathConn struct {
 	net.Conn
 }
 
+// pathBufferSize is the socket buffer size quic-go asks for on the sockets it
+// can see (8 MiB). It cannot see the sockets of path selection, so on those
+// the system default stayed: 64 KiB on Windows, where uploads with path
+// selection on fell to a few Mbit/s while the same server took 40 with it off.
+const pathBufferSize = 8 << 20
+
+// raisePathBuffers does for a socket hidden from quic-go what quic-go does
+// for the sockets it sees: it walks the dialer's wrappers (Upstream) down to
+// the one that can set buffer sizes (*net.UDPConn) and asks for
+// pathBufferSize both ways. Errors are ignored, as quic-go does: the system
+// may cap the size (Linux: net.core.rmem_max / wmem_max).
+func raisePathBuffers(conn any) {
+	for range 16 {
+		if buffers, ok := conn.(interface {
+			SetReadBuffer(bytes int) error
+			SetWriteBuffer(bytes int) error
+		}); ok {
+			_ = buffers.SetReadBuffer(pathBufferSize)
+			_ = buffers.SetWriteBuffer(pathBufferSize)
+			return
+		}
+		wrapper, ok := conn.(interface{ Upstream() any })
+		if !ok {
+			return
+		}
+		conn = wrapper.Upstream()
+	}
+}
+
 // pathSocket is a candidate's UDP socket as its quic.Transport sees it.
 // quic-go closes every connection registered on a Transport when the
 // Transport is closed or its socket fails, and a connection stays registered
@@ -374,6 +403,7 @@ func (s *pathSelector) addCandidate() error {
 	if err != nil {
 		return E.Cause(err, "open candidate socket")
 	}
+	raisePathBuffers(conn)
 	socket := newPathSocket(conn)
 	transport := &quic.Transport{
 		Conn:        socket,

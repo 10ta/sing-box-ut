@@ -261,6 +261,7 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 			return nil, err
 		}
 		if c.pathSelection.Enabled {
+			raisePathBuffers(rawConn)
 			rawConn = plainPathConn{rawConn}
 		}
 	} else {

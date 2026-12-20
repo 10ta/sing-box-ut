@@ -337,3 +337,37 @@ func TestPathSamples(t *testing.T) {
 		t.Fatal("no loss")
 	}
 }
+
+type upstreamWrapper struct {
+	net.Conn
+	upstream any
+}
+
+func (w upstreamWrapper) Upstream() any { return w.upstream }
+
+func TestRaisePathBuffers(t *testing.T) {
+	socket, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := socketBufferSizes(t, raw)
+	// two wrappers, as the dialer's udpConn and connection tracking stack them
+	raisePathBuffers(upstreamWrapper{Conn: socket, upstream: upstreamWrapper{Conn: socket, upstream: socket}})
+	after := socketBufferSizes(t, raw)
+	for i, name := range []string{"receive", "send"} {
+		if before[i] < 0 || after[i] < 0 {
+			t.Skipf("%s buffer size not readable here", name)
+		}
+		if after[i] < pathBufferSize && after[i] <= before[i] {
+			t.Errorf("%s buffer: %d bytes before, %d after; want it raised (towards %d)", name, before[i], after[i], pathBufferSize)
+		}
+	}
+	// nothing to raise: must neither panic nor loop
+	raisePathBuffers(plainPathConn{})
+	raisePathBuffers(nil)
+}
