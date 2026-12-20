@@ -20,7 +20,9 @@ type HachimiInboundOptions struct {
 	Masquerade *Hysteria2Masquerade `json:"masquerade,omitempty"`
 	// MaxMbps caps what the server sends, all connections together, in
 	// Mbit/s on the wire; 0 = no cap.
-	MaxMbps int `json:"max_mbps,omitempty"`
+	MaxMbps                int                            `json:"max_mbps,omitempty"`
+	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
+	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 }
 
 type HachimiOutboundOptions struct {
@@ -36,6 +38,25 @@ type HachimiOutboundOptions struct {
 	QUICOptions
 	// MaxMbps caps what the client sends (upload), in Mbit/s on the wire;
 	// 0 = no cap.
-	MaxMbps             int  `json:"max_mbps,omitempty"`
-	DisableChromeParrot bool `json:"disable_chrome_parrot,omitempty"`
+	MaxMbps                int                            `json:"max_mbps,omitempty"`
+	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
+	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
+	DisableChromeParrot    bool                           `json:"disable_chrome_parrot,omitempty"`
+}
+
+// HachimiExperimentalCongestion overrides the controller's constants for
+// field experiments; unset fields keep the defaults. Not a stable interface:
+// fields may change or go away once the defaults are settled.
+type HachimiExperimentalCongestion struct {
+	BrakeQueueShare         float64            `json:"brake_queue_share,omitempty"`
+	BrakeQueueMin           badoption.Duration `json:"brake_queue_min,omitempty"`
+	BrakeMaxBackoff         int                `json:"brake_max_backoff,omitempty"`
+	CwndGain                float64            `json:"cwnd_gain,omitempty"`
+	AckHeightMaxBDP         float64            `json:"ack_height_max_bdp,omitempty"`
+	LossMaxRate             float64            `json:"loss_max_rate,omitempty"`
+	KneeMinExtraLoss        float64            `json:"knee_min_extra_loss,omitempty"`
+	KneeMaxBackoff          int                `json:"knee_max_backoff,omitempty"`
+	DisableBrake            bool               `json:"disable_brake,omitempty"`
+	DisableLossCompensation bool               `json:"disable_loss_compensation,omitempty"`
+	DisableKnee             bool               `json:"disable_knee,omitempty"`
 }

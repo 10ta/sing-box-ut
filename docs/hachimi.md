@@ -4,7 +4,7 @@
 
 `hachimi` is a new inbound and outbound pair built from hysteria2: the same wire format, options and port hopping, with its own congestion control at both ends (the server's governs downloads). Hysteria 2 under load either sends at a fixed rate (Brutal) or lets sing-quic's BBR fill the bottleneck queue; measured at peak hours, a download added 326–375 ms of latency with BBR (any profile), 159 ms with Brutal and 54 ms with tsubasa rc3. hachimi's controller is BBR with these changes:
 
-- Delay brake: when a round's smallest RTT sample stays above min RTT + a tenth of it (at least 10 ms, at most 30 ms) while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
+- Delay brake: when a round's smallest RTT sample stays above min RTT + a tenth of it (at least 10 ms, at most `queue_target`, 30 ms by default) while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
 - Loss compensation: pacing = gain × bandwidth / (1 − p), with p measured on packets sent in the drain phase (below capacity, so their loss is the path's), capped at 25 %.
 - Policer detection: when probe packets lose clearly more than cruise packets (by 5 points and 2 standard errors), the estimate is capped at what the cruise phase delivered and probing backs off (up to every 64th cycle); a probe without extra loss lifts the cap.
 - At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
@@ -39,7 +39,36 @@ Client (`outbounds`):
   "password": "<PASSWORD>",
   "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko only; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
+  // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   "tls": { "enabled": true, "server_name": "example.com" }
+}
+```
+
+## Tuning
+
+`queue_target` (both ends, a duration, `30ms` by default, 1ms–1s) is the most queue the delay brake tolerates on what that end sends: the server's setting governs downloads, the client's uploads. Lower keeps latency under load down at some cost in speed on lossy or jittery paths; higher lets it fill more of a deep buffer.
+
+`experimental_congestion` (both ends) overrides the controller's other constants, for field comparisons without a new build. It is not a stable interface: fields may change or go away once the defaults are settled. Unset fields keep the defaults.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `brake_queue_share` | `0.1` | tolerated queue as a share of min RTT (0–1) |
+| `brake_queue_min` | `10ms` | tolerated queue at least (capped at `queue_target`) |
+| `brake_max_backoff` | `8` | probe backoff after a brake, gain cycles |
+| `cwnd_gain` | `1.5` | steady-state cwnd gain, BDP (1–3) |
+| `ack_height_max_bdp` | `0.25` | ACK aggregation allowance, BDP (0–1) |
+| `loss_max_rate` | `0.25` | cap of the compensated loss rate (0–0.5) |
+| `knee_min_extra_loss` | `0.05` | probe loss over cruise loss that marks a policer (0–0.5) |
+| `knee_max_backoff` | `64` | probe backoff after a policer, gain cycles |
+| `disable_brake` | `false` | turn the delay brake off |
+| `disable_loss_compensation` | `false` | turn loss compensation off |
+| `disable_knee` | `false` | turn policer detection off |
+
+```json
+{
+  "type": "hachimi",
+  "queue_target": "20ms",
+  "experimental_congestion": { "brake_queue_share": 0.05, "disable_knee": true }
 }
 ```
 

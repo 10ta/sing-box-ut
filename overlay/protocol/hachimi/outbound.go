@@ -14,7 +14,6 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/hachimi"
-	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 	qtls "github.com/sagernet/sing-quic"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
@@ -59,8 +58,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
-	if options.MaxMbps < 0 {
-		return nil, E.New("max_mbps must not be negative")
+	congestionSettings, err := congestionOptions(options.MaxMbps, time.Duration(options.QueueTarget), options.ExperimentalCongestion)
+	if err != nil {
+		return nil, err
 	}
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:        ctx,
@@ -95,9 +95,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		},
 		UDPDisabled:  !common.Contains(networkList, N.NetworkUDP),
 		ChromeParrot: !options.DisableChromeParrot,
-		Congestion: congestion.Options{
-			Limiter: congestion.NewRateLimiter(uint64(options.MaxMbps) * mbpsToBytes),
-		},
+		Congestion:   congestionSettings,
 	})
 	if err != nil {
 		return nil, err

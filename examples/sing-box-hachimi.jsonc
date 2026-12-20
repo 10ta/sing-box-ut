@@ -7,5 +7,6 @@
   "password": "<PASSWORD>",
   "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko only; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
+  // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   "tls": { "enabled": true, "server_name": "example.com" }
 }
