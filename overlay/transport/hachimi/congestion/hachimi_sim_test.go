@@ -407,6 +407,23 @@ func TestHachimiSimDeepBuffer(t *testing.T) {
 	}
 }
 
+// A long path in front of a deep buffer (a home uplink 240 ms from the
+// server): the brake must hold the queue near its 30 ms cap, not a share of
+// min_rtt (first field test: +66 ms on such an upload).
+func TestHachimiSimLongPath(t *testing.T) {
+	path := simPath{rate: mbps(40), buffer: mbps(40) * 1, oneWay: 120 * time.Millisecond, ackEvery: 20 * time.Millisecond}
+	duration := 60 * time.Second
+	logSim(t, "bbr", runSim(path, duration, []func() congestion.CongestionControlEx{newPlainBBR}), path.rate)
+	r := runSim(path, duration, []func() congestion.CongestionControlEx{newHachimiCC(nil)})
+	logSim(t, "hachimi", r, path.rate)
+	if r.queueP90 > 45*time.Millisecond {
+		t.Errorf("queue p90 %v, want at most 45ms", r.queueP90)
+	}
+	if r.goodput < 0.8*path.rate {
+		t.Errorf("goodput %.1f%% of the bottleneck, want at least 80%%", r.goodput/path.rate*100)
+	}
+}
+
 // Random loss on the path: hachimi should keep the link busy.
 func TestHachimiSimRandomLoss(t *testing.T) {
 	path := simPath{rate: mbps(20), buffer: mbps(20) * 0.1, oneWay: 40 * time.Millisecond, loss: 0.10}

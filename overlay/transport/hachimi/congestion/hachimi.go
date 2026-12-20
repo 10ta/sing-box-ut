@@ -6,9 +6,10 @@ package congestion
 //  1. ProbeBW keeps at most 1.5 BDP in flight (BBR: 2), and the ACK
 //     aggregation allowance on top is capped at 0.25 BDP.
 //  2. Delay brake: when a cruise round's smallest RTT sample sits above
-//     min_rtt × 1.25 + 10 ms, the bandwidth estimate is overestimated (ACK
-//     aggregation, bursts behind a policer): it is reset to the rate the
-//     round actually delivered, the queue is drained, and probing backs off.
+//     min_rtt + clamp(min_rtt / 10, 10 ms, 30 ms), the bandwidth estimate
+//     is overestimated (ACK aggregation, bursts behind a policer): it is
+//     reset to the rate the round actually delivered, the queue is drained,
+//     and probing backs off.
 //  3. Loss compensation: pacing = gain × bw / (1 − p), with p the loss rate
 //     of packets sent in the drain phase (0.75 × bw, below capacity, so their
 //     loss is the path's, not ours). p is capped at 0.25: then even the drain
@@ -61,8 +62,12 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 }
 
 const (
-	brakeRttFactor     = 1.25
-	brakeRttSlack      = 10 * time.Millisecond
+	// The queue the brake tolerates: a tenth of min_rtt, at least 10 ms (ACK
+	// timing noise on short paths), at most 30 ms (a share of min_rtt alone
+	// let a 240 ms path queue 70 ms).
+	brakeQueueShare    = 10
+	brakeQueueMin      = 10 * time.Millisecond
+	brakeQueueMax      = 30 * time.Millisecond
 	brakeMaxBackoff    = 8
 	kneeMaxBackoff     = 64
 	kneeMinExtraLoss   = 0.05
@@ -303,7 +308,7 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	cruise := b.mode == bbrModeProbeBw && h.roundMaxGain <= 1 && h.prevRoundGain <= 1
 	if cruise && !h.roundStart.IsZero() && !h.roundAppLimited && b.minRtt > 0 && h.roundMinRtt > 0 &&
 		b.roundTripCount > h.lastBrakeRound+2 && delivered >= 4*b.maxDatagramSize && elapsed > 0 {
-		threshold := time.Duration(float64(b.minRtt)*brakeRttFactor) + brakeRttSlack
+		threshold := b.minRtt + min(max(b.minRtt/brakeQueueShare, brakeQueueMin), brakeQueueMax)
 		if h.roundMinRtt > threshold {
 			b.brakeUT(now, BandwidthFromDelta(delivered, elapsed))
 		}
