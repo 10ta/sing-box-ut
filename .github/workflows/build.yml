@@ -213,7 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp"
-          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./common/reroute/ ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/hysteria2/ ./protocol/masque/ ./protocol/vless/... ./service/api/"
+          packages="./option/ ./common/badh2/ ./common/lxtrace/ ./common/tls/ ./common/quicparams/ ./common/reroute/ ./transport/hachimi/... ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/hachimi/ ./protocol/hysteria2/ ./protocol/masque/ ./protocol/vless/... ./service/api/"
           # $packages is a list on purpose.
           # shellcheck disable=SC2086
           go vet -tags "$tags" $packages

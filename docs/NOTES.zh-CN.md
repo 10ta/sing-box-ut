@@ -368,3 +368,16 @@
 - `patches/BASE` 移到 beta.4；客户端提交记入 `.ref`（安卓 `b8e2901`、桌面 `7d53b8a`，仪表盘仍是 `3cc290c`，Windows `ed7b52c`）。
 - 已查：八个补丁在全新 beta.4 树上全部应用、gofmt、overlay 用到的签名与字段仍在、`android-update.sh`。`[skip ci]` 推送，候选由下一次 update 构建。
 
+
+## 2026-12-19：hachimi 第一期（新入站 / 出站，自己的拥塞控制）
+
+- **起因**：用户在 A 上用 Waveform 测 bufferbloat（晚高峰，下载 / 上传满载时延迟增加）：tsubasa rc3 +54 / +20 ms，anytls +99 / +0，hy2 Brutal +159 / +64，hy2 BBR standard +375 / +0，hy2 BBR conservative +326 / +0（活动中位 376、p95 1152 ms）。结论：下载方向（服务端拥塞控制）把瓶颈队列塞满；sing-quic 的 BBR 因 ACK 聚合和限速器后面的突发高估带宽，换 profile 不够，要延迟刹车。
+- **为什么新造类型而不改 hysteria2**（用户决定）：第二期的补尾包要改两端协议；hy2 保持上游原样，`ut_reroute` 不动。名字 hachimi：猫，懒（带宽够了就不再狂发）、精明（第二期靠 FEC 少丢包，而不是多发）。
+- **结构**：sing-quic `5d931954bd65` 的 `hysteria2`（去掉 realm、Brutal、单独的 salamander）拷到 `overlay/transport/hachimi/`，`congestion_meta2` 拷到 `overlay/transport/hachimi/congestion/`，改动在 `hachimi.go`，拷贝文件里只有 `// hachimi:` 钩子；sing-box 的 hy2 入站 / 出站改写成 `overlay/protocol/hachimi/`。上游只动两个文件（`0009`，纯插入）：`include/registry.go` 注册，`constant/proxy.go` 显示名。sing-quic 是 GPL-3.0-or-later，可拷。
+- **拥塞控制（BBR conservative 基础上）**：ProbeBW cwnd 增益 1.5，ACK 聚合补偿封顶 0.25 BDP；延迟刹车（不在探测的一轮里最小 RTT > minRTT × 1.25 + 10 ms → 带宽估计重置为该轮送达速率、进排空、探测退避至多 8 个周期）；丢包补偿 pacing = 增益 × bw / (1 − p)；膝点识别（探测包丢包率比巡航包高 max(5 %, 2 SE) → 封顶在巡航送达速率 bw × (1 − 巡航丢包)，探测退避 1…64 个周期，一次干净的探测解除）；`max_mbps` 全局令牌桶（按线上字节 +28，桶深 5 ms）。
+- **偏离原计划的一处**：丢包补偿的 p 原计划"只用低排队轮次估、上限 0.5"。推演发现浅缓冲下会自我强化：补偿 → 超过瓶颈 → 巡航丢包 → p 变大 → 再补偿，p 在任意值都自洽（极限就是 Brutal）。改为只用排空阶段（0.75 × bw）发出的包估 p，上限 0.25：这样连排空阶段补偿后也不超过估计值（0.75 / 0.75 = 1），测到的总是线路丢包。
+- **salamander 去掉**（用户要求评估）：gecko = salamander（8 字节盐 + BLAKE2b 异或）+ 把长头部（握手）包拆成 2–8 片、填充到随机长度。只有 salamander 时首批 Initial 包固定约 1200 字节，是长度特征。gecko 包含 salamander 的全部作用，所以 hachimi 只提供 gecko，填 salamander 报错；salamander 编码仍在（gecko 用它）。
+- **多端口**：hy2 已有 `server_ports` + 跳跃间隔，是随机跳；rc3 是按流实测、分方向选。第一期保留 hy2 的跳跃；按实测选端口放到第三期，和取代 `ut_reroute` 一起做。
+- **线上格式**：第一期与 hy2 相同。hy2 客户端连 hachimi 服务端可用（客户端的 Rx 被忽略，下载由 hachimi 控制），hachimi 客户端连 hy2 服务端也可用（Rx 发 0，服务端用 BBR）。
+- **测试**：`congestion/hachimi_sim_test.go` 是离散事件模拟（随机丢包、限速器、FIFO 队列、ACK 聚合），每个场景同时打印原版 BBR 作对照：深缓冲 + 20 ms ACK 聚合（排队 p90 < 60 ms，吞吐 > 85 %）、10 % 随机丢包（> 80 %）、100 Mbps 线路上 20 Mbps 限速器（最后三分之一丢包 < 3 %，吞吐 > 75 %）、两条连接共享 10 Mbps `max_mbps`；`hachimi_test.go` 是本机回环（hachimi 两端 TCP / UDP 回显，有无 gecko；sing-quic 原版 hy2 客户端连 hachimi 服务端）。
+- 本机检查：gofmt，全新 `prepare.sh` 无 3-way 应用 0001–0009 且与编辑后的树一致。未验证：一切编译和测试（CI），模拟的阈值是设计目标，第一次 CI 可能需要调；然后上 A 对比 hy2 / rc3。

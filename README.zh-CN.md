@@ -14,6 +14,7 @@
 - HTTP/3 的拥塞控制可选 BBR 或 Brutal（Xray `finalmask.quicParams` 的 `force-brutal`）。
 - `masque-client` 端点支持走 MASQUE（HTTP/3）连接 Cloudflare WARP 和 Zero Trust，同样可用 Brutal 或 BBR。只对本地模拟的 Cloudflare 边缘测过，还没对 Cloudflare 本身测过。
 - 每个节点的质量测试（失败率、中位、p90），按它选节点并避开劣化节点的 `urltest` 选项，以及把网站分散到同一台服务器多个协议上的 `ut_balance` 组。hysteria2 出站可以拿新的源端口检查自己的通路，并把新连接换到更好的那条上（`ut_reroute`）。
+- 新的 QUIC 代理入站和出站 `hachimi`：沿用 Hysteria 2 的线上格式，换了一套不再塞满瓶颈队列的拥塞控制（延迟刹车、丢包补偿、限速器识别、共享的 `max_mbps` 上限）。CI 里有网络模拟和本机回环测试，还没在真实服务器上用过。
 - 上游的网页面板，加上右键测速、点击质量测试、可设置的测速地址和自定义背景，由 sing-box 的 `api` 服务提供。
 
 ## 目录
@@ -456,6 +457,49 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-alpha.17-ut sing-box_amd64.deb
 ]
 ```
 
+### hachimi
+
+`hachimi` 是以 hysteria2 为蓝本的一对新入站和出站：线上格式、选项和端口跳跃都相同，两端各用自己的拥塞控制（下载方向由服务端的决定）。Hysteria 2 满载时要么按固定速率发（Brutal），要么让 sing-quic 的 BBR 把瓶颈队列塞满；晚高峰实测，下载时延迟增加 BBR（任何 profile）326–375 ms，Brutal 159 ms，tsubasa rc3 54 ms。hachimi 的拥塞控制是改过的 BBR：
+
+- 延迟刹车：不在探测时，一轮里最小的 RTT 样本仍高于最小 RTT × 1.25 + 10 ms，说明带宽估高了：估计值重置为这一轮实际送达的速率，排空队列，并减少探测（最少每 8 个周期一次）。
+- 丢包补偿：发送速率 = 增益 × 带宽 / (1 − p)。p 只用排空阶段发出的包测（低于容量，丢的是线路的包，不是自己挤掉的），上限 25 %。
+- 限速器识别：探测阶段的包明显比巡航阶段丢得多（多 5 个百分点且超过 2 个标准误）时，估计值封顶在巡航阶段实际送达的速率，并减少探测（最少每 64 个周期一次）；某次探测没有多丢，就解除封顶。
+- 稳态在途数据最多 1.5 BDP（BBR 是 2），ACK 聚合的补偿最多再加 0.25 BDP。
+- `max_mbps`：可选的速率上限，单位 Mbit/s，按线上字节计，同一个入站（服务端发出的）或出站（客户端发出的）的所有连接共用。
+
+和 hysteria2 选项的区别：没有 `up_mbps`、`down_mbps`、`ignore_client_bandwidth`、`bbr_profile`、`brutal_debug`、`realm`；`obfs` 只有 `gecko`（salamander 会被拒绝：gecko 就是 salamander 加上拆分、填充握手包，首批包不再是固定长度）。hysteria2 客户端可以连 hachimi 服务端（下载由 hachimi 控制，不会用 Brutal），hachimi 客户端也可以连 hysteria2 服务端。`ut_reroute` 暂不适用于 hachimi。
+
+服务端（`inbounds`）：
+
+```json
+{
+  "type": "hachimi",
+  "tag": "hachimi-in",
+  "listen": "::",
+  "listen_port": 443,
+  "users": [{ "name": "me", "password": "<PASSWORD>" }],
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" },
+  "max_mbps": 50,
+  "tls": { "enabled": true, "certificate_path": "/etc/hachimi/cert.pem", "key_path": "/etc/hachimi/key.pem" }
+}
+```
+
+客户端（`outbounds`）：
+
+```json
+{
+  "type": "hachimi",
+  "tag": "hachimi-out",
+  "server": "example.com",
+  "server_port": 443,
+  "password": "<PASSWORD>",
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" },
+  "tls": { "enabled": true, "server_name": "example.com" }
+}
+```
+
+后续：用前向纠错补尾部丢包（会改线上格式），再按实测在多个服务端端口之间选择，取代 `ut_reroute`。
+
 ### 面板（dashboard）
 
 每个 release 还会构建上游的网页面板 [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard)，由 sing-box 自己的 `api` 服务提供，不再需要 Clash API 或外部面板。在上游基础上加了：
@@ -594,7 +638,8 @@ flowchart LR
 │   ├── 0005-urltest-url.patch         # dashboard URL and quality tests: test URL, samples, results node by node
 │   ├── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 │   ├── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
-│   └── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
+│   ├── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
+│   └── 0009-hachimi.patch             # registers the hachimi inbound and outbound
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
@@ -653,6 +698,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - 只有客户端。sing-box-lx 没有 XHTTP 服务端。
 - 面板的改动在 CI 里过了上游的 lint、类型检查和单元测试，还没在浏览器里对着运行中的内核试过。
 - 质量测试、`ut_quality` 和 `ut_balance` 只有 CI 里的单元测试，还没在真实部署上用过；原生 SFW 不显示质量结果。一次质量测试对每个节点发 `samples` 次请求，节点多、间隔短时请求量会累积。`ut_balance` 分散的是协议，不是 IP 地址。`ut_reroute` 只有用替身客户端的单元测试；每次检查会开 `candidates` 条 QUIC 连接，持续几秒。
+- `hachimi` 只有 CI 里的网络模拟（深缓冲、随机丢包、限速器、共享上限）和本机回环测试，还没在真实服务器上用过。还没有前向纠错。
 
 ## 🔀 上游与差异
 
@@ -667,6 +713,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 | 走 MASQUE 连接 Cloudflare WARP | ❌ | ✅ | ✅ 仅 HTTP/3 |
 | 质量测试、`ut_quality` 选节点、`ut_balance` 组 | ❌ | ❌ | ✅ |
 | hysteria2 通路检查（`ut_reroute`） | ❌ | ❌ | ✅ |
+| `hachimi`（换了感知延迟的拥塞控制的 Hysteria 2） | ❌ | ❌ | ✅ |
 | 面板：右键测速、质量测试、测速地址、背景 | ❌ | ❌ | ✅ |
 | sing-box-lx 的其他改动 | ❌ | ✅ | ❌ |
 

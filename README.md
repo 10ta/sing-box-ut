@@ -14,6 +14,7 @@ What works today, each XHTTP item tested against a real Xray server:
 - BBR or Brutal congestion control over HTTP/3 (`force-brutal` in Xray's `finalmask.quicParams`).
 - Cloudflare WARP and Zero Trust over MASQUE (HTTP/3) in the `masque-client` endpoint, Brutal or BBR included. Tested against a local stand-in for Cloudflare's edge, not yet against Cloudflare itself.
 - Quality tests (failure rate, median, p90) per node, a `urltest` option that selects by them and leaves out degraded nodes, and a `ut_balance` group that spreads sites over several protocols of one server. A hysteria2 outbound can check its route against fresh source ports and move new connections to a better one (`ut_reroute`).
+- `hachimi`, a new QUIC proxy inbound and outbound: Hysteria 2's wire format with a congestion control that stops filling the bottleneck queue (delay brake, loss compensation, policer detection, a shared `max_mbps` cap). Checked in CI by a network simulation and loopback tests, not yet on a real server.
 - Upstream's web dashboard with right-click URL tests, click-for-quality tests, a configurable test URL and a custom background, served by sing-box's `api` service.
 
 ## Contents
@@ -456,6 +457,49 @@ The groups below, and a member with `ut_reroute`, go into `outbounds`; the membe
 ]
 ```
 
+### hachimi
+
+`hachimi` is a new inbound and outbound pair built from hysteria2: the same wire format, options and port hopping, with its own congestion control at both ends (the server's governs downloads). Hysteria 2 under load either sends at a fixed rate (Brutal) or lets sing-quic's BBR fill the bottleneck queue; measured at peak hours, a download added 326–375 ms of latency with BBR (any profile), 159 ms with Brutal and 54 ms with tsubasa rc3. hachimi's controller is BBR with these changes:
+
+- Delay brake: when a round's smallest RTT sample stays above min RTT × 1.25 + 10 ms while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
+- Loss compensation: pacing = gain × bandwidth / (1 − p), with p measured on packets sent in the drain phase (below capacity, so their loss is the path's), capped at 25 %.
+- Policer detection: when probe packets lose clearly more than cruise packets (by 5 points and 2 standard errors), the estimate is capped at what the cruise phase delivered and probing backs off (up to every 64th cycle); a probe without extra loss lifts the cap.
+- At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
+- `max_mbps`: an optional cap in Mbit/s on the wire, shared by all connections of the inbound (what the server sends) or outbound (what the client sends).
+
+Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`; `obfs` is `gecko` only (salamander is refused: gecko is salamander plus a split, padded handshake, so its first packets have no fixed size). A hysteria2 client can use a hachimi server (it gets hachimi's control for downloads, never Brutal), and a hachimi client can use a hysteria2 server. `ut_reroute` does not apply to hachimi yet.
+
+Server (`inbounds`):
+
+```json
+{
+  "type": "hachimi",
+  "tag": "hachimi-in",
+  "listen": "::",
+  "listen_port": 443,
+  "users": [{ "name": "me", "password": "<PASSWORD>" }],
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" },
+  "max_mbps": 50,
+  "tls": { "enabled": true, "certificate_path": "/etc/hachimi/cert.pem", "key_path": "/etc/hachimi/key.pem" }
+}
+```
+
+Client (`outbounds`):
+
+```json
+{
+  "type": "hachimi",
+  "tag": "hachimi-out",
+  "server": "example.com",
+  "server_port": 443,
+  "password": "<PASSWORD>",
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" },
+  "tls": { "enabled": true, "server_name": "example.com" }
+}
+```
+
+Next: repairing tail losses with forward error correction (changes the wire format), then choosing among several server ports by measurement, in place of `ut_reroute`.
+
 ### Dashboard
 
 Each release also builds upstream's web dashboard, [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard), which sing-box's own `api` service serves; no Clash API or external panel is needed. Added to it:
@@ -594,7 +638,8 @@ flowchart LR
 │   ├── 0005-urltest-url.patch         # dashboard URL and quality tests: test URL, samples, results node by node
 │   ├── 0006-dashboard-url.patch       # a changed dashboard download_url takes effect at once
 │   ├── 0007-group-quality.patch       # urltest ut_quality and the ut_balance group
-│   └── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
+│   ├── 0008-hysteria2-reroute.patch   # ut_reroute: a hysteria2 outbound checks its route against fresh ones
+│   └── 0009-hachimi.patch             # registers the hachimi inbound and outbound
 ├── overlay/                  # our own files, copied over the tree (quic_params, WARP mode, libbox build tag)
 ├── dashboard/                # the web dashboard: BASE (commit), patches/, overlay/src/ut/
 ├── android/overlay/          # files copied over the Android client (its update check)
@@ -653,6 +698,7 @@ All six test packages report `ok`. To change the download, `quic_params` or WARP
 - Client only. sing-box-lx has no XHTTP server.
 - The dashboard changes are checked by upstream's lint, type check and unit tests in CI, not yet in a browser against a running core.
 - Quality tests, `ut_quality` and `ut_balance` are checked by unit tests in CI, not yet on a real deployment; SFW (native) does not show them. A quality test sends `samples` requests per node, so short intervals over many nodes add up. `ut_balance` spreads traffic over protocols, not over IP addresses. `ut_reroute` is checked by unit tests with stand-in clients; each check opens `candidates` QUIC connections for a few seconds.
+- `hachimi` is checked by a network simulation (deep buffer, random loss, policer, shared cap) and loopback tests in CI, not yet on a real server. No forward error correction yet.
 
 ## 🔀 Upstream & Differences
 
@@ -667,6 +713,7 @@ Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag 
 | Cloudflare WARP over MASQUE | ❌ | ✅ | ✅ HTTP/3 only |
 | Quality tests, `ut_quality` selection, `ut_balance` group | ❌ | ❌ | ✅ |
 | hysteria2 route checks (`ut_reroute`) | ❌ | ❌ | ✅ |
+| `hachimi` (Hysteria 2 with a delay-aware congestion control) | ❌ | ❌ | ✅ |
 | Dashboard: right-click tests, quality tests, test URL, background | ❌ | ❌ | ✅ |
 | Everything else in sing-box-lx | ❌ | ✅ | ❌ |
 

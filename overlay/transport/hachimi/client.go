@@ -1,0 +1,571 @@
+package hachimi
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sagernet/quic-go"
+	"github.com/sagernet/quic-go/http3"
+	"github.com/sagernet/sing-box/transport/hachimi/congestion"
+	"github.com/sagernet/sing-box/transport/hachimi/internal/protocol"
+	qtls "github.com/sagernet/sing-quic"
+	"github.com/sagernet/sing-quic/hysteria"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/logger"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+	aTLS "github.com/sagernet/sing/common/tls"
+)
+
+const defaultHandshakeTimeout = 15 * time.Second
+
+type ClientOptions struct {
+	Context            context.Context
+	Dialer             N.Dialer
+	Logger             logger.Logger
+	ServerAddress      M.Socksaddr
+	ServerPorts        []string
+	HopInterval        time.Duration
+	HopIntervalMax     time.Duration
+	GeckoPassword      string
+	GeckoMinPacketSize int
+	GeckoMaxPacketSize int
+	Password           string
+	TLSConfig          aTLS.Config
+	QUICOptions        qtls.QUICOptions
+	UDPDisabled        bool
+	ChromeParrot       bool
+	// hachimi: the congestion controller of every connection this client opens.
+	Congestion congestion.Options
+}
+
+type Client struct {
+	ctx                context.Context
+	dialer             N.Dialer
+	logger             logger.Logger
+	serverAddr         M.Socksaddr
+	serverPorts        []uint16
+	hopInterval        time.Duration
+	hopIntervalMax     time.Duration
+	geckoPassword      string
+	geckoMinPacketSize int
+	geckoMaxPacketSize int
+	password           string
+	tlsConfig          aTLS.Config
+	quicConfig         *quic.Config
+	udpDisabled        bool
+	congestion         congestion.Options
+
+	connAccess sync.Mutex
+	conn       *clientQUICConnection
+	closeIdle  atomic.Bool
+	pending    *clientOffer
+}
+
+func NewClient(options ClientOptions) (*Client, error) {
+	quicConfig := &quic.Config{
+		DisablePathMTUDiscovery:        !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
+		EnableDatagrams:                !options.UDPDisabled,
+		InitialStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
+		MaxStreamReceiveWindow:         hysteria.DefaultStreamReceiveWindow,
+		InitialConnectionReceiveWindow: hysteria.DefaultConnReceiveWindow,
+		MaxConnectionReceiveWindow:     hysteria.DefaultConnReceiveWindow,
+		MaxIdleTimeout:                 hysteria.DefaultMaxIdleTimeout,
+		KeepAlivePeriod:                hysteria.DefaultKeepAlivePeriod,
+		ChromeParrot:                   options.ChromeParrot,
+	}
+	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
+	if len(options.TLSConfig.NextProtos()) == 0 {
+		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
+	}
+	if options.GeckoPassword != "" {
+		if options.GeckoMinPacketSize == 0 {
+			options.GeckoMinPacketSize = geckoDefaultMinPacketSize
+		}
+		if options.GeckoMaxPacketSize == 0 {
+			options.GeckoMaxPacketSize = geckoDefaultMaxPacketSize
+		}
+		if options.GeckoMinPacketSize <= 0 || options.GeckoMinPacketSize > options.GeckoMaxPacketSize || options.GeckoMaxPacketSize > geckoMaxOnWireSize {
+			return nil, E.New("gecko: invalid packet size range")
+		}
+	}
+	var serverPorts []uint16
+	if len(options.ServerPorts) > 0 {
+		var err error
+		serverPorts, err = hysteria.ParsePorts(options.ServerPorts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &Client{
+		ctx:                options.Context,
+		dialer:             options.Dialer,
+		logger:             options.Logger,
+		serverAddr:         options.ServerAddress,
+		serverPorts:        serverPorts,
+		hopInterval:        options.HopInterval,
+		hopIntervalMax:     options.HopIntervalMax,
+		geckoPassword:      options.GeckoPassword,
+		geckoMinPacketSize: options.GeckoMinPacketSize,
+		geckoMaxPacketSize: options.GeckoMaxPacketSize,
+		password:           options.Password,
+		tlsConfig:          options.TLSConfig,
+		quicConfig:         quicConfig,
+		udpDisabled:        options.UDPDisabled,
+		congestion:         options.Congestion,
+	}, nil
+}
+
+func (c *Client) offer(ctx context.Context) (*clientQUICConnection, error) {
+	c.connAccess.Lock()
+	conn := c.conn
+	if conn != nil && conn.active() {
+		c.connAccess.Unlock()
+		return conn, nil
+	}
+	pending := c.pending
+	if pending != nil {
+		c.connAccess.Unlock()
+		select {
+		case <-pending.done:
+			return pending.conn, pending.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	// A pending offer is shared by concurrent callers. Do not derive offerCtx
+	// from the foreground request ctx: a timed-out request must stop waiting for
+	// the shared result, but it must not tear down the background QUIC dial that
+	// may still be reused by later requests. The connection attempt is owned by
+	// the client lifetime context instead.
+	offerCtx := c.ctx
+	if offerCtx == nil {
+		offerCtx = context.Background()
+	}
+	offerCtx, cancel := context.WithCancelCause(offerCtx)
+	pending = &clientOffer{
+		done:   make(chan struct{}),
+		cancel: cancel,
+	}
+	c.pending = pending
+	c.connAccess.Unlock()
+
+	go c.completeOffer(pending, offerCtx)
+
+	select {
+	case <-pending.done:
+		return pending.conn, pending.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (c *Client) offerWithStream(ctx context.Context) (*clientQUICConnection, error) {
+	for {
+		conn, err := c.offer(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if conn.acquireStream() {
+			return conn, nil
+		}
+	}
+}
+
+func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
+	conn, err := c.offerNew(offerCtx)
+	pending.cancel(nil)
+
+	discardErr := err
+	shouldDiscard := false
+	c.connAccess.Lock()
+	if pending.discarded {
+		shouldDiscard = true
+		if pending.cause != nil {
+			discardErr = pending.cause
+		}
+		pending.err = discardErr
+	} else {
+		pending.conn = conn
+		pending.err = err
+		if err == nil {
+			c.conn = conn
+		}
+	}
+	if c.pending == pending {
+		c.pending = nil
+	}
+	close(pending.done)
+	c.connAccess.Unlock()
+
+	if shouldDiscard && conn != nil {
+		conn.closeWithError(discardErr)
+	}
+}
+
+func (c *Client) packetCodec() quic.PacketCodec {
+	if c.geckoPassword != "" {
+		return NewGeckoCodec([]byte(c.geckoPassword), c.geckoMinPacketSize, c.geckoMaxPacketSize)
+	}
+	return nil
+}
+
+func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
+	dialCtx := ctx
+	hopCtx := c.ctx
+	if hopCtx == nil {
+		hopCtx = context.Background()
+	}
+	firstDial := true
+	dialFunc := func(serverAddr M.Socksaddr) (net.Conn, error) {
+		currentCtx := hopCtx
+		if firstDial {
+			// The initial socket open belongs to the shared offer. Later port hops
+			// belong to the live client connection and must outlive any one caller.
+			currentCtx = dialCtx
+			firstDial = false
+		}
+		return c.dialer.DialContext(currentCtx, "udp", serverAddr)
+	}
+	var (
+		rawConn net.Conn
+		err     error
+	)
+	if len(c.serverPorts) == 0 {
+		rawConn, err = dialFunc(c.serverAddr)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		rawConn, err = hysteria.NewHopConn(dialFunc, c.serverAddr, c.serverPorts, c.hopInterval, c.hopIntervalMax)
+		if err != nil {
+			return nil, err
+		}
+	}
+	codec := c.packetCodec()
+	return c.authenticateAndWrap(ctx, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
+		return qtls.CreateTransport(rawConn, quicConnPtr, c.tlsConfig, c.quicConfig, codec)
+	})
+}
+
+func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {
+	var quicConn *quic.Conn
+	http3Transport, err := createTransport(&quicConn)
+	if err != nil {
+		rawConn.Close()
+		return nil, err
+	}
+	request := &http.Request{
+		Method: http.MethodPost,
+		URL: &url.URL{
+			Scheme: "https",
+			Host:   protocol.URLHost,
+			Path:   protocol.URLPath,
+		},
+		Header: make(http.Header),
+	}
+	protocol.AuthRequestToHeader(request.Header, protocol.AuthRequest{Auth: c.password}) // hachimi: Rx 0 (no Brutal)
+	handshakeTimeout := c.tlsConfig.HandshakeTimeout()
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = defaultHandshakeTimeout
+	}
+	authCtx, authCancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer authCancel()
+	response, err := http3Transport.RoundTrip(request.WithContext(authCtx))
+	if err != nil {
+		if quicConn != nil {
+			quicConn.CloseWithError(0, "")
+		}
+		rawConn.Close()
+		return nil, err
+	}
+	response.Body.Close()
+	if response.StatusCode != protocol.StatusAuthOK {
+		if quicConn != nil {
+			quicConn.CloseWithError(0, "")
+		}
+		rawConn.Close()
+		return nil, E.New("authentication failed, status code: ", response.StatusCode)
+	}
+	authResponse := protocol.AuthResponseFromHeader(response.Header)
+	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
+	quicConn.SetCongestionControl(congestion.NewSender(quicConn.InitialPacketSize(), c.congestion))
+	conn := &clientQUICConnection{
+		quicConn:    quicConn,
+		rawConn:     rawConn,
+		connDone:    make(chan struct{}),
+		udpDisabled: !authResponse.UDPEnabled,
+		udpConnMap:  make(map[uint32]*udpPacketConn),
+		closeIdle:   &c.closeIdle,
+	}
+	if !c.udpDisabled {
+		go c.loopMessages(conn)
+	}
+	go func() {
+		<-quicConn.Context().Done()
+		conn.closeWithError(context.Cause(quicConn.Context()))
+	}()
+	return conn, nil
+}
+
+func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
+	conn, err := c.offerWithStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := conn.quicConn.OpenStream()
+	if err != nil {
+		conn.releaseStream(false)
+		return nil, err
+	}
+	return &clientConn{
+		Stream:      stream,
+		parent:      conn,
+		destination: destination,
+		keepSession: qtls.KeepSessionFromContext(ctx),
+	}, nil
+}
+
+func (c *Client) ListenPacket(ctx context.Context) (net.PacketConn, error) {
+	if c.udpDisabled {
+		return nil, os.ErrInvalid
+	}
+	conn, err := c.offer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if conn.udpDisabled {
+		return nil, E.New("UDP disabled by server")
+	}
+	var sessionID uint32
+	clientPacketConn := newUDPPacketConn(c.ctx, conn.quicConn, func() {
+		conn.releaseUDPSession(sessionID)
+	})
+	conn.access.Lock()
+	select {
+	case <-conn.connDone:
+		conn.access.Unlock()
+		return nil, E.Errors(conn.connErr, os.ErrClosed)
+	default:
+	}
+	sessionID = conn.udpSessionID
+	conn.udpSessionID++
+	conn.udpConnMap[sessionID] = clientPacketConn
+	conn.access.Unlock()
+	clientPacketConn.sessionID = sessionID
+	return clientPacketConn, nil
+}
+
+func (c *Client) CloseWithError(err error) error {
+	c.connAccess.Lock()
+	conn := c.conn
+	c.conn = nil
+	pending := c.pending
+	if pending != nil {
+		pending.discarded = true
+		pending.cause = err
+	}
+	c.connAccess.Unlock()
+
+	if pending != nil {
+		pending.cancel(err)
+	}
+	if conn != nil {
+		conn.closeWithError(err)
+	}
+	return nil
+}
+
+func (c *Client) SetKeepIdleConnections(keep bool) {
+	c.closeIdle.Store(!keep)
+	if !keep {
+		c.CloseIdleConnections()
+	}
+}
+
+func (c *Client) CloseIdleConnections() {
+	c.connAccess.Lock()
+	conn := c.conn
+	c.connAccess.Unlock()
+	if conn == nil {
+		return
+	}
+	conn.access.Lock()
+	closed := conn.streams == 0 && len(conn.udpConnMap) == 0 && conn.markClosedLocked(os.ErrClosed)
+	conn.access.Unlock()
+	if closed {
+		conn.closeTransport()
+	}
+}
+
+type clientOffer struct {
+	done      chan struct{}
+	cancel    func(error)
+	conn      *clientQUICConnection
+	err       error
+	discarded bool
+	cause     error
+}
+
+type clientQUICConnection struct {
+	quicConn     *quic.Conn
+	rawConn      io.Closer
+	connDone     chan struct{}
+	connErr      error
+	udpDisabled  bool
+	access       sync.RWMutex
+	udpConnMap   map[uint32]*udpPacketConn
+	udpSessionID uint32
+	streams      int
+	closeIdle    *atomic.Bool
+}
+
+func (c *clientQUICConnection) active() bool {
+	select {
+	case <-c.quicConn.Context().Done():
+		return false
+	default:
+	}
+	select {
+	case <-c.connDone:
+		return false
+	default:
+	}
+	return true
+}
+
+func (c *clientQUICConnection) acquireStream() bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	select {
+	case <-c.connDone:
+		return false
+	default:
+	}
+	c.streams++
+	return true
+}
+
+func (c *clientQUICConnection) releaseStream(keepSession bool) {
+	c.access.Lock()
+	c.streams--
+	closed := c.closeIdle.Load() && !keepSession && c.streams == 0 && len(c.udpConnMap) == 0 && c.markClosedLocked(os.ErrClosed)
+	c.access.Unlock()
+	if closed {
+		c.closeTransport()
+	}
+}
+
+func (c *clientQUICConnection) releaseUDPSession(sessionID uint32) {
+	c.access.Lock()
+	delete(c.udpConnMap, sessionID)
+	closed := c.closeIdle.Load() && c.streams == 0 && len(c.udpConnMap) == 0 && c.markClosedLocked(os.ErrClosed)
+	c.access.Unlock()
+	if closed {
+		c.closeTransport()
+	}
+}
+
+func (c *clientQUICConnection) markClosedLocked(err error) bool {
+	select {
+	case <-c.connDone:
+		return false
+	default:
+	}
+	c.connErr = err
+	close(c.connDone)
+	return true
+}
+
+func (c *clientQUICConnection) closeWithError(err error) {
+	c.access.Lock()
+	if !c.markClosedLocked(err) {
+		c.access.Unlock()
+		return
+	}
+	udpConnMap := c.udpConnMap
+	c.udpConnMap = make(map[uint32]*udpPacketConn)
+	c.access.Unlock()
+	for _, udpConn := range udpConnMap {
+		udpConn.closeWithError(err)
+	}
+	c.closeTransport()
+}
+
+func (c *clientQUICConnection) closeTransport() {
+	_ = c.quicConn.CloseWithError(0, "")
+	_ = c.rawConn.Close()
+}
+
+type clientConn struct {
+	*quic.Stream
+	parent         *clientQUICConnection
+	destination    M.Socksaddr
+	keepSession    bool
+	requestWritten bool
+	responseRead   bool
+	closeOnce      sync.Once
+}
+
+func (c *clientConn) NeedHandshake() bool {
+	return !c.requestWritten
+}
+
+func (c *clientConn) Read(p []byte) (n int, err error) {
+	if c.responseRead {
+		n, err = c.Stream.Read(p)
+		return n, qtls.WrapError(err)
+	}
+	status, errorMessage, err := protocol.ReadTCPResponse(c.Stream)
+	if err != nil {
+		return 0, qtls.WrapError(err)
+	}
+	if !status {
+		err = E.New("remote error: ", errorMessage)
+		return
+	}
+	c.responseRead = true
+	n, err = c.Stream.Read(p)
+	return n, qtls.WrapError(err)
+}
+
+func (c *clientConn) Write(p []byte) (n int, err error) {
+	if !c.requestWritten {
+		buffer := protocol.WriteTCPRequest(c.destination.String(), p)
+		defer buffer.Release()
+		_, err = c.Stream.Write(buffer.Bytes())
+		if err != nil {
+			return 0, qtls.WrapError(err)
+		}
+		c.requestWritten = true
+		return len(p), nil
+	}
+	n, err = c.Stream.Write(p)
+	return n, qtls.WrapError(err)
+}
+
+func (c *clientConn) LocalAddr() net.Addr {
+	return M.Socksaddr{}
+}
+
+func (c *clientConn) RemoteAddr() net.Addr {
+	return M.Socksaddr{}
+}
+
+func (c *clientConn) Close() error {
+	c.Stream.CancelRead(0)
+	err := c.Stream.Close()
+	// quic-go's Stream.Close does not unblock a Write blocked on flow control,
+	// but a past write deadline does; buffered data and the FIN are unaffected.
+	c.Stream.SetWriteDeadline(time.Now())
+	c.closeOnce.Do(func() { c.parent.releaseStream(c.keepSession) })
+	return err
+}

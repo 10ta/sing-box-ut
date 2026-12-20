@@ -1,0 +1,448 @@
+package congestion
+
+// hachimi: the changes to sing-quic's BBR (congestion_meta2) live here; the
+// copied files only call into them at lines marked "// hachimi:".
+//
+//  1. ProbeBW keeps at most 1.5 BDP in flight (BBR: 2), and the ACK
+//     aggregation allowance on top is capped at 0.25 BDP.
+//  2. Delay brake: when a cruise round's smallest RTT sample sits above
+//     min_rtt × 1.25 + 10 ms, the bandwidth estimate is overestimated (ACK
+//     aggregation, bursts behind a policer): it is reset to the rate the
+//     round actually delivered, the queue is drained, and probing backs off.
+//  3. Loss compensation: pacing = gain × bw / (1 − p), with p the loss rate
+//     of packets sent in the drain phase (0.75 × bw, below capacity, so their
+//     loss is the path's, not ours). p is capped at 0.25: then even the drain
+//     phase stays at or below the estimate, which keeps p honest.
+//  4. Knee detection: per gain cycle, the loss rate of probe packets (1.25 ×)
+//     is compared with cruise packets. Extra loss above max(5 %, 2 SE) means
+//     a policer or a shallow buffer sits at the cruise rate: the estimate is
+//     capped there and probing backs off (1 … 64 cycles); a probe that shows
+//     no extra loss lifts the cap.
+//  5. max_rate: one token bucket shared by all connections of an inbound or
+//     outbound, counted in bytes on the wire (+28 per packet for IP and UDP).
+
+import (
+	"math"
+	"sync"
+	"time"
+
+	"github.com/sagernet/quic-go/congestion"
+	"github.com/sagernet/quic-go/monotime"
+)
+
+// Options configures the controller of one connection.
+type Options struct {
+	// Limiter is shared by every connection of one inbound or outbound; nil
+	// means no rate cap.
+	Limiter *RateLimiter
+}
+
+// ProfileHachimi is the conservative profile with a lower ProbeBW cwnd gain.
+var ProfileHachimi = Profile{
+	name:                                "hachimi",
+	highGain:                            2.25,
+	highCwndGain:                        1.75,
+	congestionWindowGainConstant:        1.5,
+	numStartupRtts:                      2,
+	drainToTarget:                       true,
+	detectOvershooting:                  true,
+	bytesLostMultiplier:                 1,
+	enableOverestimateAvoidance:         true,
+	reduceExtraAckedOnBandwidthIncrease: true,
+	valid:                               true,
+}
+
+// NewSender returns the hachimi controller for one QUIC connection.
+func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) congestion.CongestionControlEx {
+	b := NewBbrSenderWithProfile(initialMaxDatagramSize, ProfileHachimi)
+	b.h.enabled = true
+	b.h.limiter = options.Limiter
+	return b
+}
+
+const (
+	brakeRttFactor     = 1.25
+	brakeRttSlack      = 10 * time.Millisecond
+	brakeMaxBackoff    = 8
+	kneeMaxBackoff     = 64
+	kneeMinExtraLoss   = 0.05
+	kneeMinProbe       = 20
+	kneeMinCruise      = 50
+	lossMinPackets     = 50
+	lossMaxRate        = 0.25
+	ackHeightMaxBDP    = 0.25
+	wireOverhead       = 28 // IPv4 + UDP headers
+	phaseRingSize      = 1 << 14
+	limiterBurstWindow = 5 * time.Millisecond
+	limiterMinBurst    = 10 // packets
+)
+
+type sendPhase uint8
+
+const (
+	phaseNone sendPhase = iota
+	phaseProbe
+	phaseCruise
+	phaseDrain
+	phaseCount
+)
+
+type phaseCounter struct {
+	acked uint64
+	lost  uint64
+}
+
+func (c phaseCounter) total() uint64 {
+	return c.acked + c.lost
+}
+
+func (c phaseCounter) lossRate() float64 {
+	if c.total() == 0 {
+		return 0
+	}
+	return float64(c.lost) / float64(c.total())
+}
+
+type hachimiState struct {
+	// Off in a plain BbrSender (the baseline of the simulation test): every
+	// hook then leaves BBR's behaviour unchanged.
+	enabled bool
+	limiter *RateLimiter
+
+	// Phase each sent packet was paced in, by packet number; 0 = unknown.
+	phases [phaseRingSize]sendPhase
+
+	// Per-phase outcome counters for knee detection and loss estimation.
+	knee [phaseCount]phaseCounter
+	loss phaseCounter
+
+	// Loss rate of the path (EWMA), from drain-phase packets.
+	lossRate float64
+
+	// Cap on the bandwidth estimate set by knee detection; 0 = none.
+	ceiling Bandwidth
+
+	// Probe backoff: the next skipLeft probes are paced at 1.0.
+	backoff  int
+	skipLeft int
+	// The current cycle's probe was skipped.
+	probeSkipped bool
+
+	// Round accounting for the delay brake.
+	roundMinRtt     time.Duration
+	roundMaxGain    float64
+	prevRoundGain   float64
+	roundStart      monotime.Time
+	roundStartAcked congestion.ByteCount
+	roundAppLimited bool
+	lastBrakeRound  roundTripCount
+}
+
+func (h *hachimiState) phaseSlot(pn congestion.PacketNumber) *sendPhase {
+	return &h.phases[uint64(pn)%phaseRingSize]
+}
+
+func (h *hachimiState) increaseBackoff(limit int) {
+	if h.backoff < limit {
+		h.backoff = max(1, h.backoff*2)
+		if h.backoff > limit {
+			h.backoff = limit
+		}
+	}
+	h.skipLeft = h.backoff
+}
+
+func (b *bbrSender) currentPhaseUT() sendPhase {
+	if b.mode != bbrModeProbeBw {
+		return phaseNone
+	}
+	switch {
+	case b.pacingGain > 1:
+		return phaseProbe
+	case b.pacingGain < 1:
+		return phaseDrain
+	default:
+		return phaseCruise
+	}
+}
+
+// onPacketSentUT tags the packet with its pacing phase and charges the
+// shared rate limiter.
+func (b *bbrSender) onPacketSentUT(sentTime monotime.Time, packetNumber congestion.PacketNumber, bytes congestion.ByteCount) {
+	*b.h.phaseSlot(packetNumber) = b.currentPhaseUT()
+	if b.h.limiter != nil {
+		b.h.limiter.consume(sentTime, uint64(bytes)+wireOverhead)
+	}
+}
+
+func (b *bbrSender) hasLimiterBudgetUT(now monotime.Time) bool {
+	return b.h.limiter == nil || b.h.limiter.available(now, uint64(b.maxDatagramSize)+wireOverhead)
+}
+
+func (b *bbrSender) timeUntilSendUT(pacerTime monotime.Time) monotime.Time {
+	if b.h.limiter == nil {
+		return pacerTime
+	}
+	limiterTime := b.h.limiter.timeUntil(uint64(b.maxDatagramSize) + wireOverhead)
+	if limiterTime.After(pacerTime) {
+		return limiterTime
+	}
+	return pacerTime
+}
+
+// clampPacerUT keeps one connection's pacing rate within max_rate.
+func (b *bbrSender) clampPacerUT(bytesPerSecond congestion.ByteCount) congestion.ByteCount {
+	if b.h.limiter == nil {
+		return bytesPerSecond
+	}
+	limit := congestion.ByteCount(b.h.limiter.rate)
+	if bytesPerSecond > limit {
+		return max(limit, minBps)
+	}
+	return bytesPerSecond
+}
+
+// capBandwidthUT applies the knee ceiling to the bandwidth estimate.
+func (b *bbrSender) capBandwidthUT(bw Bandwidth) Bandwidth {
+	if b.h.ceiling != 0 && bw > b.h.ceiling {
+		return b.h.ceiling
+	}
+	return bw
+}
+
+// lossFactorUT is 1 / (1 − p).
+func (b *bbrSender) lossFactorUT() float64 {
+	if b.h.lossRate == 0 {
+		return 1
+	}
+	return 1 / (1 - b.h.lossRate)
+}
+
+func (b *bbrSender) compensateUT(rate Bandwidth) Bandwidth {
+	if b.h.lossRate == 0 {
+		return rate
+	}
+	return Bandwidth(float64(rate) * b.lossFactorUT())
+}
+
+// ackHeightUT caps BBR's ACK aggregation allowance at 0.25 BDP.
+func (b *bbrSender) ackHeightUT() congestion.ByteCount {
+	height := b.sampler.MaxAckHeight()
+	if !b.h.enabled {
+		return height
+	}
+	bdp := bdpFromRttAndBandwidth(b.getMinRtt(), b.bandwidthEstimate())
+	limit := congestion.ByteCount(ackHeightMaxBDP * float64(bdp))
+	if bdp > 0 && height > limit {
+		return limit
+	}
+	return height
+}
+
+// onCongestionEventUT runs after the sampler and the round counter were
+// updated, before the gain cycle, pacing rate and window are.
+func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bool, sampleRtt time.Duration, appLimited bool, ackedPackets []congestion.AckedPacketInfo, lostPackets []congestion.LostPacketInfo) {
+	if !b.h.enabled {
+		return
+	}
+	if b.pacingGain > b.h.roundMaxGain {
+		b.h.roundMaxGain = b.pacingGain
+	}
+	for _, p := range ackedPackets {
+		b.countOutcomeUT(p.PacketNumber, false)
+	}
+	for _, p := range lostPackets {
+		b.countOutcomeUT(p.PacketNumber, true)
+	}
+	if isRoundStart {
+		b.endRoundUT(eventTime)
+	}
+	if sampleRtt != infRTT && sampleRtt > 0 && (b.h.roundMinRtt == 0 || sampleRtt < b.h.roundMinRtt) {
+		b.h.roundMinRtt = sampleRtt
+	}
+	b.h.roundAppLimited = b.h.roundAppLimited || appLimited
+}
+
+func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
+	slot := b.h.phaseSlot(pn)
+	phase := *slot
+	*slot = phaseNone
+	if phase == phaseNone {
+		return
+	}
+	counter := &b.h.knee[phase]
+	if lost {
+		counter.lost++
+	} else {
+		counter.acked++
+	}
+	if phase == phaseDrain {
+		if lost {
+			b.h.loss.lost++
+		} else {
+			b.h.loss.acked++
+		}
+		if b.h.loss.total() >= lossMinPackets {
+			b.h.lossRate += (b.h.loss.lossRate() - b.h.lossRate) / 4
+			b.h.lossRate = min(b.h.lossRate, lossMaxRate)
+			if b.h.lossRate < 0.001 {
+				b.h.lossRate = 0
+			}
+			b.h.loss = phaseCounter{}
+		}
+	}
+}
+
+// endRoundUT closes the round that just ended: the delay brake looks at it.
+func (b *bbrSender) endRoundUT(now monotime.Time) {
+	h := &b.h
+	delivered := b.sampler.TotalBytesAcked() - h.roundStartAcked
+	elapsed := now.Sub(h.roundStart)
+	// The RTT samples of a round belong to packets sent in the round before,
+	// so both must have been free of probing.
+	cruise := b.mode == bbrModeProbeBw && h.roundMaxGain <= 1 && h.prevRoundGain <= 1
+	if cruise && !h.roundStart.IsZero() && !h.roundAppLimited && b.minRtt > 0 && h.roundMinRtt > 0 &&
+		b.roundTripCount > h.lastBrakeRound+2 && delivered >= 4*b.maxDatagramSize && elapsed > 0 {
+		threshold := time.Duration(float64(b.minRtt)*brakeRttFactor) + brakeRttSlack
+		if h.roundMinRtt > threshold {
+			b.brakeUT(now, BandwidthFromDelta(delivered, elapsed))
+		}
+	}
+	h.prevRoundGain = h.roundMaxGain
+	h.roundMaxGain = b.pacingGain
+	h.roundMinRtt = 0
+	h.roundStart = now
+	h.roundStartAcked = b.sampler.TotalBytesAcked()
+	h.roundAppLimited = false
+}
+
+func (b *bbrSender) brakeUT(now monotime.Time, delivered Bandwidth) {
+	if best := b.maxBandwidth.GetBest(); delivered < best {
+		b.maxBandwidth.Reset(delivered, b.roundTripCount)
+	}
+	b.h.lastBrakeRound = b.roundTripCount
+	b.h.increaseBackoff(brakeMaxBackoff)
+	// Drain the queue now: the 0.75 phase, then cruise.
+	b.cycleCurrentOffset = 1
+	b.lastCycleStart = now
+	b.pacingGain = pacingGain[1]
+}
+
+// onGainCycleAdvanceUT runs after PROBE_BW moved to the next phase.
+func (b *bbrSender) onGainCycleAdvanceUT() {
+	if !b.h.enabled {
+		return
+	}
+	if b.cycleCurrentOffset == 0 {
+		// A new cycle: judge the last probe, then decide whether to probe now.
+		b.evaluateKneeUT()
+		b.h.probeSkipped = false
+		if b.h.skipLeft > 0 {
+			b.h.skipLeft--
+			b.h.probeSkipped = true
+			b.pacingGain = 1
+		}
+	}
+	if b.pacingGain > b.h.roundMaxGain {
+		b.h.roundMaxGain = b.pacingGain
+	}
+}
+
+func (b *bbrSender) evaluateKneeUT() {
+	h := &b.h
+	probe, cruise := h.knee[phaseProbe], h.knee[phaseCruise]
+	if probe.total() < kneeMinProbe || cruise.total() < kneeMinCruise {
+		return
+	}
+	h.knee[phaseProbe] = phaseCounter{}
+	h.knee[phaseCruise] = phaseCounter{}
+	h.knee[phaseDrain] = phaseCounter{}
+	lp, lc := probe.lossRate(), cruise.lossRate()
+	se := math.Sqrt(lp*(1-lp)/float64(probe.total()) + lc*(1-lc)/float64(cruise.total()))
+	if lp-lc > max(kneeMinExtraLoss, 2*se) {
+		// The probe rate does not fit: cap the estimate at what the cruise
+		// phase delivered (its send rate less its own loss).
+		ceiling := Bandwidth(float64(b.bandwidthEstimate()) * (1 - lc))
+		if ceiling < minBps*BytesPerSecond {
+			ceiling = minBps * BytesPerSecond
+		}
+		h.ceiling = ceiling
+		h.increaseBackoff(kneeMaxBackoff)
+		return
+	}
+	if h.ceiling != 0 {
+		h.ceiling = 0
+		h.backoff = 0
+		h.skipLeft = 0
+		return
+	}
+	h.backoff /= 2
+}
+
+// RateLimiter is a token bucket shared by connections; rate in bytes per
+// second on the wire.
+type RateLimiter struct {
+	rate  uint64
+	burst uint64
+
+	access sync.Mutex
+	tokens float64
+	last   monotime.Time
+}
+
+// NewRateLimiter returns nil for 0 (no cap).
+func NewRateLimiter(bytesPerSecond uint64) *RateLimiter {
+	if bytesPerSecond == 0 {
+		return nil
+	}
+	burst := bytesPerSecond * uint64(limiterBurstWindow) / uint64(time.Second)
+	if minBurst := uint64(limiterMinBurst * congestion.MaxPacketBufferSize); burst < minBurst {
+		burst = minBurst
+	}
+	return &RateLimiter{rate: bytesPerSecond, burst: burst, tokens: float64(burst)}
+}
+
+func (l *RateLimiter) refillLocked(now monotime.Time) {
+	if l.last.IsZero() {
+		l.last = now
+		return
+	}
+	elapsed := now.Sub(l.last)
+	if elapsed <= 0 {
+		return
+	}
+	l.tokens = math.Min(float64(l.burst), l.tokens+float64(l.rate)*elapsed.Seconds())
+	l.last = now
+}
+
+func (l *RateLimiter) available(now monotime.Time, bytes uint64) bool {
+	l.access.Lock()
+	defer l.access.Unlock()
+	l.refillLocked(now)
+	return l.tokens >= float64(bytes)
+}
+
+func (l *RateLimiter) consume(now monotime.Time, bytes uint64) {
+	l.access.Lock()
+	defer l.access.Unlock()
+	l.refillLocked(now)
+	l.tokens -= float64(bytes)
+	// Other connections may overdraw a little; do not let debt grow past one
+	// burst, or a single connection would stall for long.
+	if l.tokens < -float64(l.burst) {
+		l.tokens = -float64(l.burst)
+	}
+}
+
+// timeUntil is when bytes will be available, counted from the last update
+// (never earlier than MinPacingDelay after it, so quic-go's send loop does
+// not spin).
+func (l *RateLimiter) timeUntil(bytes uint64) monotime.Time {
+	l.access.Lock()
+	defer l.access.Unlock()
+	if l.tokens >= float64(bytes) {
+		return monotime.Time(0)
+	}
+	wait := time.Duration((float64(bytes) - l.tokens) / float64(l.rate) * float64(time.Second))
+	return l.last.Add(max(wait, congestion.MinPacingDelay))
+}
