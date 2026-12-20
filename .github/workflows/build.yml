@@ -7,6 +7,11 @@
 #              ("promote") and publish. A failed candidate leaves main alone.
 #   backfill   called by update.yml: build only what the newest release lacks
 #              (input backfill: "apk", "sfw" or both) and attach it
+#   test       called by test.yml (pushes to other branches, Run workflow):
+#              core checks with linux/amd64, linux/arm64 and windows/amd64 only;
+#              Android, SFW, macOS and the dashboard only when their own inputs
+#              changed against main (all of them for another sing-box tag, or
+#              as input parts asks). Never publishes, promotes or opens issues.
 #
 # Release files are all named sing-box_<version>_<os>_<arch>.<ext>: "_" only
 # separates fields (the version itself contains "-"), and it is the Debian
@@ -49,7 +54,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: candidate | backfill
+        description: candidate | backfill | test
         type: string
         required: true
       upstream_ref:
@@ -80,15 +85,19 @@ on:
         description: "backfill: what to build, space-separated: apk, sfw"
         type: string
         default: ""
+      parts:
+        description: "test: auto, or the optional jobs to run, space-separated: android sfw macos dashboard (none: core only)"
+        type: string
+        default: auto
 
 permissions:
   contents: read
 
 concurrency:
   group: build-${{ inputs.mode || 'release' }}-${{ github.ref }}
-  # A newer push supersedes a running release build; a candidate or backfill
-  # build is never cancelled half way.
-  cancel-in-progress: ${{ !inputs.mode }}
+  # A newer push supersedes a running release or test build; a candidate or
+  # backfill build is never cancelled half way.
+  cancel-in-progress: ${{ !inputs.mode || inputs.mode == 'test' }}
 
 env:
   # Pinned: Xray changes server defaults between releases. Bump after re-running the interop.
@@ -107,6 +116,9 @@ jobs:
       version: ${{ steps.refs.outputs.version }}
       publish: ${{ steps.refs.outputs.publish }}
       backfill: ${{ steps.refs.outputs.backfill }}
+      # Optional jobs to run (android sfw macos dashboard) and binary targets.
+      jobs: ${{ steps.refs.outputs.jobs }}
+      targets: ${{ steps.refs.outputs.targets }}
       subject: ${{ steps.refs.outputs.subject }}
       body: ${{ steps.refs.outputs.body }}
     steps:
@@ -126,6 +138,7 @@ jobs:
           IN_BODY: ${{ inputs.body }}
           IN_RELEASE_TAG: ${{ inputs.release_tag }}
           IN_BACKFILL: ${{ inputs.backfill }}
+          IN_PARTS: ${{ inputs.parts }}
         run: |
           set -euo pipefail
           case $MODE in
@@ -153,7 +166,43 @@ jobs:
               subject="Backfill $IN_BACKFILL for $release_tag"
               body=
               ;;
+            test)
+              source_sha=$GITHUB_SHA
+              upstream_ref=${IN_UPSTREAM_REF:-$(tr -d '[:space:]' < upstream.ref)}
+              lx_ref=${IN_LX_REF:-$(tr -d '[:space:]' < lx.ref)}
+              subject="$GITHUB_REF_NAME: $(git log -1 --format=%s "$source_sha")"
+              body=
+              PUBLISH=false
+              ;;
             *) echo "::error::unknown mode $MODE"; exit 1 ;;
+          esac
+          all='{"os":"linux","arch":"amd64"},{"os":"linux","arch":"arm64"},{"os":"windows","arch":"amd64"}'
+          case $MODE in
+            release|candidate)
+              jobs="android sfw macos dashboard"
+              targets="[$all,{\"os\":\"windows\",\"arch\":\"arm64\"}]" ;;
+            backfill)
+              jobs=
+              case " $IN_BACKFILL " in *" apk "*) jobs+=" android" ;; esac
+              case " $IN_BACKFILL " in *" sfw "*) jobs+=" sfw" ;; esac
+              targets="[$all]" ;;
+            test)
+              targets="[$all]"
+              if [ "${IN_PARTS:-auto}" != auto ]; then
+                jobs=$IN_PARTS
+              elif [ "$upstream_ref" != "$(git show origin/main:upstream.ref | tr -d '[:space:]')" ]; then
+                # Another sing-box tag moves every client.
+                jobs="android sfw macos dashboard"
+              else
+                base=$(git merge-base origin/main "$source_sha")
+                changed=$(git diff --name-only "$base" "$source_sha")
+                jobs=
+                has() { grep -qE "$1" <<< "$changed"; }
+                ! has '^(android/|android-client\.ref|scripts/(android-|set-version|find-bump-commit))' || jobs+=" android"
+                ! has '^(windows-client\.ref|scripts/(windows-client|set-version|find-bump-commit))' || jobs+=" sfw"
+                ! has '^(macos/|scripts/(package-macos|make-cronet-dylib)|test/macos-smoke)' || jobs+=" macos"
+                ! has '^(dashboard/|desktop-client\.ref|scripts/(dashboard|desktop-client))' || jobs+=" dashboard"
+              fi ;;
           esac
           if [ "$MODE" != backfill ]; then
             release_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' \
@@ -170,6 +219,8 @@ jobs:
             echo "version=${release_tag#v}"
             echo "publish=$publish"
             echo "backfill=${IN_BACKFILL:-}"
+            echo "jobs=${jobs# }"
+            echo "targets=$targets"
             echo "subject=$subject"
             echo "body<<UT_BODY_EOF"
             printf '%s\n' "$body"
@@ -184,6 +235,7 @@ jobs:
             echo "| lx | \`$lx_ref\` |"
             echo "| source | \`$source_sha\` |"
             echo "| change | $subject |"
+            echo "| optional jobs | ${jobs:-none} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   test:
@@ -242,11 +294,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: linux, arch: amd64 }
-          - { os: linux, arch: arm64 }
-          - { os: windows, arch: amd64 }
-          - { os: windows, arch: arm64 }
+        include: ${{ fromJSON(needs.resolve.outputs.targets) }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -341,7 +389,7 @@ jobs:
   android:
     name: Android arm64-v8a
     needs: resolve
-    if: needs.resolve.outputs.mode != 'backfill' || contains(needs.resolve.outputs.backfill, 'apk')
+    if: contains(needs.resolve.outputs.jobs, 'android')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -494,7 +542,7 @@ jobs:
   windows-client-source:
     name: Windows client library
     needs: resolve
-    if: needs.resolve.outputs.mode != 'backfill' || contains(needs.resolve.outputs.backfill, 'sfw')
+    if: contains(needs.resolve.outputs.jobs, 'sfw')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -623,7 +671,7 @@ jobs:
   macos-source:
     name: macOS source
     needs: resolve
-    if: needs.resolve.outputs.mode != 'backfill'
+    if: contains(needs.resolve.outputs.jobs, 'macos')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -718,7 +766,7 @@ jobs:
   dashboard:
     name: Dashboard
     needs: resolve
-    if: needs.resolve.outputs.mode != 'backfill'
+    if: contains(needs.resolve.outputs.jobs, 'dashboard')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -963,7 +1011,7 @@ jobs:
     name: Report the failure
     needs: [resolve, test, binaries, interop, promote]
     if: >-
-      always() && needs.resolve.outputs.mode != 'backfill' && (
+      always() && needs.resolve.outputs.mode != 'backfill' && needs.resolve.outputs.mode != 'test' && (
         needs.test.result == 'failure' || needs.binaries.result == 'failure'
         || needs.interop.result == 'failure' || needs.promote.result == 'failure'
       )

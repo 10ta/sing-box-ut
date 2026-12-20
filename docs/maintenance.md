@@ -1,0 +1,63 @@
+# Update & Maintenance
+
+**English** · [简体中文](maintenance.zh-CN.md)
+
+## How updates happen
+
+`main` only holds combinations that passed. Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.ref` (a sing-box-lx commit). Every day the `update` workflow:
+
+1. Tries a newer sing-box tag on top of `main`.
+2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
+3. Builds the APK and the Windows client of the newest release if that release lacks them.
+
+A tried change becomes a commit on `main` and a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed one leaves `main` and the releases untouched, sends a Telegram message, and opens an issue labelled `auto-update` with what was tried, the failed jobs and their relevant log lines. A failed sing-box update does not hold back a sing-box-lx update, and the other way round.
+
+| Release | Built for |
+|---|---|
+| `v1.15.0-alpha.17-ut` | the first build of a sing-box tag |
+| `v1.15.0-alpha.17-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
+
+## When an update fails
+
+Hand the issue's link to whoever fixes the build. Once the fix is on `main` and its build passes, the update retries the same change at once (and at the next daily run otherwise); closing the issue makes it retry as well. The issue closes itself when the change passes, not when the fix's own build passes: that build uses the current pins. To retry by hand, run **Actions → update → Run workflow**.
+
+The issue opens with the failure's type (patch conflict, build, link, unit test, interop, examples, Android, network) and where to start for each. A patch whose context merely moved is applied with a 3-way merge against the versions in `patches/BASE` and does not fail the update; the run then carries a warning to regenerate that patch.
+
+The workflow commits to `main` itself, so pull before pushing your own changes:
+
+```bash
+git pull --rebase
+```
+
+## Quick test runs
+
+A push to any branch other than `main` runs the `test` workflow instead of a release build: vet, unit tests, the linux/amd64, linux/arm64 and windows/amd64 binaries, the Xray interop test and the client examples. Android, SFW, macOS and the dashboard build only when their own inputs changed against `main` (for another sing-box tag, all of them). Nothing is published and no issue is opened; merge into `main` to release.
+
+```bash
+git switch -c test/my-change
+git push -u origin test/my-change
+```
+
+**Actions → test → Run workflow** does the same for any branch, and can try another sing-box tag or sing-box-lx commit (`upstream_ref`, `lx_ref`) or pick the optional jobs (`parts`: `auto`, `none`, or any of `android sfw macos dashboard`).
+
+## A new sing-box minor version
+
+sing-box-lx keeps one branch per sing-box minor version (`lx-1.15` now). When sing-box moves to the next minor version, the update fails until `LX_BRANCH` in `.github/workflows/update.yml` names lx's new branch.
+
+## A new Xray version
+
+The interop test pins Xray (`XRAY_VERSION` in `build.yml`) because server defaults change between releases. Change the pin and push; the build shows whether the test still passes.
+
+## Secrets
+
+| Secret | Required | Purpose |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | ❌ | Base64 of the keystore that signs the APK. Without it each run uses a throwaway key |
+| `ANDROID_KEYSTORE_PASS` | with the keystore | Keystore password |
+| `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASS` | ❌ | Key alias (default: the first key in the keystore) and key password (default: the keystore password) |
+| `WINDOWS_SIGNING_P12_BASE64`, `WINDOWS_SIGNING_P12_PASS` | ❌ | Base64 and password of the PKCS#12 certificate that signs the Windows client. Without it each run uses a throwaway self-signed certificate |
+| `TG_BOT_TOKEN`, `TG_CHAT_ID` | ❌ | Telegram summary of every build, successful or not |
+
+`scripts/make-keystore.sh` creates a keystore with openssl and prints the two values to store. Keep the keystore: without it, later APKs cannot update installed ones. `scripts/make-windows-cert.sh` does the same for the Windows certificate (self-signed, which the client accepts as long as the app and its service share it).
+
+GitHub disables scheduled workflows after 60 days without repository activity; re-enable it on the Actions page.

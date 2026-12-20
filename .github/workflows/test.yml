@@ -1,0 +1,41 @@
+# A quick check without a release: build.yml in mode "test".
+# Core checks (vet, unit tests, linux/amd64, linux/arm64, windows/amd64,
+# interop with Xray, client examples); Android, SFW, macOS and the dashboard
+# only when their own inputs changed against main, or as "parts" asks.
+# Runs on pushes to any branch but main; merge into main to release.
+name: test
+
+on:
+  push:
+    branches-ignore: [main, dashboard-pages]
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: sing-box tag to try (empty = upstream.ref)
+        type: string
+        default: ""
+      lx_ref:
+        description: sing-box-lx commit to try (empty = lx.ref)
+        type: string
+        default: ""
+      parts:
+        description: "auto, none, or any of: android sfw macos dashboard"
+        type: string
+        default: auto
+
+# What build.yml's jobs declare (release, promote, report); in mode "test"
+# those jobs are skipped, but a called workflow may not ask for more than this.
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      mode: test
+      upstream_ref: ${{ inputs.upstream_ref }}
+      lx_ref: ${{ inputs.lx_ref }}
+      parts: ${{ inputs.parts == 'none' && ' ' || inputs.parts || 'auto' }}
+    secrets: inherit

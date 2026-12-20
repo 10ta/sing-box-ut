@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Check the client examples: both READMEs carry them unchanged, and sing-box accepts them.
+"""Check the client examples: the docs carry them unchanged, and sing-box accepts them.
 
 usage: check-examples.py SING_BOX_BIN
 
-The files in EXAMPLES must equal, comments aside, the ```jsonc blocks of
-README.md and of README.zh-CN.md, in the same order (the comments are
-translated there, the JSON is not). Each example then goes through
+The files in EXAMPLES must equal, comments aside, the ```jsonc blocks of the
+pages in DOCS taken in order, in English and in Chinese (*.zh-CN.md; the
+comments are translated there, the JSON is not). Each example then goes through
 `sing-box check` as the only outbound (masque-client: the only endpoint), with
 the placeholders filled in and "encryption" dropped (a real key needs Xray).
 An example that is a list is a set of groups: it becomes the outbounds, with a
@@ -26,6 +26,7 @@ EXAMPLES = [
     "examples/sing-box-warp-minimal.jsonc",
     "examples/sing-box-warp.jsonc",
     "examples/sing-box-groups.jsonc",
+    "examples/sing-box-hachimi.jsonc",
 ]
 PLACEHOLDERS = {
     "<UUID>": "6d0f1a52-3c0e-4f0e-9b1f-5a8f4f0c7d11",
@@ -35,7 +36,8 @@ PLACEHOLDERS = {
     "<WARP_PUBLIC_KEY>": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgJBU1bUD3K2eIJv7IBTRzEic91cazAPswEl2uvv/yAemdWFwrrTOj/"
     "jpX9qFEcjb4h2lh9qcvcNEaYwsC3gb2g==",
 }
-READMES = ["README.md", "README.zh-CN.md"]
+DOCS = ["docs/xhttp", "docs/warp", "docs/groups", "docs/hachimi"]
+LANGUAGES = ["", ".zh-CN"]
 
 
 def strip_comments(text):
@@ -87,9 +89,12 @@ def main():
     for path in EXAMPLES:
         with open(os.path.join(ROOT, path)) as f:
             examples.append(load(f.read(), path))
-    for readme in READMES:
-        with open(os.path.join(ROOT, readme)) as f:
-            blocks = re.findall(r"```jsonc\n(.*?)```", f.read(), re.S)
+    for language in LANGUAGES:
+        readme = " + ".join(f"{doc}{language}.md" for doc in DOCS)
+        blocks = []
+        for doc in DOCS:
+            with open(os.path.join(ROOT, f"{doc}{language}.md")) as f:
+                blocks += re.findall(r"```jsonc\n(.*?)```", f.read(), re.S)
         if len(blocks) != len(EXAMPLES):
             sys.exit(f"FAIL: {readme}: {len(blocks)} jsonc blocks, want {len(EXAMPLES)}")
         for i, block in enumerate(blocks):

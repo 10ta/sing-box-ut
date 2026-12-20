@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Send the build summary to Telegram. Reads everything from the environment:
 #   TG_BOT_TOKEN, TG_CHAT_ID       without them nothing is sent
-#   MODE                           release | candidate | backfill
+#   MODE                           release | candidate | backfill | test
 #   PROMOTED                       candidate: true | false (main moved)
 #   RELEASE_TAG, UPSTREAM_REF, LX_REF, SUBJECT, ISSUE_URL, EVENT, REPO_URL, RUN_URL
 #   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_MACOS, R_DASHBOARD, R_PROMOTE, R_RELEASE   job results
@@ -57,6 +57,12 @@ case $MODE in
     if [ -n "$dash_note" ] && [ "${PROMOTED:-}" = true ] && [ "$R_RELEASE" = success ]; then
       title="${title/✅/⚠️}$dash_note"
     fi ;;
+  test)
+    if [ "$core_ok" = 0 ]; then
+      title="❌ <b>测试失败</b>"
+    else
+      title="🧪 <b>测试通过</b>（未发布）"
+    fi ;;
   *)
     if [ "$core_ok" = 0 ]; then
       title="❌ <b>构建失败</b>"
@@ -77,7 +83,12 @@ esac
 case $EVENT in
   schedule) trigger="每日更新" ;;
   push) trigger="推送" ;;
-  workflow_dispatch) [ "$MODE" = release ] && trigger="手动运行" || trigger="手动触发的更新" ;;
+  workflow_dispatch)
+    case $MODE in
+      release) trigger="手动运行" ;;
+      test) trigger="手动测试" ;;
+      *) trigger="手动触发的更新" ;;
+    esac ;;
   *) trigger=$EVENT ;;
 esac
 

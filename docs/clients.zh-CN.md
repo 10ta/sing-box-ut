@@ -1,0 +1,27 @@
+# Android、Windows 与 macOS 客户端
+
+[English](clients.md) · **简体中文**
+
+## Android
+
+Android 应用沿用官方的 application id，所以不能和官方 SFA 同时安装，两者之间切换要先卸载。文件名以 `_throwaway-key` 结尾的 APK 是用一次性密钥签的，不能覆盖升级。
+
+应用里的检查更新（**设置 → 应用 → 检查更新**，以及通过 Shizuku 或 root 静默安装的**自动更新**）查的是本仓库的 release，不是官方的，不管更新通道选的是哪个；更新来源保持 GitHub（F-Droid 给的是官方 APK，装不上）。它读 `sing-box_<版本>_android_arm64.json`（版本号码 = 上游的 × 100 + `-ut.N` 的 N），所以每个 `-ut` 构建都算更新。更早的 APK（到 `v1.15.0-alpha.18-ut` 为止，还在查官方 release）需要手动更新一次。
+
+安装方式用默认的（系统软件包安装程序）时，点**更新**会下载 APK，然后打开 Android 自己的安装界面，点**更新**确认即可（第一次 Android 会要求允许 SFA 安装应用）。上游的静默安装在下载完后什么都不显示。打开安装界面前 VPN 会被停止；如果在那里取消，需要手动再打开。Root 和 Shizuku 仍是上游的静默安装；后台的**自动更新**只有用这两种方式时才会安装，否则下次打开应用时提示更新。安装失败时，更新对话框里的**查看发布**会打开 release 页面，可以在那里下载 APK 手动安装。
+
+## Windows（SFW）
+
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW（`1.15.0-beta.1-ut.*` 及以前）先卸载。不要打开它的检查更新：它提供的是上游官方安装包，会把打过补丁的内核换掉。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
+
+## macOS
+
+上游的 macOS 客户端（SFM）要求 macOS 13，也没有这些补丁。macOS 包是一个文件夹 `sing-box-ut/`，把打过补丁的内核作为 launchd 服务运行：
+
+1. 解压到哪里都可以（以后移动了的话，再运行一次安装）。macOS 不允许后台服务读取「下载」「桌面」「文稿」、iCloud 云盘和外接磁盘，所以在这些位置运行安装时，它会先把文件夹移到个人文件夹（`~/sing-box-ut`），再接着安装。
+2. 右键 `安装.command` → **打开**（只有第一次需要，因为脚本没有签名），输入本机登录密码。
+3. 粘贴配置的订阅地址（完整的 sing-box JSON，和 SFA 的远程配置一样）；或者直接回车，把 `config.json` 放进文件夹后再运行一次安装。
+
+服务以 root 运行（TUN 需要），开机自启，退出后自动拉起。每小时按 `settings.conf` 看哪些更新到期了：`CONFIG_URL` 的配置（默认每 12 小时：`sing-box check` 通过、内容有变化才替换，然后重新加载），以及本仓库的新 release（每 24 小时：先用新本体检查当前配置再安装，服务起不来就回滚）。`管理.command` 查看状态、启动、停止、立即更新、看日志、打开面板；`卸载.command` 删除服务。macOS 上的 sing-box 不会修改系统 DNS（SFM 会），发往路由器的查询（路由器地址通常被排除在 TUN 之外）会绕过它，拿到被污染的结果：所以配置里有 TUN 时，服务会把所有网络的 DNS 设为 `settings.conf` 里的 `SYSTEM_DNS`（`223.5.5.5 119.29.29.29`，TUN 会截获这些公网地址的查询，服务停止时也能直接用；留空则不改），卸载时恢复原来的设置。所有文件（包括日志、备份和下载）都在这个文件夹里，只有两个 launchd plist 放在 `/Library/LaunchDaemons`。
+
+本体支持 macOS 12 及以上。naive 出站要加载文件夹里的 `libcronet.dylib`，它需要 macOS 13（当前的 Chromium）：在 macOS 12 上，带 naive 出站的配置用不了。USB/IP 服务（`with_usbip`）没有编进去，和上游给旧版 macOS 的构建一样：它需要 macOS 15 的 API。服务以 root 身份运行用户自己的文件夹里的程序，所以能改动这个文件夹的程序就能以 root 执行代码。

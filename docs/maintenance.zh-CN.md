@@ -1,0 +1,63 @@
+# 更新与维护
+
+[English](maintenance.md) · **简体中文**
+
+## 更新是怎么发生的
+
+`main` 上只放验证通过的组合。两个文件钉住每个提交构建的内容：`upstream.ref`（一个 sing-box tag）和 `lx.ref`（一个 sing-box-lx 提交）。`update` workflow 每天：
+
+1. 在 `main` 之上试更新的 sing-box tag。
+2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
+3. 最新的 release 缺 APK 或 Windows 客户端时，补编缺的那个。
+
+试验的变化只有在单元测试、Linux 和 Windows 构建、Xray 互通测试全部通过后，才会成为 `main` 上的提交并发布。失败的不会动 `main` 和已发布的版本，会发一条 Telegram 消息，并开一个标签为 `auto-update` 的 issue，写明试了什么、哪些 job 失败、相关的日志行。sing-box 的更新失败不会挡住 sing-box-lx 的更新，反之亦然。
+
+| Release | 对应的构建 |
+|---|---|
+| `v1.15.0-alpha.17-ut` | 一个 sing-box tag 的第一次构建 |
+| `v1.15.0-alpha.17-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
+
+## 更新失败时
+
+把 issue 链接交给修复的人。修复推到 `main`、它自己的构建通过之后，会马上重试同一个变化（否则下一次每日更新也会重试）；关闭 issue 也会让它重试。issue 在这个变化通过时自动关闭，而不是在修复本身的构建通过时：那次构建用的还是当前钉住的版本。想手动重试，运行 **Actions → update → Run workflow**。
+
+issue 开头写明问题类型（补丁冲突、编译、链接、单元测试、互通、示例、Android、网络）以及每类该从哪里查起。补丁只是上下文移动了的话，会对照 `patches/BASE` 里的版本用三方合并打上，不会让更新失败；这次运行会带一条警告，提醒重新生成那个补丁。
+
+workflow 会自己往 `main` 提交，所以推送自己的改动前先拉取：
+
+```bash
+git pull --rebase
+```
+
+## 快速测试
+
+推送到 `main` 以外的分支时，跑的是 `test` 工作流，而不是发布构建：vet、单元测试、linux/amd64、linux/arm64 和 windows/amd64 三个二进制、Xray 互通测试和客户端示例。Android、SFW、macOS 和面板只在它们自己的输入相对 `main` 有改动时才构建（换了 sing-box tag 时全部构建）。不发布，也不开 issue；合并进 `main` 才发布。
+
+```bash
+git switch -c test/my-change
+git push -u origin test/my-change
+```
+
+**Actions → test → Run workflow** 可以对任意分支做同样的事，还能试别的 sing-box tag 或 sing-box-lx 提交（`upstream_ref`、`lx_ref`），或指定可选作业（`parts`：`auto`、`none`，或 `android sfw macos dashboard` 中的任意几个）。
+
+## sing-box 换小版本
+
+sing-box-lx 每个 sing-box 小版本一个分支（目前是 `lx-1.15`）。sing-box 进入下一个小版本后，更新会一直失败，直到把 `.github/workflows/update.yml` 里的 `LX_BRANCH` 改成 lx 的新分支。
+
+## Xray 出新版本
+
+互通测试钉死了 Xray 版本（`build.yml` 里的 `XRAY_VERSION`），因为服务端默认值会随版本变化。改掉版本号后推送，构建会告诉你测试是否还能通过。
+
+## Secrets
+
+| Secret | 必填 | 用途 |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | ❌ | APK 签名用的 keystore 的 Base64。不设的话每次运行用一次性密钥 |
+| `ANDROID_KEYSTORE_PASS` | 配了 keystore 就必填 | keystore 密码 |
+| `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS` | ❌ | 密钥别名（默认取 keystore 里的第一个密钥）和密钥密码（默认同 keystore 密码） |
+| `WINDOWS_SIGNING_P12_BASE64`、`WINDOWS_SIGNING_P12_PASS` | ❌ | Windows 客户端签名用的 PKCS#12 证书的 Base64 和密码。不设的话每次运行用一次性自签名证书 |
+| `TG_BOT_TOKEN`、`TG_CHAT_ID` | ❌ | 每次构建后发 Telegram 汇总，成功失败都发 |
+
+`scripts/make-keystore.sh` 用 openssl 生成 keystore，并打印要保存的两个值。keystore 要留好：丢了的话，以后的 APK 无法覆盖升级已安装的版本。`scripts/make-windows-cert.sh` 同样生成 Windows 证书（自签名即可，客户端只要求应用和它的服务是同一个签名者）。
+
+仓库 60 天没有活动时，GitHub 会停用定时 workflow，需要到 Actions 页面重新启用。
