@@ -20,7 +20,8 @@ package congestion
 //     capped there and probing backs off (1 … 64 cycles); a probe that shows
 //     no extra loss lifts the cap.
 //  5. max_rate: one token bucket shared by all connections of an inbound or
-//     outbound, counted in bytes on the wire (+28 per packet for IP and UDP).
+//     outbound, counted in bytes on the wire (+28 per packet for IP and UDP);
+//     each connection's pacer is held to its allotment of it (share.go).
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -132,6 +133,9 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
 	b.h.enabled = true
 	b.h.limiter = options.Limiter
+	if options.Limiter != nil {
+		b.h.share = &limiterShare{}
+	}
 	b.h.p = options.params()
 	return b
 }
@@ -188,6 +192,7 @@ type hachimiState struct {
 	// hook then leaves BBR's behaviour unchanged.
 	enabled bool
 	limiter *RateLimiter
+	share   *limiterShare // this connection's part of limiter
 	p       params
 
 	// Phase each sent packet was paced in, by packet number; 0 = unknown.
@@ -252,7 +257,7 @@ func (b *bbrSender) currentPhaseUT() sendPhase {
 func (b *bbrSender) onPacketSentUT(sentTime monotime.Time, packetNumber congestion.PacketNumber, bytes congestion.ByteCount) {
 	*b.h.phaseSlot(packetNumber) = b.currentPhaseUT()
 	if b.h.limiter != nil {
-		b.h.limiter.consume(sentTime, uint64(bytes)+wireOverhead)
+		b.h.limiter.consume(b.h.share, sentTime, uint64(bytes)+wireOverhead)
 	}
 }
 
@@ -271,12 +276,16 @@ func (b *bbrSender) timeUntilSendUT(pacerTime monotime.Time) monotime.Time {
 	return pacerTime
 }
 
-// clampPacerUT keeps one connection's pacing rate within max_rate.
+// clampPacerUT keeps one connection's pacing rate within its share of
+// max_rate (share.go).
 func (b *bbrSender) clampPacerUT(bytesPerSecond congestion.ByteCount) congestion.ByteCount {
 	if b.h.limiter == nil {
 		return bytesPerSecond
 	}
 	limit := congestion.ByteCount(b.h.limiter.rate)
+	if allot := congestion.ByteCount(b.h.share.allot.Load()); allot > 0 && allot < limit {
+		limit = allot
+	}
 	if bytesPerSecond > limit {
 		return max(limit, minBps)
 	}
@@ -368,6 +377,9 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 			b.h.lossRate = min(b.h.lossRate, b.h.p.lossMaxRate)
 			if b.h.lossRate < 0.001 {
 				b.h.lossRate = 0
+			}
+			if b.h.share != nil {
+				b.h.share.setLoss(b.h.lossRate)
 			}
 			b.h.loss = phaseCounter{}
 		}
@@ -471,6 +483,11 @@ type RateLimiter struct {
 	access sync.Mutex
 	tokens float64
 	last   monotime.Time
+
+	// Connections that sent within shareIdle, and when their send rates
+	// were last measured (share.go).
+	shares     []*limiterShare
+	measuredAt monotime.Time
 }
 
 // NewRateLimiter returns nil for 0 (no cap).
@@ -505,11 +522,15 @@ func (l *RateLimiter) available(now monotime.Time, bytes uint64) bool {
 	return l.tokens >= float64(bytes)
 }
 
-func (l *RateLimiter) consume(now monotime.Time, bytes uint64) {
+// consume charges a packet of the connection share (nil: none) to the bucket.
+func (l *RateLimiter) consume(share *limiterShare, now monotime.Time, bytes uint64) {
 	l.access.Lock()
 	defer l.access.Unlock()
 	l.refillLocked(now)
 	l.tokens -= float64(bytes)
+	if share != nil {
+		l.chargeLocked(share, now, bytes)
+	}
 	// Other connections may overdraw a little; do not let debt grow past one
 	// burst, or a single connection would stall for long.
 	if l.tokens < -float64(l.burst) {

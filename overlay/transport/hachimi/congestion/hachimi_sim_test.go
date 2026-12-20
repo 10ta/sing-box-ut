@@ -2,6 +2,7 @@ package congestion
 
 import (
 	"container/heap"
+	"math"
 	"math/rand"
 	"slices"
 	"testing"
@@ -476,6 +477,59 @@ func TestHachimiSimMaxRate(t *testing.T) {
 	if wire < limit*0.80 {
 		t.Errorf("wire rate %.2f Mbit/s, want at least 8", wire*8/1e6)
 	}
+	// Two equal bulk flows on one path: neither may starve (before the
+	// allotments: 9.10 against 0.56 Mbit/s).
+	low, high := min(r.perFlowOut[0], r.perFlowOut[1]), max(r.perFlowOut[0], r.perFlowOut[1])
+	if low < 0.6*high {
+		t.Errorf("flows %.2f and %.2f Mbit/s, want the smaller at least 60 %% of the larger", low*8/1e6, high*8/1e6)
+	}
+}
+
+func TestAllocate(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+	for _, c := range []struct {
+		name     string
+		capacity float64
+		demands  []float64
+		weights  []float64
+		want     []float64
+	}{
+		{"one takes all", 50, []float64{3}, []float64{1}, []float64{50}},
+		{"equal", 50, []float64{100, 100}, []float64{1, 1}, []float64{25, 25}},
+		{"small demand kept, rest to the others", 50, []float64{2, 100, 100}, []float64{1, 1, 1}, []float64{2, 24, 24}},
+		{"loss weights the contended part", 50, []float64{100, 100}, []float64{1, 0.75}, []float64{50 / 1.75, 50 * 0.75 / 1.75}},
+		{"spare spread by demand", 50, []float64{10, 30}, []float64{1, 1}, []float64{12.5, 37.5}},
+	} {
+		got := allocate(c.capacity, c.demands, c.weights)
+		for i := range got {
+			if !near(got[i], c.want[i]) {
+				t.Errorf("%s: %v, want %v", c.name, got, c.want)
+				break
+			}
+		}
+	}
+}
+
+func TestShareJoinAndIdle(t *testing.T) {
+	l := NewRateLimiter(1_000_000)
+	a, b := &limiterShare{}, &limiterShare{}
+	now := simEpoch
+	// a sends at the full rate for a while.
+	for i := range 200 {
+		l.consume(a, now.Add(time.Duration(i)*time.Millisecond), 1000)
+	}
+	now = now.Add(200 * time.Millisecond)
+	l.consume(b, now, 1000)
+	if a.allot.Load() >= 1_000_000 || b.allot.Load() == 0 {
+		t.Fatalf("a joiner must get an allotment at once: a %d b %d", a.allot.Load(), b.allot.Load())
+	}
+	// b goes quiet; a keeps sending past shareIdle: b drops out, a gets all.
+	for i := range 1200 {
+		l.consume(a, now.Add(time.Duration(i+1)*time.Millisecond), 1000)
+	}
+	if len(l.shares) != 1 || a.allot.Load() != 1_000_000 {
+		t.Fatalf("after b's idle time: %d shares, a's allotment %d", len(l.shares), a.allot.Load())
+	}
 }
 
 func TestRateLimiter(t *testing.T) {
@@ -488,7 +542,7 @@ func TestRateLimiter(t *testing.T) {
 		t.Fatal("a fresh bucket must allow a packet")
 	}
 	for range 20 {
-		l.consume(start, 1500)
+		l.consume(nil, start, 1500)
 	}
 	if l.available(start, 1500) {
 		t.Fatal("an empty bucket must refuse")
