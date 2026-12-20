@@ -1,11 +1,11 @@
 diff --git a/option/masque.go b/option/masque.go
-index af9624e..b6f111e 100644
+index 5ff0355..c1405b8 100644
 --- a/option/masque.go
 +++ b/option/masque.go
-@@ -40,6 +40,9 @@ type _MASQUEClientEndpointOptions struct {
+@@ -39,6 +39,9 @@ type _MASQUEClientEndpointOptions struct {
+ 	UDPTimeout              badoption.Duration               `json:"udp_timeout,omitempty"`
  	OnDemand                bool                             `json:"on_demand,omitempty"`
- 	HTTP2Options            HTTP2Options                     `json:"-"`
- 	HTTP3Options            QUICOptions                      `json:"-"`
+ 	HTTPClientTransportOptions
 +
 +	WARP       *MASQUEWARPOptions `json:"warp,omitempty"`        // ut: masque_ut.go
 +	QUICParams *QUICParamsOptions `json:"quic_params,omitempty"` // ut: quic_params_ut.go
@@ -13,7 +13,7 @@ index af9624e..b6f111e 100644
  
  type MASQUEClientEndpointOptions _MASQUEClientEndpointOptions
 diff --git a/protocol/masque/client.go b/protocol/masque/client.go
-index 5639019..a6e59a8 100644
+index 932dbcb..78ae380 100644
 --- a/protocol/masque/client.go
 +++ b/protocol/masque/client.go
 @@ -77,6 +77,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
@@ -27,30 +27,30 @@ index 5639019..a6e59a8 100644
  	if http2Options.KeepAlivePeriod == 0 {
  		http2Options.KeepAlivePeriod = badoption.Duration(defaultKeepAlivePeriod)
  	}
-@@ -116,6 +120,8 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
- 		DisableVersionFallback: options.DisableVersionFallback,
- 		HTTP2Options:           http2Options,
- 		HTTP3Options:           options.HTTP3Options,
+@@ -117,6 +121,8 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
+ 		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
+ 		HTTP2Options:               http2Options,
+ 		HTTP3Options:               options.HTTP3Options,
 +
 +		HTTP3UT: ut.http3, // ut
  	})
  	if err != nil {
  		return nil, err
 diff --git a/transport/http/client.go b/transport/http/client.go
-index 4406e41..a60c059 100644
+index 88868cd..e8e679a 100644
 --- a/transport/http/client.go
 +++ b/transport/http/client.go
 @@ -49,6 +49,8 @@ type ClientOptions struct {
- 	DisableVersionFallback bool
- 	HTTP2Options           option.HTTP2Options
- 	HTTP3Options           option.QUICOptions
+ 	ConnectionRotationInterval time.Duration
+ 	HTTP2Options               option.HTTP2Options
+ 	HTTP3Options               option.QUICOptions
 +
 +	HTTP3UT HTTP3UTOptions // ut: see client_ut.go
  }
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index a161179..6b68879 100644
+index fcbba13..6f45aa3 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
 @@ -26,6 +26,7 @@ import (
@@ -61,23 +61,24 @@ index a161179..6b68879 100644
  }
  
  type http3ClientImpl struct {
-@@ -42,11 +43,15 @@ type http3ClientImpl struct {
- 	access        sync.Mutex
- 	conn          *http3Conn
- 	dial          *dialOffer
+@@ -44,12 +45,16 @@ type http3ClientImpl struct {
+ 	conn             *http3Conn
+ 	draining         map[*http3Conn]struct{}
+ 	dial             *dialOffer
 +
 +	ut HTTP3UTOptions // ut: see client_ut.go, set by newHTTP3ClientUT
  }
  
  type http3Conn struct {
  	*http3.ClientConn
- 	streams int
+ 	streams  int
+ 	rotateAt time.Time
 +
 +	quicConn *quic.Conn // ut: the QUIC connection under ClientConn
  }
  
  func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
-@@ -116,7 +121,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -122,7 +127,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	var quicConn *quic.Conn
  	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
  	if err == nil {
@@ -86,15 +87,15 @@ index a161179..6b68879 100644
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -145,6 +150,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
- 		return nil, net.ErrClosed
+@@ -154,6 +159,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+ 	if c.rotationInterval > 0 {
+ 		c.conn.rotateAt = time.Now().Add(c.rotationInterval)
  	}
- 	c.conn = &http3Conn{ClientConn: c.transport.NewClientConn(quicConn), streams: 1}
 +	c.conn.quicConn = quicConn // ut
  	return c.conn, nil
  }
  
-@@ -172,6 +178,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -197,6 +203,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  				if !conn.Settings().EnableExtendedConnect {
  					err = errHTTP3ExtendedConnectUnsupported
  				}
@@ -104,7 +105,7 @@ index a161179..6b68879 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -292,11 +301,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
+@@ -317,11 +326,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}

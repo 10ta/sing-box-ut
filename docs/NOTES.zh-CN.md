@@ -360,3 +360,11 @@
 - **APK**：安卓客户端改用 sing-ffi 绑定（`newHTTPClient()`、`use { }`、`getContent()`、`goClose()`），我们替换的 `GitHubUpdateChecker.kt` 仍调用 gomobile 的 `Libbox.*`，Kotlin 编译失败。照上游写法移植；`android-update.sh` 检查上游文件仍有这些 import，下次 API 再变会在脚本里报出来。
 - beta.3 的三个客户端提交记入 `.ref`（安卓 `2c9cb24`、桌面 `b160a35`、Windows `e4c41fa`）。
 - 未验证：tsc / eslint / vitest、Kotlin 编译（推送后的构建，`-ut.2`），然后在浏览器里看分组页。
+
+## 2026-12-19：sing-box v1.15.0-beta.4（issue #11）
+
+- `0004` 四个文件全部冲突，原因相同：上游给 HTTP/2、HTTP/3 客户端加了 `connection_rotation_interval`（masque 选项改为嵌入 `HTTPClientTransportOptions`，`HTTP2Options`/`HTTP3Options` 搬进去），gofmt 重新对齐了我们插入块前面的字段；`newHTTP3Client` 在我们记录 `quicConn` 的同一处设置 `rotateAt`。处理：保留上游的行，我们的块接在后面。
+- “上游有就用上游”检查：beta.4 新增连接轮换、WireGuard/Tailscale 嗅探、`resolve` 的 `route_only`、naive 接收窗口统一，都不与 ut 功能重叠。naive 出站的 `connection_rotation_interval` 默认 30m（安卓 10m），配置里如需关闭再说。
+- `patches/BASE` 移到 beta.4；客户端提交记入 `.ref`（安卓 `b8e2901`、桌面 `7d53b8a`，仪表盘仍是 `3cc290c`，Windows `ed7b52c`）。
+- 已查：八个补丁在全新 beta.4 树上全部应用、gofmt、overlay 用到的签名与字段仍在、`android-update.sh`。`[skip ci]` 推送，候选由下一次 update 构建。
+
