@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -119,6 +120,23 @@ func newTestLogger(t *testing.T) *testLogger {
 	return l
 }
 
+// has reports whether a line contains prefix and one of the alternatives.
+func (l *testLogger) has(prefix string, alternatives ...string) bool {
+	l.access.Lock()
+	defer l.access.Unlock()
+	for _, line := range l.lines {
+		if !strings.Contains(line, prefix) {
+			continue
+		}
+		for _, alternative := range alternatives {
+			if strings.Contains(line, alternative) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (l *testLogger) add(level string, args ...any) {
 	l.access.Lock()
 	l.lines = append(l.lines, level+" "+fmt.Sprint(args...))
@@ -190,10 +208,11 @@ func TestPathSelectionSwitches(t *testing.T) {
 				}
 				return 5 * time.Millisecond
 			})
+			logger := newTestLogger(t)
 			client, err := NewClient(ClientOptions{
 				Context:       ctx,
 				Dialer:        N.SystemDialer,
-				Logger:        newTestLogger(t),
+				Logger:        logger,
 				ServerAddress: relay,
 				GeckoPassword: gecko,
 				Password:      testPassword,
@@ -252,6 +271,10 @@ func TestPathSelectionSwitches(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			if n := switches.Load(); n > 2 {
 				t.Fatalf("%d switches between equal fast routes", n)
+			}
+			// the rounds after a switch log the new sender's state
+			if !logger.has("after switch +", "sender startup", "sender probe_bw", "sender drain") {
+				t.Fatal("no trace of the new sender after the switch")
 			}
 		})
 	}

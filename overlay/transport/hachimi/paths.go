@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/sagernet/quic-go"
+	quicCongestion "github.com/sagernet/quic-go/congestion"
 	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -53,6 +54,7 @@ const (
 	pathMaxRedraws      = 64 // retired sockets stay parked until the connection ends
 	pathProbeBytes      = 1500
 	pathSummaryEvery    = time.Minute
+	pathTraceFor        = 20 * time.Second
 )
 
 type PathSelectionOptions struct {
@@ -333,6 +335,14 @@ type pathSelector struct {
 	switches                     int
 	nextLabel                    int
 	summaryAt                    time.Time
+
+	// After a switch: the new sender and connection counters, logged each
+	// round until traceUntil (a 56 s upload stall right after a switch,
+	// D, 2026-12-20, left no trace in the logs).
+	sender     quicCongestion.CongestionControlEx
+	traceUntil time.Time
+	traceAt    time.Time
+	traceStats quic.ConnectionStats
 }
 
 func (c *Client) startPathSelection(quicConn *quic.Conn) {
@@ -433,6 +443,9 @@ func (s *pathSelector) addCandidate() error {
 
 func (s *pathSelector) round(now time.Time) {
 	stats := s.quicConn.ConnectionStats()
+	if now.Before(s.traceUntil) {
+		s.trace(now, stats)
+	}
 	received := stats.BytesReceived - s.lastRecv
 	sent := saturatingSub(stats.PacketsSent, s.lastSent)
 	lost := saturatingSub(stats.PacketsLost, s.lastLost)
@@ -475,6 +488,26 @@ func (s *pathSelector) round(now time.Time) {
 	} else {
 		s.logf(true, "%s", s.describe())
 	}
+}
+
+// trace logs, for pathTraceFor after a switch, what the connection did since
+// the last line and the new sender's state.
+func (s *pathSelector) trace(now time.Time, stats quic.ConnectionStats) {
+	last := s.traceStats
+	s.traceStats = stats
+	line := fmt.Sprintf("after switch +%v: sent %d packets, received %d, lost %d; rtt latest %v smoothed %v; cwnd %d KiB",
+		now.Sub(s.traceAt).Round(100*time.Millisecond),
+		saturatingSub(stats.PacketsSent, last.PacketsSent), saturatingSub(stats.PacketsReceived, last.PacketsReceived),
+		saturatingSub(stats.PacketsLost, last.PacketsLost),
+		stats.LatestRTT.Round(time.Millisecond), stats.SmoothedRTT.Round(time.Millisecond), stats.CongestionWindow/1024)
+	if s.sender != nil {
+		if state, ok := congestion.StateOf(s.sender); ok {
+			line += "; sender " + state.String()
+		} else {
+			line += "; sender has no state yet"
+		}
+	}
+	s.logf(false, "%s", line)
 }
 
 func (s *pathSelector) probe() {
@@ -557,7 +590,11 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	next.socket.active.Store(true)
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
-	s.quicConn.SetCongestionControl(congestion.NewSender(s.quicConn.InitialPacketSize(), s.client.congestion))
+	s.sender = congestion.NewSender(s.quicConn.InitialPacketSize(), s.client.congestion)
+	s.quicConn.SetCongestionControl(s.sender)
+	s.traceAt = time.Now()
+	s.traceUntil = s.traceAt.Add(pathTraceFor)
+	s.traceStats = s.quicConn.ConnectionStats()
 	s.logf(false, "switched to %s: %v → %v, loss %.1f%% → %.1f%%",
 		next, currentRTT.Round(time.Millisecond), next.samples.median().Round(time.Millisecond),
 		currentLoss*100, next.samples.loss()*100)

@@ -29,6 +29,7 @@ package congestion
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/quic-go/congestion"
@@ -191,6 +192,14 @@ type hachimiState struct {
 	// Off in a plain BbrSender (the baseline of the simulation test): every
 	// hook then leaves BBR's behaviour unchanged.
 	enabled bool
+
+	// Snapshot for logs, see state.go.
+	state          atomic.Pointer[State]
+	statePublished monotime.Time
+	sentPackets    uint64
+	ackedPackets   uint64
+	lostPackets    uint64
+
 	limiter *RateLimiter
 	share   *limiterShare // this connection's part of limiter
 	p       params
@@ -255,6 +264,8 @@ func (b *bbrSender) currentPhaseUT() sendPhase {
 // onPacketSentUT tags the packet with its pacing phase and charges the
 // shared rate limiter.
 func (b *bbrSender) onPacketSentUT(sentTime monotime.Time, packetNumber congestion.PacketNumber, bytes congestion.ByteCount) {
+	b.h.sentPackets++
+	defer b.publishStateUT(sentTime)
 	*b.h.phaseSlot(packetNumber) = b.currentPhaseUT()
 	if b.h.limiter != nil {
 		b.h.limiter.consume(b.h.share, sentTime, uint64(bytes)+wireOverhead)
@@ -332,6 +343,9 @@ func (b *bbrSender) ackHeightUT() congestion.ByteCount {
 // onCongestionEventUT runs after the sampler and the round counter were
 // updated, before the gain cycle, pacing rate and window are.
 func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bool, sampleRtt time.Duration, appLimited bool, ackedPackets []congestion.AckedPacketInfo, lostPackets []congestion.LostPacketInfo) {
+	b.h.ackedPackets += uint64(len(ackedPackets))
+	b.h.lostPackets += uint64(len(lostPackets))
+	defer b.publishStateUT(eventTime)
 	if !b.h.enabled {
 		return
 	}
