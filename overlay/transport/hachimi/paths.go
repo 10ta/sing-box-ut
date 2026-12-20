@@ -44,8 +44,6 @@ const (
 	pathStreak          = 3  // consecutive evaluations a candidate must win
 	pathSettleRounds    = 3  // rounds after a switch without evaluation
 	pathRTTShare        = 0.15
-	pathLossSlack       = 0.02
-	pathLossSE          = 1.5
 	pathIdleAfter       = 30 * time.Second
 	pathProbeTimeoutMin = 300 * time.Millisecond
 	pathProbeTimeoutMax = 2 * time.Second
@@ -271,15 +269,18 @@ func (w *pathSamples) loss() float64 {
 	return float64(len(w.rtt)-w.answered()) / float64(len(w.rtt))
 }
 
-// lossLow is the loss rate minus pathLossSE standard errors: a candidate is
-// held back for loss only when the samples show it, not for one unlucky probe.
-func (w *pathSamples) lossLow() float64 {
-	n := float64(len(w.rtt))
-	if n == 0 {
-		return 0
-	}
-	p := w.loss()
-	return max(0, p-pathLossSE*math.Sqrt(p*(1-p)/n))
+// pathWins tells whether a candidate beats the current path: its median RTT,
+// plus 10 ms per % of loss above the current path's, must be lower than the
+// current median by max(15 %, margin). Loss can only hold a candidate back:
+// the current path's loss is measured on real traffic, which under a
+// saturating upload includes congestion loss that idle probes never see, so
+// it must not make a candidate look better. (It was a lower confidence bound
+// on the candidate's loss before, which let 2 losses in 12 probes, 16.7 %,
+// pass against 0.2 %: 2026-12-20, A.)
+func pathWins(median time.Duration, loss float64, currentRTT time.Duration, currentLoss float64, margin time.Duration) (bool, time.Duration) {
+	need := max(time.Duration(float64(currentRTT)*pathRTTShare), margin)
+	effective := median + time.Duration(max(0, loss-currentLoss)*float64(time.Second))
+	return effective <= currentRTT-need, effective
 }
 
 func (w *pathSamples) probeTimeout() time.Duration {
@@ -525,21 +526,21 @@ func (s *pathSelector) evaluate() {
 	}
 	currentRTT := s.curSamples.median()
 	currentLoss := s.currentLoss()
-	need := max(time.Duration(float64(currentRTT)*pathRTTShare), s.options.Margin)
 	var best *pathCandidate
+	var bestEffective time.Duration
 	for _, candidate := range s.candidates {
 		if candidate.socket.retired.Load() || candidate.samples.answered() < pathMinSamples || !candidate.lastOK {
 			candidate.streak = 0
 			continue
 		}
-		median := candidate.samples.median()
-		if median <= currentRTT-need && candidate.samples.lossLow() <= currentLoss+pathLossSlack {
+		wins, effective := pathWins(candidate.samples.median(), candidate.samples.loss(), currentRTT, currentLoss, s.options.Margin)
+		if wins {
 			candidate.streak++
 		} else {
 			candidate.streak = 0
 		}
-		if candidate.streak >= pathStreak && (best == nil || median < best.samples.median()) {
-			best = candidate
+		if candidate.streak >= pathStreak && (best == nil || effective < bestEffective) {
+			best, bestEffective = candidate, effective
 		}
 	}
 	if best != nil {

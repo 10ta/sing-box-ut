@@ -317,9 +317,6 @@ func TestPathSamples(t *testing.T) {
 	if got := samples.loss(); got != 0.2 {
 		t.Fatalf("loss %v", got)
 	}
-	if low := samples.lossLow(); low <= 0 || low >= 0.2 {
-		t.Fatalf("loss lower bound %v", low)
-	}
 	if median := samples.median(); median < 210*time.Millisecond || median > 220*time.Millisecond {
 		t.Fatalf("median %v", median)
 	}
@@ -333,8 +330,35 @@ func TestPathSamples(t *testing.T) {
 	if samples.probeTimeout() != pathProbeTimeoutMin {
 		t.Fatal("timeout floor")
 	}
-	if samples.lossLow() != 0 {
+	if samples.loss() != 0 {
 		t.Fatal("no loss")
+	}
+}
+
+func TestPathWins(t *testing.T) {
+	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	for _, c := range []struct {
+		name        string
+		median      time.Duration
+		loss        float64
+		currentRTT  time.Duration
+		currentLoss float64
+		margin      time.Duration
+		want        bool
+	}{
+		// the switches seen on A on 2026-12-20
+		{"faster but 16.7 % loss", ms(151), 2.0 / 12, ms(188), 0.002, ms(20), false},
+		{"much faster, 9.1 % loss", ms(106), 1.0 / 11, ms(231), 0.003, ms(20), true},
+		{"faster, no loss", ms(55), 0, ms(84), 0, ms(20), true},
+		// the current path's own loss never helps a candidate
+		{"current lossy under load, small gain", ms(160), 0, ms(180), 0.05, ms(20), false},
+		{"same loss, 15 % faster", ms(170), 0.05, ms(200), 0.05, ms(20), true},
+		{"within 15 %", ms(175), 0, ms(200), 0, ms(20), false},
+		{"margin above 15 %", ms(60), 0, ms(84), 0, ms(30), false},
+	} {
+		if got, _ := pathWins(c.median, c.loss, c.currentRTT, c.currentLoss, c.margin); got != c.want {
+			t.Errorf("%s: wins %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
