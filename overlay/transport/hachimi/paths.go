@@ -369,10 +369,11 @@ func (s *pathSelector) addCandidate() error {
 	transport := &quic.Transport{
 		Conn:        socket,
 		PacketCodec: s.client.packetCodec(),
-	}
-	if s.client.quicConfig.ChromeParrot {
-		// the same (empty) source connection IDs as the handshake transport
-		transport.ConnectionIDGenerator = quic.ZeroLengthConnectionIDGenerator{}
+		// The handshake transport is single-use, and quic-go gives a
+		// single-use dialer empty source connection IDs (the Chrome parrot
+		// too). A candidate must parse short headers the same way, or it
+		// drops every PATH_RESPONSE.
+		ConnectionIDGenerator: quic.ZeroLengthConnectionIDGenerator{},
 	}
 	path, err := s.quicConn.AddPath(transport)
 	if err != nil {

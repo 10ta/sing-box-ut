@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -95,6 +95,44 @@ func (r *routeRelay) back(route *relayRoute, client *net.UDPAddr) {
 	}
 }
 
+// testLogger keeps the client's log lines and prints the first and last
+// ones if the test fails.
+type testLogger struct {
+	access sync.Mutex
+	lines  []string
+}
+
+func newTestLogger(t *testing.T) *testLogger {
+	l := &testLogger{}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		l.access.Lock()
+		defer l.access.Unlock()
+		for i, line := range l.lines {
+			if i < 15 || i >= len(l.lines)-15 {
+				t.Log(line)
+			}
+		}
+	})
+	return l
+}
+
+func (l *testLogger) add(level string, args ...any) {
+	l.access.Lock()
+	l.lines = append(l.lines, level+" "+fmt.Sprint(args...))
+	l.access.Unlock()
+}
+
+func (l *testLogger) Trace(args ...any) { l.add("trace", args...) }
+func (l *testLogger) Debug(args ...any) { l.add("debug", args...) }
+func (l *testLogger) Info(args ...any)  { l.add("info", args...) }
+func (l *testLogger) Warn(args ...any)  { l.add("warn", args...) }
+func (l *testLogger) Error(args ...any) { l.add("error", args...) }
+func (l *testLogger) Fatal(args ...any) { l.add("fatal", args...) }
+func (l *testLogger) Panic(args ...any) { l.add("panic", args...) }
+
 // echoOnce writes size random bytes on conn and reads them back.
 func echoOnce(t *testing.T, conn net.Conn, size int) time.Duration {
 	t.Helper()
@@ -155,7 +193,7 @@ func TestPathSelectionSwitches(t *testing.T) {
 			client, err := NewClient(ClientOptions{
 				Context:       ctx,
 				Dialer:        N.SystemDialer,
-				Logger:        log.NewNOPFactory().Logger(),
+				Logger:        newTestLogger(t),
 				ServerAddress: relay,
 				GeckoPassword: gecko,
 				Password:      testPassword,
