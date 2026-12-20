@@ -296,6 +296,12 @@ func (s *simulator) ack(e *simEvent) {
 func (s *simulator) tick() {
 	for index, f := range s.flows {
 		timeout := max(3*f.rtt.smoothed, 100*time.Millisecond)
+		if f.rtt.smoothed == 0 {
+			// No sample yet: a timeout under the path's RTT would declare
+			// every packet lost before its ACK, and ACKs of lost packets
+			// never give a sample (quic-go starts from 3 × 333 ms).
+			timeout = time.Second
+		}
 		priorInFlight := f.inFlight
 		var lost []congestion.LostPacketInfo
 		for len(f.order) > 0 {
