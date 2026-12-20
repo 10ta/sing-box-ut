@@ -40,6 +40,34 @@ Client (`outbounds`):
   "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko only; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
+  // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
+  "tls": { "enabled": true, "server_name": "example.com" }
+}
+```
+
+## Path selection
+
+The route from a client to the same server port can depend on the client's source port alone: on one deployment a new connection landed on about 110 ms or about 230 ms at random. With `path_selection` the client keeps a few candidate sockets (new source ports) next to the connection, measures each with QUIC path probes and migrates the connection to one that is clearly faster. Streams and UDP sessions stay open: it is the same QUIC connection on another path. The server needs no change; hachimi and hysteria2 servers answer the probes and follow the client.
+
+- Measuring: while the connection carries traffic, one probe per candidate every `probe_interval` (about 1.2 KB each way); after 30 s without traffic it stops until traffic returns. The last 20 probes of each candidate count: median RTT, and an unanswered probe (within twice the median, at least 300 ms) as loss. The current path is measured from the connection's own RTT and loss.
+- Switching: a candidate whose median RTT beats the current path by 15 % and at least `margin`, with no clearly higher loss, in 3 evaluations in a row (one per round). After a switch the client starts a fresh congestion controller; the old path stays a candidate.
+- Re-drawing: a candidate clearly worse than the best path after 20 probes is replaced by a new source port, at most every 10 s, doubling up to 5 min, reset by a switch.
+- Logged at info: each switch, and a summary every minute while active; every round at debug.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | turn it on |
+| `candidates` | `3` | candidate sockets, 1–3; 1 with the Chrome parrot (unless `disable_chrome_parrot`), as it leaves the server one spare connection ID |
+| `probe_interval` | `1s` | time between probes of each candidate (100ms–1m) |
+| `margin` | `20ms` | least RTT gain before a switch (0–1s) |
+
+Not with `server_ports` (port hopping), and client only.
+
+```json
+{
+  "type": "hachimi",
+  "password": "<PASSWORD>",
+  "path_selection": { "enabled": true, "candidates": 3, "probe_interval": "1s", "margin": "20ms" },
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
@@ -72,4 +100,4 @@ Client (`outbounds`):
 }
 ```
 
-Next: repairing tail losses with forward error correction (changes the wire format), then choosing among several server ports by measurement, in place of `ut_reroute`.
+Next: the same path selection for hysteria2 outbounds, in place of `ut_reroute`; then repairing tail losses with forward error correction (changes the wire format).

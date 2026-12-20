@@ -45,6 +45,8 @@ type ClientOptions struct {
 	ChromeParrot       bool
 	// hachimi: the congestion controller of every connection this client opens.
 	Congestion congestion.Options
+	// hachimi: measured path selection (paths.go); off unless Enabled.
+	PathSelection PathSelectionOptions
 }
 
 type Client struct {
@@ -63,6 +65,8 @@ type Client struct {
 	quicConfig         *quic.Config
 	udpDisabled        bool
 	congestion         congestion.Options
+	pathSelection      PathSelectionOptions
+	onPathSwitch       func() // tests
 
 	connAccess sync.Mutex
 	conn       *clientQUICConnection
@@ -97,6 +101,12 @@ func NewClient(options ClientOptions) (*Client, error) {
 			return nil, E.New("gecko: invalid packet size range")
 		}
 	}
+	if err := options.PathSelection.normalize(options.ChromeParrot); err != nil {
+		return nil, err
+	}
+	if options.PathSelection.Enabled && len(options.ServerPorts) > 0 {
+		return nil, E.New("path_selection and server_ports (port hopping) cannot be used together")
+	}
 	var serverPorts []uint16
 	if len(options.ServerPorts) > 0 {
 		var err error
@@ -121,6 +131,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		quicConfig:         quicConfig,
 		udpDisabled:        options.UDPDisabled,
 		congestion:         options.Congestion,
+		pathSelection:      options.PathSelection,
 	}, nil
 }
 
@@ -313,6 +324,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		<-quicConn.Context().Done()
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
+	c.startPathSelection(quicConn)
 	return conn, nil
 }
 

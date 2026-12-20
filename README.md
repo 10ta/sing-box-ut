@@ -173,7 +173,7 @@ Each package reports `ok`. For a full check without a release, push a branch and
 
 - No Vision flow for now. XHTTP is client only (sing-box-lx has no server).
 - WARP: HTTP/3 only; tested against a local stand-in for Cloudflare's edge, not Cloudflare itself. Cloudflare can tell third-party MASQUE clients from its own ([XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)).
-- hachimi: checked by a network simulation and loopback tests, not yet on a real server. Next: forward error correction for tail losses (a new wire format), then measured choice among several server ports in place of `ut_reroute`.
+- hachimi: checked by a network simulation, loopback tests and one server in the field; `path_selection` (measured choice among source ports) only on loopback so far. Next: the same path selection for hysteria2 in place of `ut_reroute`, then forward error correction for tail losses (a new wire format).
 - Quality groups and `ut_reroute` are checked by unit tests; SFW does not show quality results. The dashboard changes are checked by lint, type check and unit tests, not in a browser.
 - Not tested: a CDN in front of XHTTP, REALITY on the download endpoint, the Windows builds, the macOS package on a real Mac. The naive outbound needs `libcronet` next to the binary (macOS: 13 or later).
 

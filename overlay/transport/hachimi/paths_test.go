@@ -1,0 +1,301 @@
+package hachimi
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"io"
+	"net"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/log"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+)
+
+// routeRelay stands in for routes that depend on the client's source port:
+// every client address gets its own upstream socket to the server (so the
+// server sees a new address, as behind a NAT) and the one-way delay that
+// delay(index) gives the index-th client address seen.
+type routeRelay struct {
+	listener *net.UDPConn
+	server   *net.UDPAddr
+	delay    func(index int) time.Duration
+
+	access sync.Mutex
+	routes map[string]*relayRoute
+}
+
+type relayRoute struct {
+	upstream *net.UDPConn
+	delay    time.Duration
+}
+
+func startRouteRelay(t *testing.T, server M.Socksaddr, delay func(index int) time.Duration) M.Socksaddr {
+	t.Helper()
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := &routeRelay{
+		listener: listener,
+		server:   server.UDPAddr(),
+		delay:    delay,
+		routes:   make(map[string]*relayRoute),
+	}
+	t.Cleanup(func() {
+		listener.Close()
+		relay.access.Lock()
+		for _, route := range relay.routes {
+			route.upstream.Close()
+		}
+		relay.access.Unlock()
+	})
+	go relay.loop()
+	return M.SocksaddrFromNet(listener.LocalAddr())
+}
+
+func (r *routeRelay) loop() {
+	buffer := make([]byte, 65535)
+	for {
+		n, client, err := r.listener.ReadFromUDP(buffer)
+		if err != nil {
+			return
+		}
+		r.access.Lock()
+		route, loaded := r.routes[client.String()]
+		if !loaded {
+			upstream, err := net.DialUDP("udp", nil, r.server)
+			if err != nil {
+				r.access.Unlock()
+				return
+			}
+			route = &relayRoute{upstream: upstream, delay: r.delay(len(r.routes))}
+			r.routes[client.String()] = route
+			go r.back(route, client)
+		}
+		r.access.Unlock()
+		packet := append([]byte(nil), buffer[:n]...)
+		time.AfterFunc(route.delay, func() { _, _ = route.upstream.Write(packet) })
+	}
+}
+
+func (r *routeRelay) back(route *relayRoute, client *net.UDPAddr) {
+	buffer := make([]byte, 65535)
+	for {
+		n, err := route.upstream.Read(buffer)
+		if err != nil {
+			return
+		}
+		packet := append([]byte(nil), buffer[:n]...)
+		time.AfterFunc(route.delay, func() { _, _ = r.listener.WriteToUDP(packet, client) })
+	}
+}
+
+// echoOnce writes size random bytes on conn and reads them back.
+func echoOnce(t *testing.T, conn net.Conn, size int) time.Duration {
+	t.Helper()
+	payload := make([]byte, size)
+	_, _ = rand.Read(payload)
+	start := time.Now()
+	if _, err := conn.Write(payload); err != nil {
+		t.Fatal("write: ", err)
+	}
+	echoed := make([]byte, size)
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadFull(conn, echoed); err != nil {
+		t.Fatal("read echo: ", err)
+	}
+	if !bytes.Equal(payload, echoed) {
+		t.Fatal("TCP echo differs")
+	}
+	return time.Since(start)
+}
+
+func udpEchoOnce(t *testing.T, packetConn net.PacketConn) {
+	t.Helper()
+	destination := M.ParseSocksaddr("1.2.3.4:53")
+	buffer := make([]byte, 2048)
+	for range 5 {
+		if _, err := packetConn.WriteTo([]byte("ping"), destination); err != nil {
+			t.Fatal(err)
+		}
+		packetConn.SetReadDeadline(time.Now().Add(time.Second))
+		n, _, err := packetConn.ReadFrom(buffer)
+		if err == nil && string(buffer[:n]) == "ping" {
+			return
+		}
+	}
+	t.Fatal("no UDP echo")
+}
+
+// The handshake goes over the slow route (60 ms each way); the candidates
+// get fast ones (5 ms). The client must move the connection over, keep the
+// TCP stream and UDP session opened before the switch, and the server must
+// follow (the echo then takes the fast route's round trip).
+func TestPathSelectionSwitches(t *testing.T) {
+	for _, gecko := range []string{"", "gecko-password"} {
+		name := "plain"
+		if gecko != "" {
+			name = "gecko"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			server := startService(t, ctx, gecko)
+			relay := startRouteRelay(t, server, func(index int) time.Duration {
+				if index == 0 {
+					return 60 * time.Millisecond
+				}
+				return 5 * time.Millisecond
+			})
+			client, err := NewClient(ClientOptions{
+				Context:       ctx,
+				Dialer:        N.SystemDialer,
+				Logger:        log.NewNOPFactory().Logger(),
+				ServerAddress: relay,
+				GeckoPassword: gecko,
+				Password:      testPassword,
+				TLSConfig:     clientTLS(t, ctx),
+				PathSelection: PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.CloseWithError(io.EOF)
+			var switches atomic.Int32
+			switched := make(chan struct{}, 1)
+			client.onPathSwitch = func() {
+				switches.Add(1)
+				select {
+				case switched <- struct{}{}:
+				default:
+				}
+			}
+
+			conn, err := client.DialConn(ctx, M.ParseSocksaddr("echo.test:80"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if rtt := echoOnce(t, conn, 1024); rtt < 100*time.Millisecond {
+				t.Fatalf("echo before the switch took %v, want the slow route (≥ 120 ms)", rtt)
+			}
+			packetConn, err := client.ListenPacket(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer packetConn.Close()
+			udpEchoOnce(t, packetConn)
+
+			select {
+			case <-switched:
+			case <-time.After(20 * time.Second):
+				t.Fatal("no path switch")
+			}
+			// let the server follow: its address changes on the next packet
+			echoOnce(t, conn, 1024)
+			var best time.Duration
+			for range 5 {
+				rtt := echoOnce(t, conn, 1024)
+				if best == 0 || rtt < best {
+					best = rtt
+				}
+			}
+			if best > 60*time.Millisecond {
+				t.Fatalf("echo after the switch took %v, want the fast route (~10 ms)", best)
+			}
+			echoOnce(t, conn, 1<<20)
+			udpEchoOnce(t, packetConn)
+			// once on the best route there is nothing better to move to
+			time.Sleep(2 * time.Second)
+			if n := switches.Load(); n > 2 {
+				t.Fatalf("%d switches between equal fast routes", n)
+			}
+		})
+	}
+}
+
+func TestPathSelectionOptions(t *testing.T) {
+	options := PathSelectionOptions{Enabled: true}
+	if err := options.normalize(false); err != nil {
+		t.Fatal(err)
+	}
+	if options.Candidates != 3 || options.ProbeInterval != time.Second || options.Margin != 20*time.Millisecond {
+		t.Fatalf("defaults %+v", options)
+	}
+	options = PathSelectionOptions{Enabled: true}
+	if err := options.normalize(true); err != nil || options.Candidates != 1 {
+		t.Fatalf("parrot default: %+v %v", options, err)
+	}
+	for _, bad := range []PathSelectionOptions{
+		{Enabled: true, Candidates: 4},
+		{Enabled: true, Candidates: -1},
+		{Enabled: true, ProbeInterval: 10 * time.Millisecond},
+		{Enabled: true, Margin: -time.Millisecond},
+	} {
+		if err := bad.normalize(false); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	parrot := PathSelectionOptions{Enabled: true, Candidates: 2}
+	if err := parrot.normalize(true); err == nil {
+		t.Error("2 candidates accepted with the Chrome parrot")
+	}
+	off := PathSelectionOptions{Candidates: 99}
+	if err := off.normalize(false); err != nil {
+		t.Error("disabled options checked: ", err)
+	}
+	_, err := NewClient(ClientOptions{
+		ServerAddress: M.ParseSocksaddr("127.0.0.1:1"),
+		ServerPorts:   []string{"1000:1010"},
+		TLSConfig:     clientTLS(t, context.Background()),
+		PathSelection: PathSelectionOptions{Enabled: true},
+	})
+	if err == nil {
+		t.Error("path selection accepted with port hopping")
+	}
+}
+
+func TestPathSamples(t *testing.T) {
+	var samples pathSamples
+	if samples.probeTimeout() != pathProbeTimeout0 {
+		t.Fatal("timeout without samples")
+	}
+	for i := range 25 {
+		rtt := time.Duration(200+i) * time.Millisecond
+		if i%5 == 0 {
+			rtt = 0 // lost
+		}
+		samples.add(rtt)
+	}
+	if len(samples.rtt) != pathWindow {
+		t.Fatalf("window holds %d", len(samples.rtt))
+	}
+	// kept: samples 5..24, of which 5, 10, 15, 20 lost
+	if got := samples.loss(); got != 0.2 {
+		t.Fatalf("loss %v", got)
+	}
+	if low := samples.lossLow(); low <= 0 || low >= 0.2 {
+		t.Fatalf("loss lower bound %v", low)
+	}
+	if median := samples.median(); median < 210*time.Millisecond || median > 220*time.Millisecond {
+		t.Fatalf("median %v", median)
+	}
+	if timeout := samples.probeTimeout(); timeout != 2*samples.median() {
+		t.Fatalf("timeout %v", timeout)
+	}
+	samples.reset()
+	for range 5 {
+		samples.add(time.Millisecond)
+	}
+	if samples.probeTimeout() != pathProbeTimeoutMin {
+		t.Fatal("timeout floor")
+	}
+	if samples.lossLow() != 0 {
+		t.Fatal("no loss")
+	}
+}

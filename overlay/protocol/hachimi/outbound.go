@@ -93,9 +93,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			InitialPacketSize:       options.InitialPacketSize,
 			DisablePathMTUDiscovery: options.DisablePathMTUDiscovery,
 		},
-		UDPDisabled:  !common.Contains(networkList, N.NetworkUDP),
-		ChromeParrot: !options.DisableChromeParrot,
-		Congestion:   congestionSettings,
+		UDPDisabled:   !common.Contains(networkList, N.NetworkUDP),
+		ChromeParrot:  !options.DisableChromeParrot,
+		Congestion:    congestionSettings,
+		PathSelection: pathSelectionOptions(options.PathSelection),
 	})
 	if err != nil {
 		return nil, err
@@ -152,4 +153,16 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return h.client.CloseWithError(os.ErrClosed)
 	})
 	return nil
+}
+
+func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSelectionOptions {
+	if options == nil {
+		return hachimi.PathSelectionOptions{}
+	}
+	return hachimi.PathSelectionOptions{
+		Enabled:       options.Enabled,
+		Candidates:    options.Candidates,
+		ProbeInterval: time.Duration(options.ProbeInterval),
+		Margin:        time.Duration(options.Margin),
+	}
 }

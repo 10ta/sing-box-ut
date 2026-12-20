@@ -42,6 +42,17 @@ type HachimiOutboundOptions struct {
 	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 	DisableChromeParrot    bool                           `json:"disable_chrome_parrot,omitempty"`
+	PathSelection          *HachimiPathSelection          `json:"path_selection,omitempty"`
+}
+
+// HachimiPathSelection keeps candidate sockets (new source ports) open,
+// measures them with QUIC path probes and moves the connection to a clearly
+// faster one. Client only; any hachimi or Hysteria 2 server follows.
+type HachimiPathSelection struct {
+	Enabled       bool               `json:"enabled,omitempty"`
+	Candidates    int                `json:"candidates,omitempty"`
+	ProbeInterval badoption.Duration `json:"probe_interval,omitempty"`
+	Margin        badoption.Duration `json:"margin,omitempty"`
 }
 
 // HachimiExperimentalCongestion overrides the controller's constants for

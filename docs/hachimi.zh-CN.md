@@ -40,6 +40,34 @@
   "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // 只有 gecko；不要混淆就省略
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
+  // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
+  "tls": { "enabled": true, "server_name": "example.com" }
+}
+```
+
+## 实测选路
+
+同一个服务端端口，路由可能只因客户端源端口不同而不同：在一处部署上，每条新连接随机落到约 110 ms 或约 230 ms。开了 `path_selection`，客户端在连接旁边多开几个候选 socket（新源端口），用 QUIC 路径探测逐个测量，把连接迁到明显更快的那条上。流和 UDP 会话不断：还是同一条 QUIC 连接，只是换了路径。服务端不用改，hachimi 和 hysteria2 服务端都会回应探测并跟着客户端走。
+
+- 测量：连接有流量时，每个候选每 `probe_interval` 探测一次（来回各约 1.2 KB）；30 s 没有流量就停，有流量再恢复。每个候选只算最近 20 次探测：RTT 取中位数，没回应的（超过 2 倍中位数，至少 300 ms）算丢包。当前路径用连接自己的 RTT 和丢包。
+- 切换：候选的中位 RTT 比当前路径好 15 % 且至少 `margin`，丢包没有明显更高，并且连续 3 次评估（每轮一次）都成立。切换后客户端换一个新的拥塞控制器；旧路径留作候选。
+- 重抽：一个候选测满 20 次后仍明显不如最好的路径，就换一个新源端口；重抽最多每 10 s 一次，每次翻倍到 5 min，切换后归零。
+- 日志：每次切换和有流量时每分钟一次摘要记在 info 级别；每轮记在 debug。
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `enabled` | `false` | 打开 |
+| `candidates` | `3` | 候选 socket 数，1–3；开着 Chrome 伪装时（没设 `disable_chrome_parrot`）只能 1，因为它只给服务端留一个空闲连接 ID |
+| `probe_interval` | `1s` | 每个候选两次探测的间隔（100ms–1m） |
+| `margin` | `20ms` | 切换至少要省的 RTT（0–1s） |
+
+不能和 `server_ports`（端口跳跃）同用，只用于客户端。
+
+```json
+{
+  "type": "hachimi",
+  "password": "<PASSWORD>",
+  "path_selection": { "enabled": true, "candidates": 3, "probe_interval": "1s", "margin": "20ms" },
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
@@ -72,4 +100,4 @@
 }
 ```
 
-后续：用前向纠错补尾部丢包（会改线上格式），再按实测在多个服务端端口之间选择，取代 `ut_reroute`。
+后续：把同样的实测选路用到 hysteria2 出站，取代 `ut_reroute`；再用前向纠错补尾部丢包（会改线上格式）。

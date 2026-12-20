@@ -173,7 +173,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 
 - 暂不支持 Vision flow。XHTTP 只有客户端（sing-box-lx 没有服务端）。
 - WARP：只有 HTTP/3；只对本地模拟的 Cloudflare 边缘测过，没有对 Cloudflare 本身测过。Cloudflare 能区分第三方 MASQUE 客户端和自家的（[XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)）。
-- hachimi：只有网络模拟和本机回环测试，还没在真实服务器上用过。下一步：用前向纠错补尾部丢包（新的线上格式），然后按实测在多个服务端端口之间选择，取代 `ut_reroute`。
+- hachimi：有网络模拟、本机回环测试和一台服务器的实测；`path_selection`（在多个源端口之间实测选路）目前只在本机回环测过。下一步：把同样的选路用到 hysteria2，取代 `ut_reroute`，再用前向纠错补尾部丢包（新的线上格式）。
 - 质量分组和 `ut_reroute` 只有单元测试；SFW 不显示质量结果。面板改动只过了 lint、类型检查和单元测试，没有在浏览器里看过。
 - 没测过：XHTTP 前面套 CDN、下行端点用 REALITY、Windows 构建、真机上的 macOS 包。naive 出站需要二进制旁边有 `libcronet`（macOS 要 13 及以上）。
 
