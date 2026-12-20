@@ -68,13 +68,22 @@ class GitHubUpdateChecker : Closeable {
                 versionName = release.version,
                 downloadUrl = apkAsset.browserDownloadUrl,
                 releaseUrl = release.htmlUrl,
-                releaseNotes = release.body,
+                releaseNotes = release.body?.let { plainNotes(it) },
                 isPrerelease = release.prerelease,
                 fileSize = apkAsset.size,
             )
         }
         return null
     }
+
+    // The update dialog renders markdown, and our release notes are written
+    // for GitHub: code spans (versions, commits, file names) and the commit
+    // message in a ```text block become grey boxes there that look redacted.
+    // Drop fence lines and backticks; the text stays.
+    private fun plainNotes(body: String): String =
+        body.lineSequence()
+            .filterNot { it.trimStart().startsWith("```") }
+            .joinToString("\n") { it.replace("`", "") }
 
     private fun downloadMetadata(asset: GitHubAsset): VersionMetadata {
         val content = checkNotNull(client.newRequest()).use { request ->

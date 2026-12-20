@@ -4,8 +4,10 @@
 # the client and fills in the repository:
 #   GitHubUpdateChecker.kt     what the settings page, the startup check and
 #                              the background UpdateWorker all call
-#   SystemPackageInstaller.kt  the "package installer" method: hands the
-#                              downloaded APK to the system installer
+#   SystemPackageInstaller.kt  the "package installer" method: checks the
+#                              downloaded APK and hands it to the system installer
+#   ApkInstaller.kt            upstream's, except that the package installer
+#                              method no longer stops the VPN first
 # Fails when an upstream file no longer has the signatures its replacement
 # implements: a change upstream is noticed here rather than as a Kotlin error,
 # or not at all.
@@ -29,6 +31,23 @@ need "$rel" 'import io.nekohasekai.libbox.newHTTPClient'
 need "$rel" 'it.getContent()'
 need "$vendor/SystemPackageInstaller.kt" 'fun install(context: Context, apkFile: File)'
 need "$vendor/SystemPackageInstaller.kt" 'fun canSystemSilentInstall(): Boolean'
+# ApkInstaller.kt is replaced whole: upstream's must still be the one copied
+# (same API, same installers called), or the replacement drops a change.
+inst=app/src/other/java/io/nekohasekai/sfa/vendor/ApkInstaller.kt
+for sig in 'enum class InstallMethod' 'PACKAGE_INSTALLER,' 'SHIZUKU,' 'ROOT,' \
+  'private suspend fun stopServiceIfRunning()' 'fun getConfiguredMethod(): InstallMethod' \
+  'suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod())' \
+  'InstallMethod.SHIZUKU -> ShizukuInstaller.install(apkFile)' 'InstallMethod.ROOT -> RootInstaller.install(apkFile)' \
+  'InstallMethod.PACKAGE_INSTALLER -> SystemPackageInstaller.install(context, apkFile)' \
+  'fun canSystemSilentInstall(): Boolean = SystemPackageInstaller.canSystemSilentInstall()' \
+  'suspend fun canSilentInstall(): Boolean' 'XposedActivation.isActivated(Application.application)' \
+  'InstallMethod.valueOf(Settings.silentInstallMethod)'; do
+  need "$inst" "$sig"
+done
+[ "$(grep -c . "$client/$inst")" -le 70 ] || { echo "android-update: upstream's $inst grew; compare it with android/overlay's copy" >&2; exit 1; }
+# What SystemPackageInstaller uses of upstream's update state.
+need app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt 'val cachedApkFile = mutableStateOf<File?>(null)'
+need app/src/main/java/io/nekohasekai/sfa/database/Settings.kt 'var cachedApkPath by'
 # The replacement installer serves the APK through this FileProvider.
 # shellcheck disable=SC2016 # the literal ${applicationId} of the manifest
 need app/src/main/AndroidManifest.xml 'android:authorities="${applicationId}.cache"'
