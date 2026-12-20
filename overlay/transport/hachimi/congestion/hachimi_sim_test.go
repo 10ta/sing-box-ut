@@ -522,3 +522,46 @@ func TestHachimiKneeCeiling(t *testing.T) {
 		t.Fatal("equal loss in both phases is the path's, not a knee")
 	}
 }
+
+func TestBrakeThreshold(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct {
+		options Options
+		minRtt  time.Duration
+		want    time.Duration
+	}{
+		{Options{}, 20 * ms, 30 * ms},   // floor 10 ms
+		{Options{}, 240 * ms, 264 * ms}, // a tenth
+		{Options{}, 400 * ms, 430 * ms}, // queue_target 30 ms
+		{Options{QueueTarget: 5 * ms}, 240 * ms, 245 * ms},
+		{Options{QueueTarget: 60 * ms}, 400 * ms, 440 * ms},
+		{Options{QueueTarget: 60 * ms, Tuning: Tuning{BrakeQueueShare: 0.2}}, 400 * ms, 460 * ms},
+		{Options{Tuning: Tuning{BrakeQueueMin: 20 * ms}}, 50 * ms, 70 * ms},
+	} {
+		if got := c.options.params().brakeThreshold(c.minRtt); got != c.want {
+			t.Errorf("%+v at min_rtt %v: threshold %v, want %v", c.options, c.minRtt, got, c.want)
+		}
+	}
+}
+
+func TestTuningSwitches(t *testing.T) {
+	b := NewSender(simPacketSize, Options{Tuning: Tuning{DisableKnee: true, CwndGain: 2}}).(*bbrSender)
+	if b.congestionWindowGainConstant != 2 {
+		t.Fatalf("cwnd gain %v, want 2", b.congestionWindowGainConstant)
+	}
+	b.maxBandwidth.Reset(Bandwidth(mbps(20))*BytesPerSecond, 0)
+	b.h.knee[phaseProbe] = phaseCounter{acked: 80, lost: 20}
+	b.h.knee[phaseCruise] = phaseCounter{acked: 990, lost: 10}
+	b.evaluateKneeUT()
+	if b.h.ceiling != 0 {
+		t.Fatal("knee detection is off: no ceiling")
+	}
+	b = NewSender(simPacketSize, Options{Tuning: Tuning{DisableLossCompensation: true}}).(*bbrSender)
+	for pn := congestion.PacketNumber(1); pn <= 100; pn++ {
+		*b.h.phaseSlot(pn) = phaseDrain
+		b.countOutcomeUT(pn, pn%5 == 0)
+	}
+	if b.h.lossRate != 0 {
+		t.Fatalf("loss compensation is off: loss rate %v, want 0", b.h.lossRate)
+	}
+}

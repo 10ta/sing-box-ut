@@ -6,7 +6,7 @@ package congestion
 //  1. ProbeBW keeps at most 1.5 BDP in flight (BBR: 2), and the ACK
 //     aggregation allowance on top is capped at 0.25 BDP.
 //  2. Delay brake: when a cruise round's smallest RTT sample sits above
-//     min_rtt + clamp(min_rtt / 10, 10 ms, 30 ms), the bandwidth estimate
+//     min_rtt + clamp(min_rtt / 10, 10 ms, queue_target = 30 ms), the bandwidth estimate
 //     is overestimated (ACK aggregation, bursts behind a policer): it is
 //     reset to the rate the round actually delivered, the queue is drained,
 //     and probing backs off.
@@ -21,6 +21,9 @@ package congestion
 //     no extra loss lifts the cap.
 //  5. max_rate: one token bucket shared by all connections of an inbound or
 //     outbound, counted in bytes on the wire (+28 per packet for IP and UDP).
+//
+// Options.QueueTarget is the user's trade-off (queue against throughput);
+// Options.Tuning overrides the other constants for field experiments.
 
 import (
 	"math"
@@ -36,6 +39,73 @@ type Options struct {
 	// Limiter is shared by every connection of one inbound or outbound; nil
 	// means no rate cap.
 	Limiter *RateLimiter
+	// QueueTarget is the most queue the delay brake tolerates; 0 = 30 ms.
+	QueueTarget time.Duration
+	Tuning      Tuning
+}
+
+// Tuning overrides the controller's constants, for experiments; a zero field
+// keeps the default. The protocol package checks the ranges.
+type Tuning struct {
+	BrakeQueueShare         float64       // tolerated queue as a share of min_rtt (0.1)
+	BrakeQueueMin           time.Duration // tolerated queue at least (10 ms, at most QueueTarget)
+	BrakeMaxBackoff         int           // probe backoff after a brake, cycles (8)
+	CwndGain                float64       // ProbeBW cwnd gain (1.5)
+	AckHeightMaxBDP         float64       // ACK aggregation allowance, BDP (0.25)
+	LossMaxRate             float64       // cap of the compensated loss rate (0.25)
+	KneeMinExtraLoss        float64       // probe loss over cruise loss that marks a knee (0.05)
+	KneeMaxBackoff          int           // probe backoff after a knee, cycles (64)
+	DisableBrake            bool
+	DisableLossCompensation bool
+	DisableKnee             bool
+}
+
+// params are the resolved settings of one connection.
+type params struct {
+	queueTarget      time.Duration
+	brakeQueueShare  float64
+	brakeQueueMin    time.Duration
+	brakeMaxBackoff  int
+	ackHeightMaxBDP  float64
+	lossMaxRate      float64
+	kneeMinExtraLoss float64
+	kneeMaxBackoff   int
+	brake            bool
+	lossCompensation bool
+	knee             bool
+}
+
+func pick[T int | float64 | time.Duration](value, fallback T) T {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func (o Options) params() params {
+	t := o.Tuning
+	p := params{
+		queueTarget:      pick(o.QueueTarget, defaultQueueTarget),
+		brakeQueueShare:  pick(t.BrakeQueueShare, defaultBrakeQueueShare),
+		brakeQueueMin:    pick(t.BrakeQueueMin, defaultBrakeQueueMin),
+		brakeMaxBackoff:  pick(t.BrakeMaxBackoff, defaultBrakeMaxBackoff),
+		ackHeightMaxBDP:  pick(t.AckHeightMaxBDP, defaultAckHeightMaxBDP),
+		lossMaxRate:      pick(t.LossMaxRate, defaultLossMaxRate),
+		kneeMinExtraLoss: pick(t.KneeMinExtraLoss, defaultKneeMinExtraLoss),
+		kneeMaxBackoff:   pick(t.KneeMaxBackoff, defaultKneeMaxBackoff),
+		brake:            !t.DisableBrake,
+		lossCompensation: !t.DisableLossCompensation,
+		knee:             !t.DisableKnee,
+	}
+	p.brakeQueueMin = min(p.brakeQueueMin, p.queueTarget)
+	return p
+}
+
+// brakeThreshold is the smallest RTT of a cruise round above which the
+// brake acts.
+func (p params) brakeThreshold(minRtt time.Duration) time.Duration {
+	queue := time.Duration(float64(minRtt) * p.brakeQueueShare)
+	return minRtt + min(max(queue, p.brakeQueueMin), p.queueTarget)
 }
 
 // ProfileHachimi is the conservative profile with a lower ProbeBW cwnd gain.
@@ -55,31 +125,36 @@ var ProfileHachimi = Profile{
 
 // NewSender returns the hachimi controller for one QUIC connection.
 func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) congestion.CongestionControlEx {
-	b := NewBbrSenderWithProfile(initialMaxDatagramSize, ProfileHachimi)
+	profile := ProfileHachimi
+	if options.Tuning.CwndGain > 0 {
+		profile.congestionWindowGainConstant = options.Tuning.CwndGain
+	}
+	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
 	b.h.enabled = true
 	b.h.limiter = options.Limiter
+	b.h.p = options.params()
 	return b
 }
 
 const (
 	// The queue the brake tolerates: a tenth of min_rtt, at least 10 ms (ACK
-	// timing noise on short paths), at most 30 ms (a share of min_rtt alone
-	// let a 240 ms path queue 70 ms).
-	brakeQueueShare    = 10
-	brakeQueueMin      = 10 * time.Millisecond
-	brakeQueueMax      = 30 * time.Millisecond
-	brakeMaxBackoff    = 8
-	kneeMaxBackoff     = 64
-	kneeMinExtraLoss   = 0.05
-	kneeMinProbe       = 20
-	kneeMinCruise      = 50
-	lossMinPackets     = 50
-	lossMaxRate        = 0.25
-	ackHeightMaxBDP    = 0.25
-	wireOverhead       = 28 // IPv4 + UDP headers
-	phaseRingSize      = 1 << 14
-	limiterBurstWindow = 5 * time.Millisecond
-	limiterMinBurst    = 10 // packets
+	// timing noise on short paths), at most queue_target (a share of min_rtt
+	// alone let a 240 ms path queue 70 ms).
+	defaultQueueTarget      = 30 * time.Millisecond
+	defaultBrakeQueueShare  = 0.1
+	defaultBrakeQueueMin    = 10 * time.Millisecond
+	defaultBrakeMaxBackoff  = 8
+	defaultKneeMaxBackoff   = 64
+	defaultKneeMinExtraLoss = 0.05
+	defaultLossMaxRate      = 0.25
+	defaultAckHeightMaxBDP  = 0.25
+	kneeMinProbe            = 20
+	kneeMinCruise           = 50
+	lossMinPackets          = 50
+	wireOverhead            = 28 // IPv4 + UDP headers
+	phaseRingSize           = 1 << 14
+	limiterBurstWindow      = 5 * time.Millisecond
+	limiterMinBurst         = 10 // packets
 )
 
 type sendPhase uint8
@@ -113,6 +188,7 @@ type hachimiState struct {
 	// hook then leaves BBR's behaviour unchanged.
 	enabled bool
 	limiter *RateLimiter
+	p       params
 
 	// Phase each sent packet was paced in, by packet number; 0 = unknown.
 	phases [phaseRingSize]sendPhase
@@ -237,7 +313,7 @@ func (b *bbrSender) ackHeightUT() congestion.ByteCount {
 		return height
 	}
 	bdp := bdpFromRttAndBandwidth(b.getMinRtt(), b.bandwidthEstimate())
-	limit := congestion.ByteCount(ackHeightMaxBDP * float64(bdp))
+	limit := congestion.ByteCount(b.h.p.ackHeightMaxBDP * float64(bdp))
 	if bdp > 0 && height > limit {
 		return limit
 	}
@@ -281,7 +357,7 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 	} else {
 		counter.acked++
 	}
-	if phase == phaseDrain {
+	if phase == phaseDrain && b.h.p.lossCompensation {
 		if lost {
 			b.h.loss.lost++
 		} else {
@@ -289,7 +365,7 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 		}
 		if b.h.loss.total() >= lossMinPackets {
 			b.h.lossRate += (b.h.loss.lossRate() - b.h.lossRate) / 4
-			b.h.lossRate = min(b.h.lossRate, lossMaxRate)
+			b.h.lossRate = min(b.h.lossRate, b.h.p.lossMaxRate)
 			if b.h.lossRate < 0.001 {
 				b.h.lossRate = 0
 			}
@@ -306,10 +382,9 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	// The RTT samples of a round belong to packets sent in the round before,
 	// so both must have been free of probing.
 	cruise := b.mode == bbrModeProbeBw && h.roundMaxGain <= 1 && h.prevRoundGain <= 1
-	if cruise && !h.roundStart.IsZero() && !h.roundAppLimited && b.minRtt > 0 && h.roundMinRtt > 0 &&
+	if h.p.brake && cruise && !h.roundStart.IsZero() && !h.roundAppLimited && b.minRtt > 0 && h.roundMinRtt > 0 &&
 		b.roundTripCount > h.lastBrakeRound+2 && delivered >= 4*b.maxDatagramSize && elapsed > 0 {
-		threshold := b.minRtt + min(max(b.minRtt/brakeQueueShare, brakeQueueMin), brakeQueueMax)
-		if h.roundMinRtt > threshold {
+		if h.roundMinRtt > h.p.brakeThreshold(b.minRtt) {
 			b.brakeUT(now, BandwidthFromDelta(delivered, elapsed))
 		}
 	}
@@ -326,7 +401,7 @@ func (b *bbrSender) brakeUT(now monotime.Time, delivered Bandwidth) {
 		b.maxBandwidth.Reset(delivered, b.roundTripCount)
 	}
 	b.h.lastBrakeRound = b.roundTripCount
-	b.h.increaseBackoff(brakeMaxBackoff)
+	b.h.increaseBackoff(b.h.p.brakeMaxBackoff)
 	// Drain the queue now: the 0.75 phase, then cruise.
 	b.cycleCurrentOffset = 1
 	b.lastCycleStart = now
@@ -362,9 +437,12 @@ func (b *bbrSender) evaluateKneeUT() {
 	h.knee[phaseProbe] = phaseCounter{}
 	h.knee[phaseCruise] = phaseCounter{}
 	h.knee[phaseDrain] = phaseCounter{}
+	if !h.p.knee {
+		return
+	}
 	lp, lc := probe.lossRate(), cruise.lossRate()
 	se := math.Sqrt(lp*(1-lp)/float64(probe.total()) + lc*(1-lc)/float64(cruise.total()))
-	if lp-lc > max(kneeMinExtraLoss, 2*se) {
+	if lp-lc > max(h.p.kneeMinExtraLoss, 2*se) {
 		// The probe rate does not fit: cap the estimate at what the cruise
 		// phase delivered (its send rate less its own loss).
 		ceiling := Bandwidth(float64(b.bandwidthEstimate()) * (1 - lc))
@@ -372,7 +450,7 @@ func (b *bbrSender) evaluateKneeUT() {
 			ceiling = minBps * BytesPerSecond
 		}
 		h.ceiling = ceiling
-		h.increaseBackoff(kneeMaxBackoff)
+		h.increaseBackoff(h.p.kneeMaxBackoff)
 		return
 	}
 	if h.ceiling != 0 {

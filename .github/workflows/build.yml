@@ -279,11 +279,30 @@ jobs:
           # The release linker flags: since alpha.14 test binaries that link
           # service/oomkiller need -checklinkname=0 like the release build.
           ldflags=$(cat release/LDFLAGS)
-          go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages || {
-            echo "::warning::tests failed once; running them again"
-            # shellcheck disable=SC2086
-            go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages
+          # Job logs need admin rights through the API, annotations are public:
+          # failures and the hachimi simulation's numbers go there.
+          annotate() { # LEVEL TITLE FILE
+            { grep -E -e '--- FAIL|^FAIL|panic:|_test\.go:[0-9]+:' "$3" || true; } | sed -n 1,120p |
+              sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' | sed "s/^/::$1 title=$2::/"
           }
+          # shellcheck disable=SC2086
+          go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages 2>&1 | tee ../test-1.log || {
+            echo "::warning::tests failed once; running them again"
+            annotate warning "first test run" ../test-1.log
+            # shellcheck disable=SC2086
+            go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages 2>&1 | tee ../test-2.log || {
+              annotate error "tests failed twice" ../test-2.log
+              exit 1
+            }
+          }
+      - name: hachimi simulation numbers
+        if: always() && steps.go.outcome == 'success'
+        working-directory: work
+        run: |
+          go test -count=1 -v -run 'TestHachimiSim' -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" \
+            ./transport/hachimi/congestion/ 2>&1 | tee ../sim.log || true
+          grep -E -e '--- (PASS|FAIL)|hachimi_sim_test\.go:[0-9]+:' ../sim.log |
+            sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' | sed 's/^/::notice title=hachimi simulation::/'
 
   binaries:
     name: ${{ matrix.os }}/${{ matrix.arch }}
