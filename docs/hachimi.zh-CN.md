@@ -61,7 +61,7 @@
 | `probe_interval` | `1s` | 每个候选两次探测的间隔（100ms–1m） |
 | `margin` | `20ms` | 切换至少要省的 RTT（0–1s） |
 
-不能和 `server_ports`（端口跳跃）同用，只用于客户端。
+不能和 `server_ports`（端口跳跃）同用，只用于客户端。开启后连接不用 ECN 和路径 MTU 探测（quic-go 迁移后沿用连接最初的 ECN 设定，而候选 socket 不能打 ECN 标记、不能设 DF），包长保持 `initial_packet_size`（默认 1252；多数线路 1350 可用）。
 
 ```json
 {

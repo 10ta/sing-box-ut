@@ -434,3 +434,4 @@
   3. 握手用的初始路径没有 `quic.Path` 句柄，切走后就不能再探测或切回；之后切走的路径照设计留作候选
   4. 当前路径的 RTT：每轮取一次连接的 latest RTT，20 个的中位数；丢包用连接自己的发包、丢包计数（不只是 hachimi 控制器的丢包率）。路径探测包不进拥塞控制和 RTT 统计（quic-go 自己排除），所以探测不会干扰当前路径
   5. 测试：本机中继按客户端源端口给不同延迟（握手的端口单程 60 ms，其余 5 ms），断言切换、切换前开的 TCP 流和 UDP 会话继续可用、之后回显走快路由
+  6. 第一轮 CI 两个坑：sing-quic 用单次 Transport 拨号，quic-go 给它空的源连接 ID，候选 Transport 默认 4 字节，解析不了 PATH_RESPONSE，全部丢掉；改成候选也用空 ID。之后切换成功，但 quic-go 迁移后沿用握手 socket 定下的 ECN，在候选的普通 socket 上写 ECN 直接 panic；开启选路时握手 socket 也包成普通 socket（不用 ECN），同时关掉 PMTUD（普通 socket 设不了 DF），包长停在 `initial_packet_size`

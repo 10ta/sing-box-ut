@@ -87,6 +87,11 @@ func NewClient(options ClientOptions) (*Client, error) {
 		ChromeParrot:                   options.ChromeParrot,
 	}
 	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
+	if options.PathSelection.Enabled {
+		// hachimi: see plainPathConn; without DF, PMTUD would probe sizes
+		// the network may fragment, so packets stay at the initial size.
+		quicConfig.DisablePathMTUDiscovery = true
+	}
 	if len(options.TLSConfig.NextProtos()) == 0 {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
@@ -254,6 +259,9 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 		rawConn, err = dialFunc(c.serverAddr)
 		if err != nil {
 			return nil, err
+		}
+		if c.pathSelection.Enabled {
+			rawConn = plainPathConn{rawConn}
 		}
 	} else {
 		rawConn, err = hysteria.NewHopConn(dialFunc, c.serverAddr, c.serverPorts, c.hopInterval, c.hopIntervalMax)

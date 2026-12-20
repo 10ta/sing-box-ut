@@ -96,6 +96,15 @@ func (o *PathSelectionOptions) normalize(chromeParrot bool) error {
 	return nil
 }
 
+// plainPathConn hides the handshake socket's file descriptor from quic-go.
+// A connection picks ECN (and batched socket I/O) once, from the socket it
+// was dialed on, and keeps sending ECN marks after migrating; a candidate
+// socket is a plain net.PacketConn (pathSocket), where quic-go panics on
+// ECN. So with path selection every path is plain from the start.
+type plainPathConn struct {
+	net.Conn
+}
+
 // pathSocket is a candidate's UDP socket as its quic.Transport sees it.
 // quic-go closes every connection registered on a Transport when the
 // Transport is closed or its socket fails, and a connection stays registered

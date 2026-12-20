@@ -61,7 +61,7 @@ The route from a client to the same server port can depend on the client's sourc
 | `probe_interval` | `1s` | time between probes of each candidate (100ms–1m) |
 | `margin` | `20ms` | least RTT gain before a switch (0–1s) |
 
-Not with `server_ports` (port hopping), and client only.
+Not with `server_ports` (port hopping), and client only. With it on, the connection runs without ECN and path MTU discovery (quic-go keeps a connection's ECN choice across migration, and candidate sockets cannot mark ECN or set DF), so packets stay at `initial_packet_size` (1252 by default; 1350 works on most paths).
 
 ```json
 {
