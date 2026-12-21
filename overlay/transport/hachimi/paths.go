@@ -343,9 +343,11 @@ type pathSelector struct {
 	traceUntil time.Time
 	traceAt    time.Time
 	traceStats quic.ConnectionStats
+
+	watch *connWatch // the stall log's view of the sender (stall.go)
 }
 
-func (c *Client) startPathSelection(quicConn *quic.Conn) {
+func (c *Client) startPathSelection(quicConn *quic.Conn, watch *connWatch) {
 	if !c.pathSelection.Enabled {
 		return
 	}
@@ -354,6 +356,7 @@ func (c *Client) startPathSelection(quicConn *quic.Conn) {
 		quicConn: quicConn,
 		options:  c.pathSelection,
 		ctx:      quicConn.Context(),
+		watch:    watch,
 	}
 	go s.run()
 }
@@ -592,6 +595,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	// one, which still holds the old path's minimum RTT and bandwidth.
 	s.sender = congestion.NewSender(s.quicConn.InitialPacketSize(), s.client.congestion)
 	s.quicConn.SetCongestionControl(s.sender)
+	s.watch.setSender(s.sender)
 	s.traceAt = time.Now()
 	s.traceUntil = s.traceAt.Add(pathTraceFor)
 	s.traceStats = s.quicConn.ConnectionStats()

@@ -317,7 +317,8 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 	}
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
-	quicConn.SetCongestionControl(congestion.NewSender(quicConn.InitialPacketSize(), c.congestion))
+	sender := congestion.NewSender(quicConn.InitialPacketSize(), c.congestion)
+	quicConn.SetCongestionControl(sender)
 	conn := &clientQUICConnection{
 		quicConn:    quicConn,
 		rawConn:     rawConn,
@@ -325,6 +326,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		udpDisabled: !authResponse.UDPEnabled,
 		udpConnMap:  make(map[uint32]*udpPacketConn),
 		closeIdle:   &c.closeIdle,
+		watch:       newConnWatch(c.logger, quicConn, sender),
 	}
 	if !c.udpDisabled {
 		go c.loopMessages(conn)
@@ -333,7 +335,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		<-quicConn.Context().Done()
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
-	c.startPathSelection(quicConn)
+	c.startPathSelection(quicConn, conn.watch)
 	return conn, nil
 }
 
@@ -352,6 +354,7 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		parent:      conn,
 		destination: destination,
 		keepSession: qtls.KeepSessionFromContext(ctx),
+		wait:        streamWait{watch: conn.watch},
 	}, nil
 }
 
@@ -447,6 +450,7 @@ type clientQUICConnection struct {
 	udpSessionID uint32
 	streams      int
 	closeIdle    *atomic.Bool
+	watch        *connWatch // stall log (stall.go); nil without a logger
 }
 
 func (c *clientQUICConnection) active() bool {
@@ -534,6 +538,7 @@ type clientConn struct {
 	requestWritten bool
 	responseRead   bool
 	closeOnce      sync.Once
+	wait           streamWait // stall log (stall.go)
 }
 
 func (c *clientConn) NeedHandshake() bool {
@@ -543,18 +548,25 @@ func (c *clientConn) NeedHandshake() bool {
 func (c *clientConn) Read(p []byte) (n int, err error) {
 	if c.responseRead {
 		n, err = c.Stream.Read(p)
+		if n > 0 {
+			c.wait.received(c.destination)
+		}
 		return n, qtls.WrapError(err)
 	}
 	status, errorMessage, err := protocol.ReadTCPResponse(c.Stream)
 	if err != nil {
 		return 0, qtls.WrapError(err)
 	}
+	c.wait.replied(c.destination, status, errorMessage)
 	if !status {
 		err = E.New("remote error: ", errorMessage)
 		return
 	}
 	c.responseRead = true
 	n, err = c.Stream.Read(p)
+	if n > 0 {
+		c.wait.received(c.destination)
+	}
 	return n, qtls.WrapError(err)
 }
 
@@ -567,9 +579,13 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 			return 0, qtls.WrapError(err)
 		}
 		c.requestWritten = true
+		c.wait.wrote(time.Now())
 		return len(p), nil
 	}
 	n, err = c.Stream.Write(p)
+	if n > 0 {
+		c.wait.wrote(time.Now())
+	}
 	return n, qtls.WrapError(err)
 }
 
@@ -582,6 +598,7 @@ func (c *clientConn) RemoteAddr() net.Addr {
 }
 
 func (c *clientConn) Close() error {
+	c.wait.closed(c.destination)
 	c.Stream.CancelRead(0)
 	err := c.Stream.Close()
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,

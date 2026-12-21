@@ -72,6 +72,16 @@
 }
 ```
 
+## 卡顿日志
+
+客户端把每个"最后一次写出后等了 3 秒以上"的 TCP 流记在 info 级别：等的可能是服务端回复（服务端已连上目标），也可能是数据。等待结束时（数据到了或流关了）才记，并写出这段时间整条连接的收发，以及拥塞控制器的状态：
+
+```text
+stall: stream to example.com:443: data 8.2s after its last write (the request; server reply after 0.3s); connection over the last 8.5s: received 2104 packets (2650 KiB), sent 380, lost 2; rtt latest 96ms smoothed 98ms; sender probe_bw bw 41.0 …
+```
+
+等待期间连接一直在收数据，说明是目标慢（网站回得晚）；什么也没收到或丢包很多，说明是隧道的问题。长轮询（服务端有消息才回的请求，比如聊天软件）也会记下它的等待。用 `grep stall:` 可以找出全部。
+
 ## 调参
 
 `queue_target`（两端都有，时长，默认 `30ms`，1ms–1s）：这一端发出方向上，延迟刹车最多容忍的排队。服务端的管下载，客户端的管上传。调小，满载时延迟更低，丢包或抖动大的线路上速度可能略降；调大，能多用一些深缓冲。

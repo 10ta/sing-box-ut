@@ -72,6 +72,16 @@ Not with `server_ports` (port hopping), and client only. With it on, the connect
 }
 ```
 
+## Stall log
+
+The client logs, at info, every TCP stream that waited 3 s or more after its last write: for the server's reply (the server has dialled the target) or for data. The line comes when the wait ends (data arrives or the stream closes) and says what the whole connection did meanwhile, plus the congestion controller's state:
+
+```text
+stall: stream to example.com:443: data 8.2s after its last write (the request; server reply after 0.3s); connection over the last 8.5s: received 2104 packets (2650 KiB), sent 380, lost 2; rtt latest 96ms smoothed 98ms; sender probe_bw bw 41.0 …
+```
+
+A connection that kept receiving during the wait points at the target (the website answered late); one that received nothing, or lost much, points at the tunnel. Long polls (requests a server holds until it has news, e.g. messengers) log their wait too. `grep stall:` finds them all.
+
 ## Tuning
 
 `queue_target` (both ends, a duration, `30ms` by default, 1ms–1s) is the most queue the delay brake tolerates on what that end sends: the server's setting governs downloads, the client's uploads. Lower keeps latency under load down at some cost in speed on lossy or jittery paths; higher lets it fill more of a deep buffer.
