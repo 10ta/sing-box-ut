@@ -10,7 +10,8 @@ package hachimi
 // sender's state: a connection that kept receiving meanwhile points at the
 // target, one that received nothing (or lost much) at the tunnel.
 //
-// Measured from the last write, not the first: an upload that takes long and
+// Times are taken just before each write: the answer can be read before
+// Write returns. Measured from the last write, not the first: an upload that takes long and
 // is then answered at once is no wait. A long poll (a request the server holds
 // until it has news) does log its wait; its destination and a connection that
 // kept receiving tell it apart.
@@ -164,6 +165,9 @@ func (s *streamWait) replied(destination M.Socksaddr, ok bool, message string) {
 	s.replyAt = now
 	requestAt := s.requestAt
 	s.access.Unlock()
+	if requestAt.IsZero() {
+		return
+	}
 	wait := now.Sub(requestAt)
 	if wait < streamSlowAfter && ok {
 		return

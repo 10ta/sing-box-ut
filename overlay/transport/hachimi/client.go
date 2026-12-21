@@ -574,18 +574,16 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 	if !c.requestWritten {
 		buffer := protocol.WriteTCPRequest(c.destination.String(), p)
 		defer buffer.Release()
+		c.wait.wrote(time.Now()) // before: the reply may be read before Write returns
 		_, err = c.Stream.Write(buffer.Bytes())
 		if err != nil {
 			return 0, qtls.WrapError(err)
 		}
 		c.requestWritten = true
-		c.wait.wrote(time.Now())
 		return len(p), nil
 	}
+	c.wait.wrote(time.Now())
 	n, err = c.Stream.Write(p)
-	if n > 0 {
-		c.wait.wrote(time.Now())
-	}
 	return n, qtls.WrapError(err)
 }
 
