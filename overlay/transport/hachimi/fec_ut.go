@@ -25,14 +25,15 @@ package hachimi
 //     loss this end measures on what it receives stands in, once it rests
 //     on lossRecent frames; a client also starts a new connection from the
 //     last connection's figures (fecMemory).
-//   - A generation closes at fecMaxSources sources: the sender has more to
-//     send than goes out at once, so it gets the repairs that make it whole
-//     as likely as not (fecBulk); QUIC retransmits what falls short within
-//     the round trip. It also closes after fecQuiet without a packet to
-//     protect: a response's tail, whose losses would cost a round trip, so
-//     it is made whole with probability fecSure (fecCertain for at most
-//     fecSmall bytes: a request) at the measured share plus one standard
-//     error of its measurement.
+//   - A generation closes at fecMaxSources sources or after fecQuiet
+//     without a packet to protect, and is sent the repairs that make it
+//     whole with probability fecSure (fecCertain for at most fecSmall bytes:
+//     a request). For a tail, closed by the quiet timer, the share gets a
+//     margin of one standard error of its measurement. tsubasa supplies a
+//     full stripe only to an even chance, because it repairs a shortfall
+//     itself and its rate control ignores random loss; here a generation
+//     that falls short is a loss to QUIC above, which retransmits and slows
+//     down, so a full generation is made sure as well.
 //   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
 //     frames are encrypted, so size is the only sign of an acknowledgment-
 //     only packet: acknowledgments repeat and are not worth repairs.
@@ -76,7 +77,6 @@ const (
 	fecMinProtected = 128
 	fecMaxSources   = 64
 	fecQuiet        = 2 * time.Millisecond
-	fecBulk         = 0.5
 	fecSure         = 0.97
 	fecCertain      = 0.999
 	fecSmall        = 512
@@ -365,12 +365,9 @@ func (s *fecSender) closeLocked(full bool) [][]byte {
 	if k == 0 {
 		return nil
 	}
-	target, margin := fecBulk, false
-	if !full {
-		target, margin = fecSure, true
-		if s.bytes <= fecSmall {
-			target = fecCertain
-		}
+	target, margin := fecSure, !full
+	if s.bytes <= fecSmall {
+		target = fecCertain
 	}
 	n := fec.RepairsFor(k, sizedLoss(s.loss(), margin), target)
 	repairs := make([][]byte, 0, n)
