@@ -12,7 +12,7 @@
 |---|---|---|
 | XHTTP 客户端 | 用 VLESS + XHTTP 连 Xray 服务端，上行和下行可以走两台服务器（Xray `downloadSettings`），支持 VLESS encryption、X-Padding、XMUX、uTLS，HTTP/3 下可用 BBR 或 Brutal | [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md) |
 | 走 MASQUE 的 WARP | 给上游的 `masque-client` 端点加 `warp` 模式：不用 Xray 或 usque 就能连 Cloudflare WARP 和 Zero Trust | [docs/warp.zh-CN.md](docs/warp.zh-CN.md) |
-| hachimi | QUIC 代理入站和出站：沿用 Hysteria 2 的线上格式，换了一套不再塞满瓶颈队列的拥塞控制 | [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md) |
+| hachimi | QUIC 代理入站和出站，自有拥塞控制、可选实测选路与 Meow 封装 | [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md) |
 | 质量分组 | 节点质量测试、`urltest` 的 `ut_quality` 选节点、`ut_balance` 组，以及 hysteria2 的通路检查（`ut_reroute`） | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | 面板 | 上游的网页面板，加上右键测速、质量测试、测速地址设置和自定义背景，由 `api` 服务提供 | [docs/dashboard.zh-CN.md](docs/dashboard.zh-CN.md) |
 
@@ -34,7 +34,7 @@
 
 ## 💡 为什么是 sing-box-ut？
 
-起点是一个缺口：Xray 的 XHTTP 可以把上行发到一台服务器、下行发到另一台，sing-box 做不到，这样的客户端只能在 sing-box 旁边再跑一个 xray-core。走 MASQUE 连 Cloudflare WARP 也是一样。现在这两项都进了 sing-box 内核，另外还有我们自己的功能：hachimi、质量分组和面板改进。
+一个 sing-box 内核即可使用 XHTTP 分离上下行、通过 MASQUE 连接 WARP，并提供 hachimi、质量分组和网页面板。
 
 - ✅ 适合：sing-box 客户端（命令行、SFA、SFW 或 macOS 服务）通过 XHTTP 连 Xray、走 MASQUE 用 WARP、使用 hysteria2 或 hachimi，或者想让分组按失败率而不是单次延迟选节点。
 - ❌ 不适合：需要 Vision flow（暂不支持）；需要 XHTTP 服务端（只有客户端，服务端继续用 Xray）；需要 WARP 走 HTTP/2；需要稳定版发布线（每次构建都是预发布，跟随 sing-box 最新的 tag）。
@@ -113,9 +113,9 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-beta.4-ut sing-box_amd64.deb
 
 ## 🔄 更新与维护
 
-`main` 上只有通过了检查的组合。`upstream.ref`（sing-box tag）和 `lx.ref`（sing-box-lx 提交）决定每个提交构建什么。`update` 工作流每天先试新的 sing-box tag，再试新的 sing-box-lx 提交，只有单元测试、Linux 和 Windows 构建、Xray 互通测试都通过，才移动版本并发布。失败的更新不动 `main`，发一条 Telegram 消息，并开一个 `auto-update` issue，写明失败的作业和相关日志；把这个 issue 交给修构建的人。
+`upstream.ref`（sing-box tag）和 `lx.ref`（sing-box-lx 提交）决定每个提交构建什么。`update` 工作流每天先试新的 sing-box tag，再试新的 sing-box-lx 提交，只有单元测试、Linux 和 Windows 构建、Xray 互通测试都通过，才移动版本并发布。失败的更新不动 `main`，发一条 Telegram 消息，并开一个 `auto-update` issue，写明失败的作业和相关日志；把这个 issue 交给修构建的人。
 
-推送到 `main` 会构建并发布。推送到其他分支跑轻量的 `test` 工作流：在 linux/amd64、linux/arm64 和 windows/amd64 上做核心检查，Android、SFW、macOS 和面板只在它们自己的输入有改动时才构建。工作流自己会往 `main` 提交，推送前先拉取（`git pull --rebase`）。
+推送到 `main` 且命中 `build.yml` 的路径过滤器时会构建并发布；只改过滤范围外的 Markdown 文档不触发。除 `main` 和 `dashboard-pages` 外的分支推送触发 `test`，不发布。自动更新也会写入 `main`，推送前先同步当前分支。
 
 失败处理、sing-box 换小版本、Xray 版本、测试运行和仓库 secrets：见 [docs/maintenance.zh-CN.md](docs/maintenance.zh-CN.md)。
 
@@ -131,7 +131,7 @@ flowchart LR
 ```
 
 - **用上游源码，不是 fork** → 每次构建都从原封不动的 sing-box tag 开始，不用维护合并。我们的代码在自己的文件里（`overlay/`），补丁只是把调用插进上游文件。
-- **用版本钉住，不用分支** → 每日更新只在检查通过后才移动 `upstream.ref` 和 `lx.ref`，所以 `main` 永远是测试过的组合。
+- **固定构建输入** → `upstream.ref` 和 `lx.ref` 指定源码版本；自动更新按工作流检查候选版本。
 - **XHTTP 的下行端点是第二个 XHTTP 客户端** → 复用全部请求塑形规则，有自己的连接池；两个池里的连接一起释放。
 - **WARP 模式就是上游的 CONNECT-IP 客户端打开 Cloudflare 的那些特殊设置**，所以标准 MASQUE 仍是上游的行为。
 - **hachimi 是 sing-quic 的 Hysteria 2 换上自己的拥塞控制** → 拷来的 BBR 只调用钩子，改动集中在一个文件里，并在网络模拟里和原版 BBR 对照测试。
@@ -142,7 +142,7 @@ flowchart LR
 .
 ├── upstream.ref, lx.ref      # what each commit builds: the sing-box tag, the sing-box-lx commit
 ├── lx-files.txt              # which sing-box-lx files are copied
-├── *-client.ref              # Android, desktop and Windows client commits gone from their dev branches
+├── *-client.ref              # pinned Android, desktop and Windows client revisions
 ├── patches/                  # insertions into upstream and lx files (BASE: what they were made on)
 ├── overlay/                  # our own Go files, copied over the tree (XHTTP download, WARP, hachimi, groups, …)
 ├── dashboard/                # the web dashboard: BASE, patches/, overlay/src/ut/
@@ -151,7 +151,8 @@ flowchart LR
 ├── scripts/                  # prepare, build, package, client checkouts, update, issue and Telegram reports
 ├── test/                     # Xray interop test, example check, naive and macOS smoke tests
 ├── examples/                 # commented client configs, Xray server, Caddyfile
-├── docs/                     # feature pages, maintenance, NOTES.zh-CN.md (decision log)
+├── docs/                     # current feature and maintenance guides
+├── protocol/NOTES.md         # Hachimi priorities and exclusions
 ├── .github/workflows/        # build.yml (test, build, release), update.yml (daily), test.yml (branches)
 └── AGENTS.md                 # commands and conventions for AI coding agents
 ```
@@ -172,14 +173,14 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 ## 🚧 局限与路线
 
 - 暂不支持 Vision flow。XHTTP 只有客户端（sing-box-lx 没有服务端）。
-- WARP：只有 HTTP/3；只对本地模拟的 Cloudflare 边缘测过，没有对 Cloudflare 本身测过。Cloudflare 能区分第三方 MASQUE 客户端和自家的（[XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)）。
-- hachimi：有网络模拟、本机回环测试和一台服务器的实测；`path_selection`（在多个源端口之间实测选路）目前只在本机回环测过。下一步：把同样的选路用到 hysteria2，取代 `ut_reroute`，再用前向纠错补尾部丢包（新的线上格式）。
-- 质量分组和 `ut_reroute` 只有单元测试；SFW 不显示质量结果。面板改动只过了 lint、类型检查和单元测试，没有在浏览器里看过。
-- 没测过：XHTTP 前面套 CDN、下行端点用 REALITY、Windows 构建、真机上的 macOS 包。naive 出站需要二进制旁边有 `libcronet`（macOS 要 13 及以上）。
+- WARP 仅支持 HTTP/3；本机模拟测试不代表真实 Cloudflare 服务可用。
+- Hachimi 的 Meow 需要两端同时支持。`path_selection` 不能与 `server_ports` 同用。后续工作见 [Hachimi 待做清单](protocol/NOTES.md)。
+- 质量徽标和面板自定义项在网页端显示，原生 SFW 不显示这些面板元素。
+- naive 出站需要二进制旁的 `libcronet`，在 macOS 上需要 13 或更高版本。
 
 ## 🔀 上游与差异
 
-用 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 在 `upstream.ref` 里的 tag 构建（撰写时为 `v1.15.0-beta.4`），文件取自 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 在 `lx.ref` 里的提交。两者都自动跟进。
+用 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 在 `upstream.ref` 里的 tag 构建，文件取自 [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) 在 `lx.ref` 里的提交。两者都自动跟进。
 
 | 方面 | sing-box | sing-box-lx | 本仓库 |
 |---|---|---|---|
@@ -202,7 +203,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - [docs/clients.zh-CN.md](docs/clients.zh-CN.md)：Android、SFW 和 macOS 文件夹。
 - [docs/maintenance.zh-CN.md](docs/maintenance.zh-CN.md)：每日更新、失败处理、测试运行、secrets。
 - [AGENTS.md](AGENTS.md)：给 AI 编码代理的命令、约定和坑（英文）。
-- [docs/NOTES.zh-CN.md](docs/NOTES.zh-CN.md)：调研、决策和测试记录。
+- [protocol/NOTES.md](protocol/NOTES.md)：Hachimi 待做清单、优先级与已排除方向。
 
 ## 📄 许可
 

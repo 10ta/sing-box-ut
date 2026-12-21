@@ -1,13 +1,9 @@
 package io.nekohasekai.sfa.vendor
 
-// sing-box-ut: upstream's ApkInstaller (scripts/android-update.sh copies it
-// into the client and checks upstream's still has the same API), with one
-// change: the "package installer" method no longer stops the VPN first and
-// runs on the main thread. It only opens the system installer, which needs
-// the network for nothing; stopping the service there cut the proxy and, on
-// the user's phone, the installer never came up (2026-12-21). Android stops
-// the app, VPN included, when the install starts. Shizuku and root install
-// silently in place and keep upstream's stop.
+// scripts/android-update.sh checks the upstream API before copying this file.
+// Start the system installer on the main thread without stopping the VPN.
+// Android stops the app when installation begins. Shizuku and root retain
+// the upstream silent installation path.
 
 import android.content.Context
 import io.nekohasekai.sfa.Application

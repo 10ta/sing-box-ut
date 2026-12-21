@@ -2,7 +2,7 @@
 
 **English** · [简体中文](hachimi.zh-CN.md)
 
-`hachimi` is a new inbound and outbound pair built from hysteria2: the same default wire format and port hopping, with its own congestion control at both ends (the server's governs downloads). Hysteria 2 under load either sends at a fixed rate (Brutal) or lets sing-quic's BBR fill the bottleneck queue; measured at peak hours, a download added 326–375 ms of latency with BBR (any profile), 159 ms with Brutal and 54 ms with tsubasa rc3. hachimi's controller is BBR with these changes:
+`hachimi` provides a QUIC proxy inbound and outbound. The client controls uploads and the server controls downloads. Both use BBR with these changes:
 
 - Delay brake: when a round's smallest RTT sample stays above min RTT + a tenth of it (at least 10 ms, at most `queue_target`, 30 ms by default) while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
 - Loss compensation: pacing = gain × bandwidth / (1 − p), with p measured on packets sent in the drain phase (below capacity, so their loss is the path's), capped at 25 %.
@@ -12,7 +12,7 @@
 
 Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `gecko` and `meow`, not standalone `salamander`. With no obfuscation or matching Gecko settings, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
 
-**[Meow v1](../protocol/meow.md)** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password or set Gecko's `min_packet_size` or `max_packet_size`. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
+**Meow v1** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password or set Gecko's `min_packet_size` or `max_packet_size`. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
 
 Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM using direction-specific keys. The UDP payload adds 36 bytes, up to 1392 bytes total. No batching or padding: length and timing are visible. Meow disables path MTU discovery and caps the inner packet at 1356 bytes; the Chrome parrot may choose a smaller initial size. Full-size packets require an ordinary IPv4 / IPv6 path MTU of at least 1420 / 1440 bytes. The `max_mbps` accounting includes the framing overhead.
 
@@ -51,17 +51,17 @@ Client (`outbounds`):
 
 ## Path selection
 
-The route from a client to the same server port can depend on the client's source port alone: on one deployment a new connection landed on about 110 ms or about 230 ms at random. With `path_selection` the client keeps a few candidate sockets (new source ports) next to the connection, measures each with QUIC path probes and migrates the connection to one that is clearly faster. Streams and UDP sessions stay open: it is the same QUIC connection on another path. The server needs no change; hachimi and hysteria2 servers answer the probes and follow the client.
+The route from a client to the same server port can depend on the client's source port alone. With `path_selection` the client keeps a few candidate sockets (new source ports) next to the connection, measures each with QUIC path probes and migrates the connection to one that is clearly faster. Streams and UDP sessions stay open: it is the same QUIC connection on another path. The server must support the selected framing; Meow needs Hachimi at both ends.
 
 - Measuring: while the connection carries traffic, one probe per candidate every `probe_interval` (about 1.2 KB each way); after 30 s without traffic it stops until traffic returns. The last 20 probes of each candidate count: median RTT, and an unanswered probe (within twice the median, at least 300 ms) as loss. The current path is measured from the connection's own RTT and loss.
-- Switching: a candidate whose median RTT, plus 10 ms for each % of probe loss above the current path's loss, beats the current path by 15 % and at least `margin`, in 3 evaluations in a row (one per round). After a switch the client starts a fresh congestion controller; the old path stays a candidate.
+- Switching: a candidate whose median RTT, plus 10 ms for each % of probe loss above the current path's loss, beats the current path by 15 % and at least `margin`, in 3 evaluations in a row (one per round). After a switch the client starts a fresh congestion controller; a previously probed path remains a candidate, except for the initial handshake path.
 - Re-drawing: a candidate clearly worse than the best path after 20 probes is replaced by a new source port, at most every 10 s, doubling up to 5 min, reset by a switch.
 - Logged at info: each switch, and a summary every minute while active; every round at debug.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | turn it on |
-| `candidates` | `3` | candidate sockets, 1–3; 1 with the Chrome parrot (unless `disable_chrome_parrot`), as it leaves the server one spare connection ID |
+| `candidates` | `1` / `3` | The default Chrome parrot allows just 1. With `disable_chrome_parrot: true`, the default is 3 and the range is 1–3. |
 | `probe_interval` | `1s` | time between probes of each candidate (100ms–1m) |
 | `margin` | `20ms` | least RTT gain before a switch (0–1s) |
 
@@ -71,7 +71,7 @@ Not with `server_ports` (port hopping), and client only. With it on, the connect
 {
   "type": "hachimi",
   "password": "<PASSWORD>",
-  "path_selection": { "enabled": true, "candidates": 3, "probe_interval": "1s", "margin": "20ms" },
+  "path_selection": { "enabled": true, "candidates": 1, "probe_interval": "1s", "margin": "20ms" },
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
@@ -84,7 +84,7 @@ The client logs, at info, every TCP stream that waited 3 s or more after its las
 stall: stream to example.com:443: data 8.2s after its last write (the request; server reply after 0.3s); connection over the last 8.5s: received 2104 packets (2650 KiB), sent 380, lost 2; rtt latest 96ms smoothed 98ms; sender probe_bw bw 41.0 …
 ```
 
-A connection that kept receiving during the wait points at the target (the website answered late); one that received nothing, or lost much, points at the tunnel. Long polls (requests a server holds until it has news, e.g. messengers) log their wait too. `grep stall:` finds them all.
+Traffic on other streams shows activity, not the cause of a delay. Long polls may trigger the same report. Search for `stall:`.
 
 If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
 
@@ -122,4 +122,10 @@ HACHIMI_METER=1 go test -count=3 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHE
 }
 ```
 
-Next: the same path selection for hysteria2 outbounds, in place of `ut_reroute`; then repairing tail losses with forward error correction (changes the wire format).
+## Meow v1 datagram format
+
+A UDP payload contains a 16-byte random salt, a 4-byte big-endian sequence, 1–1356 bytes of ciphertext and a 16-byte GCM tag. Each sender starts at zero with its own salt, consumes a sequence even on failed writes, and rotates the salt and resets the sequence every 2²⁴ packets. A listener shares one send sequence; each candidate path has its own instance.
+
+HKDF-SHA256 derives a 32-byte key from the raw UTF-8 bytes of `obfs.password` (no Base64 decoding), the current salt and the sender's info string `hachimi/meow/v1/client` or `hachimi/meow/v1/server`. The nonce is the last eight salt bytes followed by the four sequence bytes. The 20-byte header is additional authenticated data. Packets authenticate independently, can arrive out of order and only populate the key cache on success. The outer layer has no separate replay window or forward secrecy. Keep TLS certificate verification and user authentication. See `TestMeowVector` for interoperability.
+
+[Hachimi backlog](../protocol/NOTES.md)

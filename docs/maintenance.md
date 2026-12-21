@@ -4,7 +4,7 @@
 
 ## How updates happen
 
-`main` only holds combinations that passed. Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.ref` (a sing-box-lx commit). Every day the `update` workflow:
+Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.ref` (a sing-box-lx commit). Every day the `update` workflow:
 
 1. Tries a newer sing-box tag on top of `main`.
 2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
@@ -14,8 +14,8 @@ A tried change becomes a commit on `main` and a release only when the unit tests
 
 | Release | Built for |
 |---|---|
-| `v1.15.0-alpha.17-ut` | the first build of a sing-box tag |
-| `v1.15.0-alpha.17-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
+| `<tag>-ut` | the first build of a sing-box tag |
+| `<tag>-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
 
 ## When an update fails
 
@@ -31,7 +31,7 @@ git pull --rebase
 
 ## Quick test runs
 
-A push to any branch other than `main` runs the `test` workflow instead of a release build: vet, unit tests, the linux/amd64, linux/arm64 and windows/amd64 binaries, the Xray interop test and the client examples. Android, SFW, macOS and the dashboard build only when their own inputs changed against `main` (for another sing-box tag, all of them). Nothing is published and no issue is opened; merge into `main` to release.
+A push to any branch other than `main` and `dashboard-pages` runs the `test` workflow instead of a release build: vet, unit tests, the linux/amd64, linux/arm64 and windows/amd64 binaries, the Xray interop test and the client examples. Android, SFW, macOS and the dashboard build only when their own inputs changed against `main` (for another sing-box tag, all of them). Nothing is published and no issue is opened; a merge into `main` triggers publication only for paths matched by `build.yml`.
 
 ```bash
 git switch -c test/my-change

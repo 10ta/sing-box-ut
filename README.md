@@ -12,7 +12,7 @@ Each build is the untouched sing-box tag in `upstream.ref` plus patches, release
 |---|---|---|
 | XHTTP client | VLESS + XHTTP to an Xray server, with uploads and downloads through two servers (Xray `downloadSettings`), VLESS encryption, X-Padding, XMUX, uTLS, BBR or Brutal over HTTP/3 | [docs/xhttp.md](docs/xhttp.md) |
 | WARP over MASQUE | A `warp` mode for upstream's `masque-client` endpoint: Cloudflare WARP and Zero Trust without Xray or usque | [docs/warp.md](docs/warp.md) |
-| hachimi | A QUIC proxy inbound and outbound: Hysteria 2's wire format with a congestion control that stops filling the bottleneck queue | [docs/hachimi.md](docs/hachimi.md) |
+| hachimi | QUIC proxy inbound and outbound with its own congestion controller, optional path selection and Meow framing | [docs/hachimi.md](docs/hachimi.md) |
 | Quality groups | Quality tests per node, `ut_quality` selection in `urltest`, the `ut_balance` group, and route checks for hysteria2 (`ut_reroute`) | [docs/groups.md](docs/groups.md) |
 | Dashboard | Upstream's web dashboard with right-click and quality tests, a test URL setting and a custom background, served by the `api` service | [docs/dashboard.md](docs/dashboard.md) |
 
@@ -34,7 +34,7 @@ Each build is the untouched sing-box tag in `upstream.ref` plus patches, release
 
 ## 💡 Why sing-box-ut?
 
-It started with one gap: Xray's XHTTP can send uploads to one server and downloads to another, and no sing-box build could, so such a client had to run xray-core next to sing-box. The same held for Cloudflare WARP over MASQUE. Both are now in the sing-box core, together with features of our own: hachimi, quality-based groups and dashboard additions.
+One sing-box core supports split XHTTP uploads and downloads, WARP over MASQUE, hachimi, quality-based groups and the web dashboard.
 
 - ✅ Good fit: a sing-box client (CLI, SFA, SFW or macOS service) that talks to Xray over XHTTP, uses WARP over MASQUE, runs hysteria2 or hachimi, or wants groups that select by failure rate rather than one delay.
 - ❌ Not a fit: you need the Vision flow (not supported for now), an XHTTP server (client only; keep Xray on the server), WARP over HTTP/2, or a stable release line (every build is a prerelease that follows sing-box's newest tag).
@@ -113,9 +113,9 @@ Complete commented configs are in [`examples/`](examples/), with an Xray server 
 
 ## 🔄 Update & Maintenance
 
-`main` only holds combinations that passed. `upstream.ref` (a sing-box tag) and `lx.ref` (a sing-box-lx commit) pin what each commit builds. Every day the `update` workflow tries a newer sing-box tag, then a newer sing-box-lx commit, and moves the pin and publishes a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed update leaves `main` alone, sends a Telegram message and opens an `auto-update` issue with the failed jobs and their log lines; hand that issue to whoever fixes the build.
+`upstream.ref` (a sing-box tag) and `lx.ref` (a sing-box-lx commit) pin what each commit builds. Every day the `update` workflow tries a newer sing-box tag, then a newer sing-box-lx commit, and moves the pin and publishes a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed update leaves `main` alone, sends a Telegram message and opens an `auto-update` issue with the failed jobs and their log lines; hand that issue to whoever fixes the build.
 
-A push to `main` builds and releases. A push to any other branch runs the lighter `test` workflow: core checks on linux/amd64, linux/arm64 and windows/amd64, and the Android, SFW, macOS and dashboard builds only when their own inputs changed. The workflow commits to `main` itself, so pull before pushing (`git pull --rebase`).
+A push to `main` matching the `build.yml` path filter builds and publishes. Markdown-only edits outside those paths do not trigger it. Other branches except `dashboard-pages` run `test` without publishing. Sync before pushing: automation can also update `main`.
 
 Failures, new sing-box minor versions, the Xray pin, test runs and the repository secrets: [docs/maintenance.md](docs/maintenance.md).
 
@@ -131,7 +131,7 @@ flowchart LR
 ```
 
 - **Upstream source, not a fork** → every build starts from the untouched sing-box tag, so there is no merge to maintain. Our code lives in its own files (`overlay/`); the patches only insert the calls into upstream files.
-- **Pins, not branches** → the daily update moves `upstream.ref` and `lx.ref` only after the checks pass, so `main` is always a tested combination.
+- **Pinned build inputs** → `upstream.ref` and `lx.ref` select the source versions. The update workflow checks candidate versions.
 - **The XHTTP download endpoint is a second XHTTP client** → it reuses every request-shaping rule and gets its own connection pool; both pooled connections are released together.
 - **WARP mode is upstream's CONNECT-IP client with Cloudflare's quirks switched on**, so standard MASQUE stays upstream's.
 - **hachimi is sing-quic's Hysteria 2 with its own controller** → the copied BBR only calls hooks; the changes live in one file and are tested in a network simulation against plain BBR.
@@ -142,7 +142,7 @@ flowchart LR
 .
 ├── upstream.ref, lx.ref      # what each commit builds: the sing-box tag, the sing-box-lx commit
 ├── lx-files.txt              # which sing-box-lx files are copied
-├── *-client.ref              # Android, desktop and Windows client commits gone from their dev branches
+├── *-client.ref              # pinned Android, desktop and Windows client revisions
 ├── patches/                  # insertions into upstream and lx files (BASE: what they were made on)
 ├── overlay/                  # our own Go files, copied over the tree (XHTTP download, WARP, hachimi, groups, …)
 ├── dashboard/                # the web dashboard: BASE, patches/, overlay/src/ut/
@@ -151,7 +151,8 @@ flowchart LR
 ├── scripts/                  # prepare, build, package, client checkouts, update, issue and Telegram reports
 ├── test/                     # Xray interop test, example check, naive and macOS smoke tests
 ├── examples/                 # commented client configs, Xray server, Caddyfile
-├── docs/                     # feature pages, maintenance, NOTES.zh-CN.md (decision log)
+├── docs/                     # current feature and maintenance guides
+├── protocol/NOTES.md         # Hachimi priorities and exclusions
 ├── .github/workflows/        # build.yml (test, build, release), update.yml (daily), test.yml (branches)
 └── AGENTS.md                 # commands and conventions for AI coding agents
 ```
@@ -172,14 +173,14 @@ Each package reports `ok`. For a full check without a release, push a branch and
 ## 🚧 Limitations & Roadmap
 
 - No Vision flow for now. XHTTP is client only (sing-box-lx has no server).
-- WARP: HTTP/3 only; tested against a local stand-in for Cloudflare's edge, not Cloudflare itself. Cloudflare can tell third-party MASQUE clients from its own ([XTLS/BBS#50](https://github.com/XTLS/BBS/issues/50)).
-- hachimi: checked by a network simulation, loopback tests and one server in the field; `path_selection` (measured choice among source ports) only on loopback so far. Next: the same path selection for hysteria2 in place of `ut_reroute`, then forward error correction for tail losses (a new wire format).
-- Quality groups and `ut_reroute` are checked by unit tests; SFW does not show quality results. The dashboard changes are checked by lint, type check and unit tests, not in a browser.
-- Not tested: a CDN in front of XHTTP, REALITY on the download endpoint, the Windows builds, the macOS package on a real Mac. The naive outbound needs `libcronet` next to the binary (macOS: 13 or later).
+- WARP requires HTTP/3. The local edge tests do not establish live Cloudflare availability.
+- Meow requires Hachimi on both ends. `path_selection` conflicts with `server_ports`. See the [Hachimi backlog](protocol/NOTES.md).
+- Quality badges and dashboard customizations are browser features, not native SFW controls.
+- The naive outbound requires `libcronet` next to the executable and macOS 13 or later on Mac.
 
 ## 🔀 Upstream & Differences
 
-Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag in `upstream.ref` (`v1.15.0-beta.4` at the time of writing), with files from [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) at the commit in `lx.ref`. Both are followed automatically.
+Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag in `upstream.ref`, with files from [Leadaxe/sing-box-lx](https://github.com/Leadaxe/sing-box-lx) at the commit in `lx.ref`. Both are followed automatically.
 
 | Aspect | sing-box | sing-box-lx | This repository |
 |---|---|---|---|
@@ -202,7 +203,7 @@ Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag 
 - [docs/clients.md](docs/clients.md): Android, SFW and the macOS folder.
 - [docs/maintenance.md](docs/maintenance.md): daily updates, failures, test runs, secrets.
 - [AGENTS.md](AGENTS.md): commands, conventions and pitfalls for AI coding agents.
-- [docs/NOTES.zh-CN.md](docs/NOTES.zh-CN.md): research, decisions and test record (Chinese).
+- [protocol/NOTES.md](protocol/NOTES.md): Hachimi priorities and exclusions (Chinese).
 
 ## 📄 License
 

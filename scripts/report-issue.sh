@@ -57,8 +57,7 @@ job_section() { # NAME FAILED_STEPS TEXT
 }
 
 # classify < all failed jobs' names, steps and excerpts -> "- type: where to start" lines.
-# The types are the failure classes seen so far (docs/NOTES.zh-CN.md, 2026-11-27);
-# a failure can be of several.
+# A failure can match more than one category.
 classify() {
   local all=$tmp/all found=""
   touch "$all"
@@ -100,7 +99,7 @@ classify() {
 
 fetch_log() { # JOB_ID -> the job log; a job's log can lag behind its result, so retry
   # curl, not "gh api": newer gh refuses to print a response that contains
-  # terminal escape sequences, and job logs always do (issue #2 got no log).
+  # terminal escape sequences, which may occur in job logs.
   # The API answers with a redirect to a pre-signed URL; curl does not send
   # the token on to that other host.
   local attempt

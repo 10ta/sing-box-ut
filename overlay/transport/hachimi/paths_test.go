@@ -397,7 +397,7 @@ func TestPathWins(t *testing.T) {
 		margin      time.Duration
 		want        bool
 	}{
-		// the switches seen on A on 2026-12-20
+		// candidate latency and loss trade-offs
 		{"faster but 16.7 % loss", ms(151), 2.0 / 12, ms(188), 0.002, ms(20), false},
 		{"much faster, 9.1 % loss", ms(106), 1.0 / 11, ms(231), 0.003, ms(20), true},
 		{"faster, no loss", ms(55), 0, ms(84), 0, ms(20), true},

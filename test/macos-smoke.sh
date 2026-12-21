@@ -83,7 +83,7 @@ config 20808 > "$src/config.json"
 # launchd runs update.sh at load, against the real GitHub releases: mark both
 # updates as just done so that run has nothing to do (otherwise it may download
 # a real release, a candidate's version being unpublished, and hold the lock
-# while the steps below run update.sh; seen in CI on 2026-12-13).
+# while the steps below run update.sh).
 mkdir -p "$src/state"
 date +%s > "$src/state/core-checked"
 date +%s > "$src/state/config-updated"

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Check out sing-box-for-desktop inside a prepared tree, at the commit that
 # matches the sing-box version being built, with its submodules: the web
-# dashboard, which the dashboard job patches and publishes. (Until 1.15.0-beta.1
-# this was also SFW, the Windows client; since beta.2 SFW is the native client
-# of windows-client.sh.)
+# dashboard, which the dashboard job patches and publishes. The native Windows
+# client is selected separately by windows-client.sh.
 #
 # Same rules as android-client.sh: the commit upstream pins is only right for
 # stable tags; for alpha tags upstream builds the client's "dev" branch, which

@@ -1,8 +1,6 @@
 package hachimi
 
-// Stall log (client). A page that hung for ten seconds while Telegram kept
-// working over the same connection (2026-12-21) left nothing to tell whether
-// the tunnel or the website was slow. So each TCP stream measures how long it
+// Client stall log. Each TCP stream measures how long it
 // waits after its last write: for the server's reply (the server dialled the
 // target) and then for data. A wait of streamSlowAfter or more is logged when
 // it ends (data arrives, or the stream closes), with what the whole QUIC

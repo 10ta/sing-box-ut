@@ -1,6 +1,6 @@
 package hachimi
 
-// Measured path selection (phase 2, docs/NOTES.zh-CN.md 2026-12-20): the
+// Measured path selection (docs/hachimi.md): the
 // route to a server can depend on the client's source port alone, so the
 // client keeps a few candidate sockets, measures each with QUIC path probes
 // (PATH_CHALLENGE / PATH_RESPONSE, no wire change) and migrates the
@@ -315,9 +315,7 @@ func (w *pathSamples) loss() float64 {
 // current median by max(15 %, margin). Loss can only hold a candidate back:
 // the current path's loss is measured on real traffic, which under a
 // saturating upload includes congestion loss that idle probes never see, so
-// it must not make a candidate look better. (It was a lower confidence bound
-// on the candidate's loss before, which let 2 losses in 12 probes, 16.7 %,
-// pass against 0.2 %: 2026-12-20, A.)
+// it must not make a candidate look better.
 func pathWins(median time.Duration, loss float64, currentRTT time.Duration, currentLoss float64, margin time.Duration) (bool, time.Duration) {
 	need := max(time.Duration(float64(currentRTT)*pathRTTShare), margin)
 	effective := median + time.Duration(max(0, loss-currentLoss)*float64(time.Second))
@@ -383,8 +381,7 @@ type pathSelector struct {
 	summaryAt                    time.Time
 
 	// After a switch: the new sender and connection counters, logged each
-	// round until traceUntil (a 56 s upload stall right after a switch,
-	// D, 2026-12-20, left no trace in the logs).
+	// round until traceUntil to distinguish migration from write stalls.
 	sender       quicCongestion.CongestionControlEx
 	traceUntil   time.Time
 	traceAt      time.Time

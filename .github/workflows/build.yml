@@ -957,9 +957,8 @@ jobs:
               echo "Dashboard: not built in this run; the \`dashboard-pages\` branch keeps the previous one."
             fi
           } > notes.md
-          # GitHub's API fails now and then (HTTP 500 on POST /releases during
-          # an incident, 2026-12-10): retry. An attempt that failed half-way can
-          # leave the release (a draft, while gh uploads): finish that one.
+          # Retry transient API errors. Resume an existing draft if an earlier
+          # upload stopped before the release was published.
           for attempt in 1 2 3 4 5; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
               gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY" &&

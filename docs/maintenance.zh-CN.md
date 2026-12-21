@@ -4,7 +4,7 @@
 
 ## 更新是怎么发生的
 
-`main` 上只放验证通过的组合。两个文件钉住每个提交构建的内容：`upstream.ref`（一个 sing-box tag）和 `lx.ref`（一个 sing-box-lx 提交）。`update` workflow 每天：
+两个文件钉住每个提交构建的内容：`upstream.ref`（一个 sing-box tag）和 `lx.ref`（一个 sing-box-lx 提交）。`update` workflow 每天：
 
 1. 在 `main` 之上试更新的 sing-box tag。
 2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
@@ -14,8 +14,8 @@
 
 | Release | 对应的构建 |
 |---|---|
-| `v1.15.0-alpha.17-ut` | 一个 sing-box tag 的第一次构建 |
-| `v1.15.0-alpha.17-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
+| `<tag>-ut` | 一个 sing-box tag 的第一次构建 |
+| `<tag>-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
 
 ## 更新失败时
 
@@ -31,7 +31,7 @@ git pull --rebase
 
 ## 快速测试
 
-推送到 `main` 以外的分支时，跑的是 `test` 工作流，而不是发布构建：vet、单元测试、linux/amd64、linux/arm64 和 windows/amd64 三个二进制、Xray 互通测试和客户端示例。Android、SFW、macOS 和面板只在它们自己的输入相对 `main` 有改动时才构建（换了 sing-box tag 时全部构建）。不发布，也不开 issue；合并进 `main` 才发布。
+推送到 `main` 和 `dashboard-pages` 以外的分支时，跑的是 `test` 工作流，而不是发布构建：vet、单元测试、linux/amd64、linux/arm64 和 windows/amd64 三个二进制、Xray 互通测试和客户端示例。Android、SFW、macOS 和面板只在它们自己的输入相对 `main` 有改动时才构建（换了 sing-box tag 时全部构建）。不发布，也不开 issue；合并进 `main` 且命中 `build.yml` 的路径过滤器才触发发布。
 
 ```bash
 git switch -c test/my-change
