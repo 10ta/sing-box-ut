@@ -14,7 +14,9 @@
 
 **Meow v1** 是 Hachimi 独立的变长 UDP 封装。两端升级后，在下面的入站和出站同时设置 `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }`。两端使用相同的高熵随机密钥，例如 32 个随机字节的 Base64 文本；不要复用用户密码。不要设置 Gecko 专用的 `min_packet_size` 或 `max_packet_size`。不接受旧类型别名，不自动回退。若需分批升级，先在另一个端口部署新入站，再切换客户端。
 
-每个 QUIC 数据报使用 AES-256-GCM 独立认证加密，两个方向分别派生密钥。UDP 负载比内层多 36 字节，最多 1392 字节，不填充短包、不攒包。包长和时序仍可见。仅在此模式下将内层包长限制在 1356 字节以内并关闭路径 MTU 探测；启用 Chrome 模式时，QUIC 可能选择更小的初始包长。传送最大包时，普通 IPv4 / IPv6 路径的 MTU 至少需要 1420 / 1440 字节。`max_mbps` 的计量包含封装开销。
+每个 QUIC 数据报使用 AES-256-GCM 独立认证加密，两个方向分别派生密钥。UDP 负载比内层多 36 字节，最多 1392 字节，不填充短包、不攒包。包长和时序仍可见。仅在此模式下将内层包长限制在 1356 字节以内并关闭路径 MTU 探测；启用 Chrome 模式时，QUIC 可能选择更小的初始包长。传送最大包时，普通 IPv4 / IPv6 路径的 MTU 至少需要 1420 / 1440 字节。非 Chrome 模式下，若路径静默丢弃 1392 字节的 UDP 负载，默认握手就可能超时，不只是大流变慢。
+
+`max_mbps` 按连接对端地址族计入基本 IP/UDP 头（IPv4 为 28 字节，IPv6 为 48 字节），另计 Meow 的 36 字节或 Gecko 常规短头包的 8 字节。不含额外隧道头，也不是对握手填充、分片和全部控制包的逐包抓包计费。
 
 服务端（`inbounds`）：
 
@@ -53,7 +55,7 @@
 
 同一个服务端端口，路由可能只因客户端源端口不同而不同。开了 `path_selection`，客户端在连接旁边多开几个候选 socket（新源端口），用 QUIC 路径探测逐个测量，把连接迁到明显更快的那条上。流和 UDP 会话不断：还是同一条 QUIC 连接，只是换了路径。服务端须与所选封装兼容；Meow 要求两端都用 Hachimi。
 
-- 测量：连接有流量时，每个候选每 `probe_interval` 探测一次（来回各约 1.2 KB）；30 s 没有流量就停，有流量再恢复。每个候选只算最近 20 次探测：RTT 取中位数，没回应的（超过 2 倍中位数，至少 300 ms）算丢包。当前路径用连接自己的 RTT 和丢包。
+- 测量：连接有流量时，每个候选每 `probe_interval` 探测一次（来回各约 1.2 KB）；按轮检查 TCP 和 UDP 的业务收发，单向上传和小包也算；连续 30 s 无业务后暂停，恢复收发后下一轮再测。探测、ACK 和保活不算业务。每个候选只算最近 20 次探测：RTT 取中位数，没回应的（超过 2 倍中位数，至少 300 ms）算丢包。当前路径用连接自己的 RTT 和丢包。
 - 切换：候选的中位 RTT，加上探测丢包比当前路径每高 1 % 记 10 ms，比当前路径好 15 % 且至少 `margin`，并且连续 3 次评估（每轮一次）都成立。切换后客户端换一个新的拥塞控制器；已探测的旧路径留作候选，初始握手路径除外。
 - 重抽：一个候选测满 20 次后仍明显不如最好的路径，就换一个新源端口；重抽最多每 10 s 一次，每次翻倍到 5 min，切换后归零。
 - 日志：每次切换和有流量时每分钟一次摘要记在 info 级别；每轮记在 debug。
@@ -88,10 +90,15 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
 
-要测实际 UDP 负载，在组装好的源码树中运行下方命令。它在本机分别下载、上传和双向传送 8 MiB，统计双向 UDP 字节与包数（含握手，不含 IP/UDP 头），另测切路中持续上传与小流回显。它不是公网测速。
+在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
+
+- `TestWireMeter`：每种封装各做 8 MiB 下载、上传和双向传送。统计双向 UDP 负载和包数，含握手，不含 IP/UDP 头。
+- `TestUploadAcrossSwitch`：慢转快、快转慢、丢包、回切和候选失效。按服务端实际读取计算最长停顿（达到 3 s 判失败）及各段吞吐，另报同连接小流回显 p99。检查原 TCP 流及服务端 UDP 会话。
+- `TestPathActivity`：持续约 36 s 的单向上传、每 7 s 一次的单字节交互、纯探测暂停及 UDP 恢复。直接数候选 socket 发包。
+- `TestPathLimits`：在 IPv4 和可用的 IPv6 回环上，对照无混淆、Gecko、Meow（关闭 Chrome 模式）。按 12 Mbit/s 限制 8 MiB 上传，预热后统计双向 UDP 负载、估算 IP 层上行、有效吞吐及同步回显 p99。分别对 1392 和 1391 字节的 UDP 负载上限做 3 次独立认证（每次 1.2 s），双向静默丢弃超长包。
 
 ```sh
-HACHIMI_METER=1 go test -count=3 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch)$'
+HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch|PathActivity|PathLimits)$'
 ```
 
 ## 调参

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,9 +43,12 @@ func (m *wireMeter) WriteTo(p []byte, a net.Addr) (int, error) {
 
 const meterSize = 8 << 20
 
-type transferHandler struct{ echoHandler }
+type transferHandler struct {
+	echoHandler
+	upload io.Writer
+}
 
-func (transferHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Socksaddr, _ N.CloseHandlerFunc) {
+func (h transferHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Socksaddr, _ N.CloseHandlerFunc) {
 	go func() {
 		defer c.Close()
 		var command [1]byte
@@ -55,7 +59,11 @@ func (transferHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.Soc
 		case 'D':
 			_, _ = io.Copy(c, bytes.NewReader(make([]byte, meterSize)))
 		case 'U':
-			if _, err := io.CopyN(io.Discard, c, meterSize); err == nil {
+			sink := h.upload
+			if sink == nil {
+				sink = io.Discard
+			}
+			if _, err := io.CopyN(sink, c, meterSize); err == nil {
 				_, _ = c.Write([]byte{1})
 			}
 		case 'E':
@@ -121,100 +129,24 @@ func TestWireMeter(t *testing.T) {
 	}
 }
 
-// Exercise a switch with a writer already running, rather than switching
-// between two transfers. Keep a second stream active on the same connection.
-func TestUploadAcrossSwitch(t *testing.T) {
-	if os.Getenv("HACHIMI_METER") != "1" {
-		t.Skip("set HACHIMI_METER=1 for migration measurements")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	mode := testObfsMode{meow: "test"}
-	server := startTestService(t, ctx, mode, transferHandler{}, nil)
-	relay := startRouteRelay(t, server, func(i int) time.Duration {
-		if i == 0 {
-			return 60 * time.Millisecond
-		}
-		return 5 * time.Millisecond
-	}, nil)
-	logs := newTestLogger(t)
-	client, err := NewClient(ClientOptions{
-		Context: ctx, Dialer: N.SystemDialer, Logger: logs, ServerAddress: relay,
-		MeowPassword: mode.meow, Password: testPassword, TLSConfig: clientTLS(t, ctx),
-		PathSelection: PathSelectionOptions{Enabled: true, Candidates: 1, ProbeInterval: 100 * time.Millisecond},
-	})
+func meterStream(t *testing.T, ctx context.Context, client *Client, command byte) net.Conn {
+	t.Helper()
+	c, err := client.DialConn(ctx, M.ParseSocksaddr("meter.test:80"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.CloseWithError(io.EOF)
-	var uploaded atomic.Int64
-	switched := make(chan int64, 1)
-	client.onPathSwitch = func() {
-		select {
-		case switched <- uploaded.Load():
-		default:
-		}
+	t.Cleanup(func() { c.Close() })
+	if err = c.SetDeadline(time.Now().Add(24 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	dial := func(command byte) net.Conn {
-		c, err := client.DialConn(ctx, M.ParseSocksaddr("meter.test:80"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		if err = c.SetDeadline(time.Now().Add(24 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = c.Write([]byte{command}); err != nil {
-			t.Fatal(err)
-		}
-		return c
+	if _, err = c.Write([]byte{command}); err != nil {
+		t.Fatal(err)
 	}
-	upload, interactive := dial('U'), dial('E')
-	done := make(chan error, 1)
-	go func() {
-		block := make([]byte, 32<<10)
-		tick := time.NewTicker(15 * time.Millisecond)
-		defer tick.Stop()
-		for range meterSize / len(block) {
-			select {
-			case <-ctx.Done():
-				done <- ctx.Err()
-				return
-			case <-tick.C:
-			}
-			n, err := upload.Write(block)
-			if err != nil {
-				done <- err
-				return
-			}
-			uploaded.Add(int64(n))
-		}
-		_, err := io.ReadFull(upload, make([]byte, 1))
-		done <- err
-	}()
-	var maxRTT time.Duration
-	var count int
-	for {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case at := <-switched:
-				if at == 0 || at >= meterSize || uploaded.Load() != meterSize {
-					t.Fatalf("not a mid-upload switch: %d/%d", at, uploaded.Load())
-				}
-				t.Logf("switch at %d B; completed %d B; %d interactive echoes, max RTT %v", at, uploaded.Load(), count, maxRTT)
-			default:
-				t.Fatal("no migration during upload")
-			}
-			return
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(40 * time.Millisecond):
-			maxRTT = max(maxRTT, echoOnce(t, interactive, 64))
-			count++
-		}
-	}
+	return c
+}
+
+// Nearest-rank p99 is the maximum for fewer than 100 observations.
+func meterP99(samples []time.Duration) time.Duration {
+	slices.Sort(samples)
+	return samples[(99*len(samples)-1)/100]
 }

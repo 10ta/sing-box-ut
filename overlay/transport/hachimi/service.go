@@ -219,7 +219,8 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authUser = user
 		s.authenticated = true
 		// hachimi: always our own controller; a client's Rx (Brutal) is ignored.
-		s.quicConn.SetCongestionControl(congestion.NewSender(s.quicConn.InitialPacketSize(), s.congestion))
+		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()), s.geckoPassword != "")
+		s.quicConn.SetCongestionControl(congestion.NewSender(s.quicConn.InitialPacketSize(), cc))
 		protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
 			UDPEnabled: !s.udpDisabled,
 			RxAuto:     true,

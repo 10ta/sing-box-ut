@@ -122,6 +122,7 @@ type udpPacketConn struct {
 	sessionID       uint32
 	quicConn        *quic.Conn
 	pathAddr        *atomic.Pointer[pathLocalAddr]
+	activity        *pathActivity
 	data            chan *udpMessage
 	udpMTU          int
 	packetId        atomic.Uint32
@@ -296,7 +297,11 @@ func (c *udpPacketConn) writePackets(messages []*udpMessage) error {
 func (c *udpPacketConn) writePacket(message *udpMessage) error {
 	buffer := message.pack()
 	defer buffer.Release()
-	return c.quicConn.SendDatagram(buffer.Bytes())
+	err := c.quicConn.SendDatagram(buffer.Bytes())
+	if err == nil {
+		c.activity.mark()
+	}
+	return err
 }
 
 func (c *udpPacketConn) Close() error {

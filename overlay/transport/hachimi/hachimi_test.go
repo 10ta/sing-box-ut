@@ -99,6 +99,11 @@ func startService(t *testing.T, ctx context.Context, mode testObfsMode) M.Socksa
 
 func startTestService(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn) M.Socksaddr {
 	t.Helper()
+	return startTestServiceAt(t, ctx, mode, handler, wrap, "127.0.0.1:0")
+}
+
+func startTestServiceAt(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string) M.Socksaddr {
+	t.Helper()
 	logger := log.NewNOPFactory().Logger()
 	certificate, key := testCertificate(t)
 	serverTLS, err := tls.NewServer(ctx, logger, option.InboundTLSOptions{
@@ -128,7 +133,7 @@ func startTestService(t *testing.T, ctx context.Context, mode testObfsMode, hand
 		t.Fatal(err)
 	}
 	service.UpdateUsers([]int{0}, []string{testPassword})
-	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	packetConn, err := net.ListenPacket("udp", address)
 	if err != nil {
 		t.Fatal(err)
 	}

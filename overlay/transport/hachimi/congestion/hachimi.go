@@ -20,7 +20,7 @@ package congestion
 //     capped there and probing backs off (1 … 64 cycles); a probe that shows
 //     no extra loss lifts the cap.
 //  5. max_rate: one token bucket shared by all connections of an inbound or
-//     outbound, counted in bytes on the wire (+28 per packet for IP and UDP);
+//     outbound, counted in bytes on the wire (IPv4/UDP baseline plus DatagramOverhead);
 //     each connection's pacer is held to its allotment of it (share.go).
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
@@ -41,7 +41,7 @@ type Options struct {
 	// Limiter is shared by every connection of one inbound or outbound; nil
 	// means no rate cap.
 	Limiter *RateLimiter
-	// DatagramOverhead counts outer framing beyond the QUIC payload.
+	// DatagramOverhead counts framing and IP headers beyond the IPv4/UDP baseline.
 	DatagramOverhead uint64
 	// QueueTarget is the most queue the delay brake tolerates; 0 = 30 ms.
 	QueueTarget time.Duration

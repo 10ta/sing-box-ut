@@ -20,7 +20,8 @@ import (
 // routeRelay stands in for routes that depend on the client's source port:
 // every client address gets its own upstream socket to the server (so the
 // server sees a new address, as behind a NAT) and the one-way delay that
-// delay(index) gives the index-th client address seen.
+// delay(index) gives the index-th client address seen. A negative delay
+// drops the datagram. The callback runs concurrently in both directions.
 type routeRelay struct {
 	listener *net.UDPConn
 	server   *net.UDPAddr
@@ -33,7 +34,7 @@ type routeRelay struct {
 
 type relayRoute struct {
 	upstream *net.UDPConn
-	delay    time.Duration
+	index    int
 }
 
 func startRouteRelay(t *testing.T, server M.Socksaddr, delay func(index int) time.Duration, observe func([]byte)) M.Socksaddr {
@@ -76,7 +77,7 @@ func (r *routeRelay) loop() {
 				r.access.Unlock()
 				return
 			}
-			route = &relayRoute{upstream: upstream, delay: r.delay(len(r.routes))}
+			route = &relayRoute{upstream: upstream, index: len(r.routes)}
 			r.routes[client.String()] = route
 			go r.back(route, client)
 		}
@@ -84,8 +85,12 @@ func (r *routeRelay) loop() {
 		if r.observe != nil {
 			r.observe(buffer[:n])
 		}
+		delay := r.delay(route.index)
+		if delay < 0 {
+			continue
+		}
 		packet := append([]byte(nil), buffer[:n]...)
-		time.AfterFunc(route.delay, func() { _, _ = route.upstream.Write(packet) })
+		time.AfterFunc(delay, func() { _, _ = route.upstream.Write(packet) })
 	}
 }
 
@@ -99,8 +104,12 @@ func (r *routeRelay) back(route *relayRoute, client *net.UDPAddr) {
 		if r.observe != nil {
 			r.observe(buffer[:n])
 		}
+		delay := r.delay(route.index)
+		if delay < 0 {
+			continue
+		}
 		packet := append([]byte(nil), buffer[:n]...)
-		time.AfterFunc(route.delay, func() { _, _ = r.listener.WriteToUDP(packet, client) })
+		time.AfterFunc(delay, func() { _, _ = r.listener.WriteToUDP(packet, client) })
 	}
 }
 

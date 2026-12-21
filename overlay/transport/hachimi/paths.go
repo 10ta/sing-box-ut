@@ -52,7 +52,6 @@ const (
 	pathRedrawFirst     = 10 * time.Second
 	pathRedrawMax       = 5 * time.Minute
 	pathMaxRedraws      = 64 // retired sockets stay parked until the connection ends
-	pathProbeBytes      = 1500
 	pathSummaryEvery    = time.Minute
 	pathTraceFor        = 20 * time.Second
 )
@@ -369,16 +368,16 @@ type pathSelector struct {
 	candidates []*pathCandidate
 	retired    []*pathCandidate
 
-	lastRecv, lastSent, lastLost uint64
-	lastTraffic                  time.Time
-	probesLast                   int
-	settle                       int
-	redrawWait                   time.Duration
-	redrawAt                     time.Time
-	redraws                      int
-	switches                     int
-	nextLabel                    int
-	summaryAt                    time.Time
+	lastSent, lastLost uint64
+	lastTraffic        time.Time
+	activity           *pathActivity
+	settle             int
+	redrawWait         time.Duration
+	redrawAt           time.Time
+	redraws            int
+	switches           int
+	nextLabel          int
+	summaryAt          time.Time
 
 	// After a switch: the new sender and connection counters, logged each
 	// round until traceUntil to distinguish migration from write stalls.
@@ -391,16 +390,36 @@ type pathSelector struct {
 	watch *connWatch // the stall log's view of the sender (stall.go)
 }
 
-func (c *Client) startPathSelection(quicConn *quic.Conn, watch *connWatch, pathAddr *atomic.Pointer[pathLocalAddr]) {
+// Only application I/O sets this bit. QUIC ACKs, path probes, retries and
+// keepalives must not extend the idle window. Coalesce concurrent streams
+// until the next round; no clock reads or logger are needed on the data path.
+type pathActivity struct{ pending atomic.Bool }
+
+func (a *pathActivity) mark() {
+	if a != nil && !a.pending.Load() {
+		a.pending.Store(true)
+	}
+}
+
+func (s *pathSelector) active(now time.Time) bool {
+	if s.activity.pending.Swap(false) {
+		s.lastTraffic = now
+	}
+	return now.Sub(s.lastTraffic) <= pathIdleAfter
+}
+
+func (c *Client) startPathSelection(conn *clientQUICConnection) {
+	quicConn := conn.quicConn
 	s := &pathSelector{
 		client:      c,
 		quicConn:    quicConn,
 		options:     c.pathSelection,
 		ctx:         quicConn.Context(),
-		watch:       watch,
+		watch:       conn.watch,
+		activity:    conn.activity,
 		initialSize: quicConn.InitialPacketSize(),
 		remote:      M.SocksaddrFromNet(quicConn.RemoteAddr()).Unwrap(),
-		pathAddr:    pathAddr,
+		pathAddr:    &conn.pathAddr,
 	}
 	go s.run()
 }
@@ -492,16 +511,10 @@ func (s *pathSelector) round(now time.Time) {
 	if now.Before(s.traceUntil) {
 		s.trace(now, stats)
 	}
-	received := stats.BytesReceived - s.lastRecv
 	sent := saturatingSub(stats.PacketsSent, s.lastSent)
 	lost := saturatingSub(stats.PacketsLost, s.lastLost)
-	s.lastRecv, s.lastSent, s.lastLost = stats.BytesReceived, stats.PacketsSent, stats.PacketsLost
-	// Probe answers arrive on the connection too; only more than that is traffic.
-	if received > uint64(s.probesLast*pathProbeBytes+2048) {
-		s.lastTraffic = now
-	}
-	s.probesLast = 0
-	if now.Sub(s.lastTraffic) > pathIdleAfter {
+	s.lastSent, s.lastLost = stats.PacketsSent, stats.PacketsLost
+	if !s.active(now) {
 		for _, candidate := range s.candidates {
 			candidate.streak = 0
 		}
@@ -568,7 +581,6 @@ func (s *pathSelector) probe() {
 		if candidate.socket.retired.Load() {
 			continue
 		}
-		s.probesLast++
 		timeout := candidate.samples.probeTimeout()
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(s.ctx, timeout)
@@ -642,7 +654,8 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	s.pathAddr.Store(&pathLocalAddr{next.socket.LocalAddr()})
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
-	s.sender = congestion.NewSender(s.initialSize, s.client.congestion)
+	cc := pathCongestion(s.client.congestion, s.remote, s.client.geckoPassword != "")
+	s.sender = congestion.NewSender(s.initialSize, cc)
 	s.quicConn.SetCongestionControl(s.sender)
 	s.watch.setSender(s.sender)
 	s.traceAt = time.Now()

@@ -535,7 +535,7 @@ func TestShareJoinAndIdle(t *testing.T) {
 }
 
 func TestRateLimiterDatagramOverhead(t *testing.T) {
-	for _, overhead := range []uint64{0, 36} {
+	for _, overhead := range []uint64{0, 8, 20, 28, 36, 56} {
 		l := NewRateLimiter(1_000_000)
 		b := NewSender(simPacketSize, Options{Limiter: l, DatagramOverhead: overhead}).(*bbrSender)
 		b.SetRTTStatsProvider(&simRTT{smoothed: time.Millisecond})

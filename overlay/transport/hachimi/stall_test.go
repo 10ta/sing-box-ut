@@ -117,12 +117,25 @@ func (h pauseReader) NewConnectionEx(ctx context.Context, c net.Conn, _ M.Socksa
 }
 
 func TestPendingUpload(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		name := "default"
+		if enabled {
+			name = "path-selection"
+		}
+		t.Run(name, func(t *testing.T) { testPendingUpload(t, enabled) })
+	}
+}
+
+func testPendingUpload(t *testing.T, selection bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	h := pauseReader{resume: make(chan struct{})}
 	server := startTestService(t, ctx, testObfsMode{}, h, nil)
 	logs := newTestLogger(t)
-	client, err := NewClient(ClientOptions{Context: ctx, Dialer: N.SystemDialer, Logger: logs, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx)})
+	client, err := NewClient(ClientOptions{
+		Context: ctx, Dialer: N.SystemDialer, Logger: logs, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
+		PathSelection: PathSelectionOptions{Enabled: selection, Candidates: 1, Margin: time.Second},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

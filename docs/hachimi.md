@@ -14,7 +14,9 @@ Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_
 
 **Meow v1** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password or set Gecko's `min_packet_size` or `max_packet_size`. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
 
-Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM using direction-specific keys. The UDP payload adds 36 bytes, up to 1392 bytes total. No batching or padding: length and timing are visible. Meow disables path MTU discovery and caps the inner packet at 1356 bytes; the Chrome parrot may choose a smaller initial size. Full-size packets require an ordinary IPv4 / IPv6 path MTU of at least 1420 / 1440 bytes. The `max_mbps` accounting includes the framing overhead.
+Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM using direction-specific keys. The UDP payload adds 36 bytes, up to 1392 bytes total. No batching or padding: length and timing are visible. Meow disables path MTU discovery and caps the inner packet at 1356 bytes; the Chrome parrot may choose a smaller initial size. Full-size packets require an ordinary IPv4 / IPv6 path MTU of at least 1420 / 1440 bytes. Without the Chrome parrot, silently dropping 1392-byte UDP payloads can time out the default handshake, not just slow down bulk transfers.
+
+`max_mbps` accounts for base IP/UDP headers by peer address family (28 bytes for IPv4, 48 for IPv6), plus 36 bytes for Meow or 8 for regular Gecko short-header packets. This excludes extra tunnel headers and is not a packet capture of handshake padding, fragmentation or all control traffic.
 
 Server (`inbounds`):
 
@@ -53,7 +55,7 @@ Client (`outbounds`):
 
 The route from a client to the same server port can depend on the client's source port alone. With `path_selection` the client keeps a few candidate sockets (new source ports) next to the connection, measures each with QUIC path probes and migrates the connection to one that is clearly faster. Streams and UDP sessions stay open: it is the same QUIC connection on another path. The server must support the selected framing; Meow needs Hachimi at both ends.
 
-- Measuring: while the connection carries traffic, one probe per candidate every `probe_interval` (about 1.2 KB each way); after 30 s without traffic it stops until traffic returns. The last 20 probes of each candidate count: median RTT, and an unanswered probe (within twice the median, at least 300 ms) as loss. The current path is measured from the connection's own RTT and loss.
+- Measuring: while the connection carries traffic, one probe per candidate every `probe_interval` (about 1.2 KB each way); each round checks for TCP or UDP application I/O, including one-way uploads and small messages. Probing pauses after 30 s without application traffic and resumes the round after I/O returns. Probes, ACKs and keepalives do not count. The last 20 probes of each candidate count: median RTT, and an unanswered probe (within twice the median, at least 300 ms) as loss. The current path is measured from the connection's own RTT and loss.
 - Switching: a candidate whose median RTT, plus 10 ms for each % of probe loss above the current path's loss, beats the current path by 15 % and at least `margin`, in 3 evaluations in a row (one per round). After a switch the client starts a fresh congestion controller; a previously probed path remains a candidate, except for the initial handshake path.
 - Re-drawing: a candidate clearly worse than the best path after 20 probes is replaced by a new source port, at most every 10 s, doubling up to 5 min, reset by a switch.
 - Logged at info: each switch, and a summary every minute while active; every round at debug.
@@ -88,10 +90,15 @@ Traffic on other streams shows activity, not the cause of a delay. Long polls ma
 
 If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
 
-To measure UDP payloads in the prepared source tree, run the following command. It counts UDP bytes and packets in both directions for 8 MiB downloads, uploads and duplex transfers (handshake included, IP/UDP headers excluded), and exercises a sustained upload with a second interactive stream during a path switch. This is a local measurement, not a WAN speed test.
+Run these local tests in the prepared source tree. They are not WAN benchmarks. Repeat without `-race` for performance comparisons.
+
+- `TestWireMeter`: 8 MiB downloads, uploads and duplex transfers per mode. Counts UDP payload bytes and packets in both directions, including the handshake but excluding IP/UDP headers.
+- `TestUploadAcrossSwitch`: slow to fast, fast to slow, loss, a return switch and a failed candidate. Reports the longest gap between server reads (fails at 3 s), throughput per leg and p99 echo RTT on a second stream. Checks the original TCP streams and server-side UDP session.
+- `TestPathActivity`: about 36 s of one-way uploads, one-byte echoes every 7 s, idle probes stopping and UDP resuming. Counts actual candidate socket writes.
+- `TestPathLimits`: compares plain, Gecko and Meow without the Chrome parrot on IPv4 and, where available, IPv6 loopback. After warmup it measures UDP payloads in both directions, estimated IP uplink rate, goodput and concurrent echo p99 during an 8 MiB upload capped at 12 Mbit/s. Tests UDP payload ceilings of 1392 and 1391 bytes with three independent authentication attempts each (1.2 s per attempt), silently dropping oversize datagrams in both directions.
 
 ```sh
-HACHIMI_METER=1 go test -count=3 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch)$'
+HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch|PathActivity|PathLimits)$'
 ```
 
 ## Tuning

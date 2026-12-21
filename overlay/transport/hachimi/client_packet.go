@@ -42,5 +42,6 @@ func (c *clientQUICConnection) handleUDPMessage(message *udpMessage) {
 		return
 	default:
 	}
+	c.activity.mark()
 	udpConn.inputPacket(message)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sagernet/quic-go"
+	quicCongestion "github.com/sagernet/quic-go/congestion"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 	"github.com/sagernet/sing-box/transport/hachimi/internal/protocol"
@@ -329,7 +330,8 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 	}
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
-	sender := congestion.NewSender(quicConn.InitialPacketSize(), c.congestion)
+	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()), c.geckoPassword != "")
+	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
 	conn := &clientQUICConnection{
 		quicConn:    quicConn,
@@ -340,6 +342,11 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		closeIdle:   &c.closeIdle,
 		watch:       newConnWatch(c.logger, quicConn, sender),
 	}
+	if c.pathSelection.Enabled {
+		conn.activity = new(pathActivity)
+		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
+		c.startPathSelection(conn)
+	}
 	if !c.udpDisabled {
 		go c.loopMessages(conn)
 	}
@@ -347,10 +354,6 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		<-quicConn.Context().Done()
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
-	if c.pathSelection.Enabled {
-		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
-		c.startPathSelection(quicConn, conn.watch, &conn.pathAddr)
-	}
 	return conn, nil
 }
 
@@ -392,6 +395,7 @@ func (c *Client) ListenPacket(ctx context.Context) (net.PacketConn, error) {
 	})
 	if c.pathSelection.Enabled {
 		clientPacketConn.pathAddr = &conn.pathAddr
+		clientPacketConn.activity = conn.activity
 	}
 	conn.access.Lock()
 	select {
@@ -471,6 +475,7 @@ type clientQUICConnection struct {
 	streams      int
 	closeIdle    *atomic.Bool
 	pathAddr     atomic.Pointer[pathLocalAddr]
+	activity     *pathActivity
 	watch        *connWatch // stall log (stall.go); nil without a logger
 }
 
@@ -568,25 +573,20 @@ func (c *clientConn) NeedHandshake() bool {
 }
 
 func (c *clientConn) Read(p []byte) (n int, err error) {
-	if c.responseRead {
-		n, err = c.Stream.Read(p)
-		if n > 0 {
-			c.wait.received(c.destination)
+	if !c.responseRead {
+		status, errorMessage, err := protocol.ReadTCPResponse(c.Stream)
+		if err != nil {
+			return 0, qtls.WrapError(err)
 		}
-		return n, qtls.WrapError(err)
+		c.wait.replied(c.destination, status, errorMessage)
+		if !status {
+			return 0, E.New("remote error: ", errorMessage)
+		}
+		c.responseRead = true
 	}
-	status, errorMessage, err := protocol.ReadTCPResponse(c.Stream)
-	if err != nil {
-		return 0, qtls.WrapError(err)
-	}
-	c.wait.replied(c.destination, status, errorMessage)
-	if !status {
-		err = E.New("remote error: ", errorMessage)
-		return
-	}
-	c.responseRead = true
 	n, err = c.Stream.Read(p)
 	if n > 0 {
+		c.parent.activity.mark()
 		c.wait.received(c.destination)
 	}
 	return n, qtls.WrapError(err)
@@ -604,15 +604,37 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 	if !c.requestWritten.Load() {
 		buffer := protocol.WriteTCPRequest(c.destination.String(), p)
 		defer buffer.Release()
-		_, err = c.Stream.Write(buffer.Bytes())
+		_, err = c.writeStream(buffer.Bytes())
 		if err != nil {
 			return 0, qtls.WrapError(err)
 		}
 		c.requestWritten.Store(true)
 		return len(p), nil
 	}
-	n, err = c.Stream.Write(p)
+	n, err = c.writeStream(p)
 	return n, qtls.WrapError(err)
+}
+
+// A single large Write can span many probe rounds. Observe new STREAM bytes
+// as QUIC admits them, not time spent blocked waiting for flow control.
+// Keep the small-write buffering fast path (a non-nil limiter disables it).
+func (c *clientConn) writeStream(p []byte) (int, error) {
+	a := c.parent.activity
+	if a != nil && len(p) > int(quicCongestion.MaxPacketBufferSize) {
+		return c.Stream.WriteWithLimit(p, a.admit)
+	}
+	n, err := c.Stream.Write(p)
+	if n > 0 {
+		a.mark()
+	}
+	return n, err
+}
+
+func (a *pathActivity) admit(n int) int {
+	if n > 0 {
+		a.mark()
+	}
+	return n
 }
 
 func (c *clientConn) LocalAddr() net.Addr {
