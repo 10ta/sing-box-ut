@@ -65,6 +65,7 @@ type Client struct {
 	meowAdaptiveMTU    bool
 	meowFEC            bool
 	fecConn            atomic.Pointer[fecClientConn] // the latest, for its counters
+	fecMemory          fecMemory
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -308,7 +309,7 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 		}
 	}
 	if c.meowFEC {
-		fecConn := newFECClientConn(rawConn, c.meowPassword)
+		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory)
 		c.fecConn.Store(fecConn)
 		rawConn = fecConn
 	}

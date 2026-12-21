@@ -123,6 +123,12 @@ func TestRepairsFor(t *testing.T) {
 	if RepairsFor(1, 0.13, 0.999) < 2 {
 		t.Error("a lone source is not made certain")
 	}
+	if r := RepairsFor(64, 0.13, 0.5); r < 7 || r > 12 {
+		t.Errorf("64 sources at 13%% to an even chance: %d repairs", r)
+	}
+	if RepairsFor(1, 0.01, 0.5) != 0 {
+		t.Error("repairs where the source alone is likely enough")
+	}
 	if RepairsFor(64, 0.9, 0.97) > MaxRepairs {
 		t.Error("cap not applied")
 	}

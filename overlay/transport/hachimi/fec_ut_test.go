@@ -210,3 +210,117 @@ func TestMeowFECEcho(t *testing.T) {
 	defer client.CloseWithError(io.EOF)
 	checkEcho(t, ctx, client)
 }
+
+// The estimate converges on a steady share and follows a change within a
+// few hundred frames, not lossSpan of them.
+func TestFECLossEstimate(t *testing.T) {
+	random := rand.New(rand.NewSource(2))
+	var l lossEstimate
+	for i := 0; i < 4000; i++ {
+		l.add(random.Float64() < 0.13)
+	}
+	if l.share < 0.09 || l.share > 0.17 {
+		t.Fatalf("steady 13%%: estimate %.3f", l.share)
+	}
+	for i := 0; i < 300; i++ {
+		l.add(random.Float64() < 0.4)
+	}
+	if l.share < 0.3 || l.share > 0.5 {
+		t.Fatalf("300 frames into 40%% loss: estimate %.3f", l.share)
+	}
+	if v := sizedLoss(packLoss(0.13, 512), true); v < 0.13 || v > 0.15 {
+		t.Fatalf("margin of 13%% over 512: %.4f", v)
+	}
+}
+
+// Arrivals count the numbers that never came, not the ones that came late,
+// across the 16-bit wrap.
+func TestFECArrivals(t *testing.T) {
+	var a fecArrivals
+	seq := uint16(65000)
+	lost := 0
+	for i := 0; i < 3000; i++ {
+		switch {
+		case i%10 == 3:
+			lost++ // never sent on
+		case i%10 == 5:
+			a.arrive(seq + 1) // overtakes the next one
+			a.arrive(seq)
+			seq++
+		default:
+			a.arrive(seq)
+		}
+		seq++
+	}
+	if a.est.share < 0.08 || a.est.share > 0.12 {
+		t.Fatalf("one in ten lost: estimate %.3f (%d lost)", a.est.share, lost)
+	}
+}
+
+// Frames from a sender reach a receiver over a lossy hop: lost sources come
+// back, small packets go plain, and the receiver's report sizes the
+// sender's repairs.
+func TestFECFrames(t *testing.T) {
+	random := rand.New(rand.NewSource(3))
+	var aStats, bStats FECStats
+	var mu sync.Mutex
+	var delivered [][]byte
+	b := newFECReceiver(&bStats, nil)
+	a := newFECSender(func(frame []byte) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if random.Float64() < 0.13 {
+			return nil
+		}
+		packet, rebuilt := b.receive(append([]byte(nil), frame...))
+		if packet != nil {
+			delivered = append(delivered, packet)
+		}
+		delivered = append(delivered, rebuilt...)
+		return nil
+	}, &aStats)
+	defer a.close()
+	const n = 2000
+	for i := 0; i < n; i++ {
+		size := 1000
+		if i%5 == 0 {
+			size = 40
+		}
+		p := make([]byte, size)
+		binary.BigEndian.PutUint32(p, uint32(i))
+		if err := a.send(p); err != nil {
+			t.Fatal(err)
+		}
+		// The peer's reports ride on its own frames; hand them over here.
+		if bStats.reportDue.Swap(false) {
+			aStats.told.Store(bStats.measured.Load())
+		}
+		if i%64 == 63 {
+			time.Sleep(3 * fecQuiet) // a quiet sender: the generation closes
+		}
+	}
+	time.Sleep(3 * fecQuiet)
+	mu.Lock()
+	defer mu.Unlock()
+	seen := make(map[uint32]bool)
+	for _, p := range delivered {
+		seen[binary.BigEndian.Uint32(p)] = true
+	}
+	missing := 0
+	for i := 0; i < n; i++ {
+		if !seen[uint32(i)] && i%5 != 0 {
+			missing++
+		}
+	}
+	share, _ := unpackLoss(aStats.told.Load())
+	t.Logf("%s; protected packets missing %d of %d; reported loss %.3f", aStats.String(), missing, n*4/5, share)
+	if aStats.PlainSent.Load() != n/5 {
+		t.Fatalf("%d plain frames, want %d", aStats.PlainSent.Load(), n/5)
+	}
+	if share < 0.08 || share > 0.18 {
+		t.Fatalf("reported loss %.3f at 13%%", share)
+	}
+	if bStats.Rebuilt.Load() == 0 || missing > n/20 {
+		t.Fatalf("rebuilt %d, %d protected packets still missing", bStats.Rebuilt.Load(), missing)
+	}
+}

@@ -274,6 +274,9 @@ func RepairsFor(k int, loss, target float64) int {
 		return 0
 	}
 	loss = min(loss, 0.8)
+	if math.Pow(1-loss, float64(k)) >= target {
+		return 0
+	}
 	for r := 1; r <= MaxRepairs; r++ {
 		n := k + r
 		// P(X <= r) for X ~ Binomial(n, loss), summed term by term.
