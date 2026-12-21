@@ -66,6 +66,9 @@ classify() {
   if hit 'PATCH CONFLICT|patch does not apply|patch failed:'; then
     add "补丁冲突" "上游或 lx 改了补丁碰到的行。看 Prepare source 的日志：三方合并失败时会列出冲突文件；在新版本上重做该补丁并更新 patches/BASE（AGENTS.md → Commands）"
   fi
+  if hit 'patch-deps: '; then
+    add "依赖补丁" "pin 的 Go 依赖变了（patches/deps/<模块>/）：日志里补丁打不上时，新版本已修复就删掉该补丁，否则在新版本上重做；下载或哈希不符时先看网络和 go.sum"
+  fi
   if hit 'lx-files.txt does not fit'; then
     add "lx 文件清单不匹配" "lx 改了文件结构，调整 lx-files.txt；缺 lx 专有符号时写桩，不要多复制 lx 文件"
   fi

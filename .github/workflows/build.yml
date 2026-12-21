@@ -193,6 +193,10 @@ jobs:
               elif [ "$upstream_ref" != "$(git show origin/main:upstream.ref | tr -d '[:space:]')" ]; then
                 # Another sing-box tag moves every client.
                 jobs="android sfw macos dashboard"
+              elif git diff --name-only "$(git merge-base origin/main "$source_sha")" "$source_sha" |
+                grep -qE '^(patches/deps/|scripts/(prepare\.sh|patch-deps\.py))'; then
+                # Patched dependencies and the tree assembly reach every client's build.
+                jobs="android sfw macos dashboard"
               else
                 base=$(git merge-base origin/main "$source_sha")
                 changed=$(git diff --name-only "$base" "$source_sha")

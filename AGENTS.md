@@ -46,6 +46,7 @@ Run from the repository root.
 | Groups and rerouting | Patches 0007–0008, `overlay/protocol/group/`, `overlay/protocol/hysteria2/`, `overlay/common/reroute/`, [groups](docs/groups.md) | Preserve upstream behavior when unset. Rerouting moves new sessions; do not interrupt live streams. |
 | Hachimi | Patch 0009, `overlay/option/hachimi_ut.go`, `overlay/protocol/hachimi/`, `overlay/transport/hachimi/`, [guide](docs/hachimi.md) | Preserve plain and Gecko interoperability and the Meow v1 test vector. Keep the `!with_quic` stub. Use `HACHIMI_METER=1` for local traffic and migration measurements. Do not mix `path_selection` with `server_ports`. |
 | Distribution | `scripts/`, `*-client.ref`, `android/overlay/`, `macos/`, [clients](docs/clients.md), [maintenance](docs/maintenance.md) | Keep release names, upgrade codes and signing identities consistent. Pin the Android, desktop and native Windows inputs separately. Never store signing material in the repository. |
+| Go dependencies | `patches/deps/<module>/`, `scripts/patch-deps.py`, [maintenance](docs/maintenance.md#patched-go-dependencies) | Patch only the lines a fix needs, marked `// ut:`. The zip must match `go.sum`. Delete a patch once the pinned version fixes the problem. |
 
 ## Conventions
 

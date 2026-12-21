@@ -31,7 +31,7 @@ git pull --rebase
 
 ## 快速测试
 
-推送到 `main` 和 `dashboard-pages` 以外的分支时，跑的是 `test` 工作流，而不是发布构建：vet、单元测试、linux/amd64、linux/arm64 和 windows/amd64 三个二进制、Xray 互通测试和客户端示例。Android、SFW、macOS 和面板只在它们自己的输入相对 `main` 有改动时才构建（换了 sing-box tag 时全部构建）。不发布，也不开 issue；合并进 `main` 且命中 `build.yml` 的路径过滤器才触发发布。
+推送到 `main` 和 `dashboard-pages` 以外的分支时，跑的是 `test` 工作流，而不是发布构建：vet、单元测试、linux/amd64、linux/arm64 和 windows/amd64 三个二进制、Xray 互通测试和客户端示例。Android、SFW、macOS 和面板只在它们自己的输入相对 `main` 有改动时才构建（换了 sing-box tag，或改了 `patches/deps/`、`scripts/prepare.sh`、`scripts/patch-deps.py` 时全部构建）。不发布，也不开 issue；合并进 `main` 且命中 `build.yml` 的路径过滤器才触发发布。
 
 ```bash
 git switch -c test/my-change
@@ -39,6 +39,12 @@ git push -u origin test/my-change
 ```
 
 **Actions → test → Run workflow** 可以对任意分支做同样的事，还能试别的 sing-box tag 或 sing-box-lx 提交（`upstream_ref`、`lx_ref`），或指定可选作业（`parts`：`auto`、`none`，或 `android sfw macos dashboard` 中的任意几个）。
+
+## 给 Go 依赖打补丁
+
+属于 Go 依赖（例如 quic-go）的修复放在 `patches/deps/<模块路径>/NNNN-<主题>.patch`，路径相对模块根目录。`prepare.sh` 会运行 `scripts/patch-deps.py`：从模块代理下载 `go.mod` 要求的版本，对照 `go.sum` 校验，解压到 `work/third_party/<模块路径>`，打上补丁，再往 `go.mod` 加一条 `replace`。`.ut-refs` 的 `DEPS_PATCHED` 列出打过补丁的模块。新增行标 `// ut:`，每个补丁只改它修的那几行。
+
+依赖版本变动后补丁打不上时，构建会失败并输出 `patch-deps:` 开头的一行。新版本已经修好就删掉补丁（目录空了一并删掉），否则在新版本上重做。
 
 ## sing-box 换小版本
 

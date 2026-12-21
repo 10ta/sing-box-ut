@@ -4,7 +4,7 @@
 
 ## P0 · 先排除会中断使用的问题
 
-- [ ] **P0｜消除 Plain 在 GSO 回退时的竞态。** Linux TUN 拒绝分段发送时，固定版 quic-go 的 `sconn.Write` 和 `sconn.capabilities` 并发访问 `gotGSOError`。用 `-race` 编译双层隧道实验，设 `QUIC_GO_DISABLE_GSO=0`，在外层 MTU 1500、上行 4 Mbit/s 下复测两端；修复后需在触发回退时无竞态且收发完整。
+- [ ] **P0｜验证 Plain 在 GSO 回退时的竞态修复。** Linux TUN 拒绝分段发送时，固定版 quic-go 的 `sconn.Write` 和 `sconn.capabilities` 并发访问 `gotGSOError`；[依赖补丁](../patches/deps/github.com/sagernet/quic-go/)把它改成原子读写，单元测试覆盖不到这条路径。用 `-race` 编译双层隧道实验，设 `QUIC_GO_DISABLE_GSO=0`，在外层 MTU 1500、上行 4 Mbit/s 下复测两端：触发回退时无竞态报告且收发完整。
 - [ ] **P0｜验证实际线路上的 MTU 下降和分片。** 已探明的包长可能在换网或隧道重建后不再适用。以[双层隧道实验](../docs/hachimi.zh-CN.md#双层隧道实验)为对照，在真实窄上行和 IPv6 线路核对分片、握手成功率、满载 RTT 和实际计量；验证已建连接遇到路径 MTU 突降后能否持续收发，不因一次丢包就缩包。
 
 ## P1 · 降低交互尾延迟

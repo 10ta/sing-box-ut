@@ -4,6 +4,7 @@
 #   + files copied from sing-box-lx (lx-files.txt)
 #   + overlay/ (our own files)
 #   + patches/*.patch, in order
+#   + patches/deps/: patched Go dependencies (scripts/patch-deps.py)
 #
 # usage: scripts/prepare.sh [OUT_DIR]          (default: work)
 # environment:
@@ -121,10 +122,23 @@ for i in "${!patches[@]}"; do
   fi
 done
 
+# Patched Go dependencies (patches/deps/<module>/*.patch): unpacked into
+# third_party/, patched, and replaced in go.mod. The go.mod edit is staged
+# like the patches before the last one, so "git diff" still shows only the
+# last patch (when that patch leaves go.mod alone).
+echo "third_party/" >> "$out/.git/info/exclude"
+gomod_clean=0
+git -C "$out" diff --quiet -- go.mod && gomod_clean=1
+deps=$(python3 -I "$root/scripts/patch-deps.py" "$out" "$root/patches/deps") ||
+  { echo "prepare: cannot patch the Go dependencies" >&2; exit 1; }
+[ -z "$deps" ] || echo "prepare: patched dependencies: $deps"
+if [ -n "$deps" ] && [ "$gomod_clean" = 1 ]; then git -C "$out" add go.mod; fi
+
 {
   echo "UPSTREAM_REF=$UPSTREAM_REF"
   echo "UPSTREAM_SHA=$(git -C "$out" rev-parse HEAD)"
   echo "LX_REF=$LX_REF"
   echo "LX_SHA=$lx_sha"
   echo "PATCH_3WAY=${merged[*]:-}"
+  echo "DEPS_PATCHED=$(echo $deps)"
 } | tee "$out/.ut-refs"

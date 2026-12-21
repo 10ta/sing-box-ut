@@ -31,7 +31,7 @@ git pull --rebase
 
 ## Quick test runs
 
-A push to any branch other than `main` and `dashboard-pages` runs the `test` workflow instead of a release build: vet, unit tests, the linux/amd64, linux/arm64 and windows/amd64 binaries, the Xray interop test and the client examples. Android, SFW, macOS and the dashboard build only when their own inputs changed against `main` (for another sing-box tag, all of them). Nothing is published and no issue is opened; a merge into `main` triggers publication only for paths matched by `build.yml`.
+A push to any branch other than `main` and `dashboard-pages` runs the `test` workflow instead of a release build: vet, unit tests, the linux/amd64, linux/arm64 and windows/amd64 binaries, the Xray interop test and the client examples. Android, SFW, macOS and the dashboard build only when their own inputs changed against `main` (all of them for another sing-box tag, or for a change to `patches/deps/`, `scripts/prepare.sh` or `scripts/patch-deps.py`). Nothing is published and no issue is opened; a merge into `main` triggers publication only for paths matched by `build.yml`.
 
 ```bash
 git switch -c test/my-change
@@ -39,6 +39,12 @@ git push -u origin test/my-change
 ```
 
 **Actions → test → Run workflow** does the same for any branch, and can try another sing-box tag or sing-box-lx commit (`upstream_ref`, `lx_ref`) or pick the optional jobs (`parts`: `auto`, `none`, or any of `android sfw macos dashboard`).
+
+## Patched Go dependencies
+
+A fix that belongs in a Go dependency, such as quic-go, goes in `patches/deps/<module path>/NNNN-<topic>.patch` (paths relative to the module root). `prepare.sh` runs `scripts/patch-deps.py`: it downloads the version `go.mod` requires from the module proxy, checks it against `go.sum`, unpacks it into `work/third_party/<module path>`, applies the patches and adds a `replace` to `go.mod`. `.ut-refs` lists the patched modules (`DEPS_PATCHED`). Mark added lines `// ut:` and keep each patch to the lines it fixes.
+
+When the pin moves and a patch no longer applies, the build fails with a `patch-deps:` line. If the new version fixes the problem, delete the patch (and its folder when empty); otherwise regenerate it on the new version.
 
 ## A new sing-box minor version
 
