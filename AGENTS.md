@@ -54,6 +54,7 @@ Run from the repository root.
 - lx files are copied verbatim; changes to them go into a patch, never into `lx-files.txt` tricks.
 - Commits: Conventional Commits in English. Author and committer `10ta <84114181+10ta@users.noreply.github.com>`. Changes reach the repository as one `git format-patch` file per delivery.
 - Shell commands given to the user must run in fish as root (no bash-only syntax, no sudo).
+- Config examples given to the user are complete and ready to paste. Show the enclosing object and one neighbouring line, and write out every option of each object shown, including options that stay unchanged or keep their defaults in that step. Each step of a comparison then states its whole setting. Do not elide fields with `…` or comments. Only repository documentation replaces secrets with placeholders.
 
 ## Compatibility checks
 
