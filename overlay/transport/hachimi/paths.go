@@ -142,12 +142,13 @@ func raisePathBuffers(conn any) {
 // ends, writes are dropped. A read error on a socket that is not the active
 // path parks it the same way rather than ending the connection.
 type pathSocket struct {
-	conn      net.Conn
-	remote    net.Addr
-	active    atomic.Bool
-	retired   atomic.Bool
-	done      chan struct{}
-	closeOnce sync.Once
+	conn       net.Conn
+	remote     net.Addr
+	transition sync.Mutex // serialize switching with retirement on a read error
+	active     bool       // guarded by transition
+	retired    atomic.Bool
+	done       chan struct{}
+	closeOnce  sync.Once
 }
 
 func newPathSocket(conn net.Conn) *pathSocket {
@@ -181,10 +182,9 @@ func (s *pathSocket) ReadFrom(p []byte) (int, net.Addr, error) {
 		if s.closed() {
 			return 0, nil, net.ErrClosed
 		}
-		if s.active.Load() {
+		if !s.retire() {
 			return n, s.remote, err
 		}
-		s.retire()
 	}
 }
 
@@ -193,21 +193,60 @@ func (s *pathSocket) WriteTo(p []byte, _ net.Addr) (int, error) {
 		return len(p), nil
 	}
 	n, err := s.conn.Write(p)
-	if err != nil && !s.active.Load() {
-		return len(p), nil
+	if err != nil {
+		s.transition.Lock()
+		active := s.active
+		s.transition.Unlock()
+		if !active {
+			return len(p), nil
+		}
 	}
 	return n, err
 }
 
-func (s *pathSocket) retire() {
-	if s.retired.CompareAndSwap(false, true) {
+// A successful probe doesn't pin a socket: a read error can still park it
+// before Switch. Never select a parked socket (its writes are discarded),
+// or park one whose switch has just been accepted by quic-go. Switch only
+// queues a path change; no socket I/O runs under this lock.
+func (s *pathSocket) activate(switchPath func() error) error {
+	s.transition.Lock()
+	defer s.transition.Unlock()
+	if s.retired.Load() {
+		return net.ErrClosed
+	}
+	if err := switchPath(); err != nil {
+		return err
+	}
+	s.active = true
+	return nil
+}
+
+func (s *pathSocket) deactivate() {
+	s.transition.Lock()
+	s.active = false
+	s.transition.Unlock()
+}
+
+// False means the socket is active: surface its error instead of parking it.
+func (s *pathSocket) retire() bool {
+	s.transition.Lock()
+	if s.active {
+		s.transition.Unlock()
+		return false
+	}
+	closeSocket := !s.retired.Swap(true)
+	s.transition.Unlock()
+	if closeSocket {
 		_ = s.conn.Close()
 	}
+	return true
 }
 
 func (s *pathSocket) Close() error {
 	s.closeOnce.Do(func() {
+		s.transition.Lock()
 		s.retired.Store(true)
+		s.transition.Unlock()
 		close(s.done)
 		_ = s.conn.Close()
 	})
@@ -318,6 +357,13 @@ type pathSelector struct {
 	options  PathSelectionOptions
 	ctx      context.Context
 
+	// Switch schedules an asynchronous replacement of quic-go's sendConn.
+	// InitialPacketSize and RemoteAddr read that pointer. Capture both before
+	// the first switch: all paths use the same codec and server (no hopping).
+	initialSize quicCongestion.ByteCount
+	remote      M.Socksaddr
+	pathAddr    *atomic.Pointer[pathLocalAddr]
+
 	current    *pathCandidate // nil: the handshake path
 	curSamples pathSamples    // the connection's latest RTT, one per round
 	curSent    []uint64       // packets sent per round
@@ -339,24 +385,25 @@ type pathSelector struct {
 	// After a switch: the new sender and connection counters, logged each
 	// round until traceUntil (a 56 s upload stall right after a switch,
 	// D, 2026-12-20, left no trace in the logs).
-	sender     quicCongestion.CongestionControlEx
-	traceUntil time.Time
-	traceAt    time.Time
-	traceStats quic.ConnectionStats
+	sender       quicCongestion.CongestionControlEx
+	traceUntil   time.Time
+	traceAt      time.Time
+	traceStats   quic.ConnectionStats
+	traceWritten uint64
 
 	watch *connWatch // the stall log's view of the sender (stall.go)
 }
 
-func (c *Client) startPathSelection(quicConn *quic.Conn, watch *connWatch) {
-	if !c.pathSelection.Enabled {
-		return
-	}
+func (c *Client) startPathSelection(quicConn *quic.Conn, watch *connWatch, pathAddr *atomic.Pointer[pathLocalAddr]) {
 	s := &pathSelector{
-		client:   c,
-		quicConn: quicConn,
-		options:  c.pathSelection,
-		ctx:      quicConn.Context(),
-		watch:    watch,
+		client:      c,
+		quicConn:    quicConn,
+		options:     c.pathSelection,
+		ctx:         quicConn.Context(),
+		watch:       watch,
+		initialSize: quicConn.InitialPacketSize(),
+		remote:      M.SocksaddrFromNet(quicConn.RemoteAddr()).Unwrap(),
+		pathAddr:    pathAddr,
 	}
 	go s.run()
 }
@@ -412,8 +459,7 @@ func (s *pathSelector) cleanup() {
 }
 
 func (s *pathSelector) addCandidate() error {
-	remote := M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap()
-	conn, err := s.client.dialer.DialContext(s.ctx, N.NetworkUDP, remote)
+	conn, err := s.client.dialer.DialContext(s.ctx, N.NetworkUDP, s.remote)
 	if err != nil {
 		return E.Cause(err, "open candidate socket")
 	}
@@ -503,6 +549,12 @@ func (s *pathSelector) trace(now time.Time, stats quic.ConnectionStats) {
 		saturatingSub(stats.PacketsSent, last.PacketsSent), saturatingSub(stats.PacketsReceived, last.PacketsReceived),
 		saturatingSub(stats.PacketsLost, last.PacketsLost),
 		stats.LatestRTT.Round(time.Millisecond), stats.SmoothedRTT.Round(time.Millisecond), stats.CongestionWindow/1024)
+	line += fmt.Sprintf("; QUIC tx %d B rx %d B", saturatingSub(stats.BytesSent, last.BytesSent), saturatingSub(stats.BytesReceived, last.BytesReceived))
+	if s.watch != nil {
+		written := s.watch.written.Load()
+		line += fmt.Sprintf("; TCP writes completed %d B", saturatingSub(written, s.traceWritten))
+		s.traceWritten = written
+	}
 	if s.sender != nil {
 		if state, ok := congestion.StateOf(s.sender); ok {
 			line += "; sender " + state.String()
@@ -585,20 +637,23 @@ func (s *pathSelector) evaluate() {
 }
 
 func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, currentLoss float64) {
-	if err := next.path.Switch(); err != nil {
+	if err := next.socket.activate(next.path.Switch); err != nil {
 		next.streak = 0
 		s.logf(true, "switch to %s: %v", next, err)
 		return
 	}
-	next.socket.active.Store(true)
+	s.pathAddr.Store(&pathLocalAddr{next.socket.LocalAddr()})
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
-	s.sender = congestion.NewSender(s.quicConn.InitialPacketSize(), s.client.congestion)
+	s.sender = congestion.NewSender(s.initialSize, s.client.congestion)
 	s.quicConn.SetCongestionControl(s.sender)
 	s.watch.setSender(s.sender)
 	s.traceAt = time.Now()
 	s.traceUntil = s.traceAt.Add(pathTraceFor)
 	s.traceStats = s.quicConn.ConnectionStats()
+	if s.watch != nil {
+		s.traceWritten = s.watch.written.Load()
+	}
 	s.logf(false, "switched to %s: %v → %v, loss %.1f%% → %.1f%%",
 		next, currentRTT.Round(time.Millisecond), next.samples.median().Round(time.Millisecond),
 		currentLoss*100, next.samples.loss()*100)
@@ -607,7 +662,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	s.candidates = slices.DeleteFunc(s.candidates, func(candidate *pathCandidate) bool { return candidate == next })
 	if previous != nil {
 		// stays a candidate: switching back needs no new socket
-		previous.socket.active.Store(false)
+		previous.socket.deactivate()
 		previous.samples.reset()
 		previous.streak = 0
 		previous.warm = false

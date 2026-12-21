@@ -121,6 +121,7 @@ type udpPacketConn struct {
 	cancel          context.CancelCauseFunc
 	sessionID       uint32
 	quicConn        *quic.Conn
+	pathAddr        *atomic.Pointer[pathLocalAddr]
 	data            chan *udpMessage
 	udpMTU          int
 	packetId        atomic.Uint32
@@ -310,7 +311,13 @@ func (c *udpPacketConn) closeWithError(err error) {
 	c.cancel(err)
 }
 
+// A concrete wrapper allows the address type to change between dialers.
+type pathLocalAddr struct{ addr net.Addr }
+
 func (c *udpPacketConn) LocalAddr() net.Addr {
+	if c.pathAddr != nil {
+		return c.pathAddr.Load().addr
+	}
 	return c.quicConn.LocalAddr()
 }
 

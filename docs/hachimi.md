@@ -10,11 +10,11 @@
 - At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
 - `max_mbps`: an optional cap in Mbit/s on the wire, shared by all connections of the inbound (what the server sends) or outbound (what the client sends). Connections that want more than an equal part split the cap evenly, weighted by 1 − their loss rate; one that needs less (a slower path, an idle or light application) keeps what it needs and leaves the rest to the others; a single connection gets all of it. Recomputed every 50 ms from what each one sent.
 
-Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `gecko` and `sunshine`, not standalone `salamander`. With no obfuscation or matching Gecko settings, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
+Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `gecko` and `meow`, not standalone `salamander`. With no obfuscation or matching Gecko settings, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
 
-**Sunshine (optional):** replace `obfs` in both hachimi examples below with `"obfs": { "type": "sunshine", "password": "<OBFS_PASSWORD>" }`. Use the same high-entropy random secret on both ends, e.g. 32 random bytes encoded as Base64. Do not reuse a user password or set Gecko's `min_packet_size` or `max_packet_size`. Both peers need hachimi with this mode; it does not interoperate with Sunshine, Moonlight or stock hysteria2.
+**[Meow v1](../protocol/meow.md)** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password or set Gecko's `min_packet_size` or `max_packet_size`. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
 
-Both directions use the encrypted video layout. Each 1392-byte UDP payload contains a 12-byte IV, a 4-byte little-endian frame number, a 16-byte AES-256-GCM tag and 1360 bytes of ciphertext (2-byte length, up to 1358 QUIC bytes, padding). Handshakes and ACKs are padded too, without batching or splitting, so downloads can use substantially more upstream bandwidth. The path must carry 1392-byte UDP payloads (ordinary IPv4 MTU ≥ 1420, IPv6 ≥ 1440). This mode disables path MTU discovery; reducing `initial_packet_size` does not shrink the outer packet. Ports stay as configured. This does not reproduce a real stream's direction, port roles or TCP setup.
+Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM using direction-specific keys. The UDP payload adds 36 bytes, up to 1392 bytes total. No batching or padding: length and timing are visible. Meow disables path MTU discovery and caps the inner packet at 1356 bytes; the Chrome parrot may choose a smaller initial size. Full-size packets require an ordinary IPv4 / IPv6 path MTU of at least 1420 / 1440 bytes. The `max_mbps` accounting includes the framing overhead.
 
 Server (`inbounds`):
 
@@ -41,7 +41,7 @@ Client (`outbounds`):
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or sunshine; omit for none
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or meow; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
@@ -85,6 +85,14 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 ```
 
 A connection that kept receiving during the wait points at the target (the website answered late); one that received nothing, or lost much, points at the tunnel. Long polls (requests a server holds until it has news, e.g. messengers) log their wait too. `grep stall:` finds them all.
+
+If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
+
+To measure UDP payloads in the prepared source tree, run the following command. It counts UDP bytes and packets in both directions for 8 MiB downloads, uploads and duplex transfers (handshake included, IP/UDP headers excluded), and exercises a sustained upload with a second interactive stream during a path switch. This is a local measurement, not a WAN speed test.
+
+```sh
+HACHIMI_METER=1 go test -count=3 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch)$'
+```
 
 ## Tuning
 

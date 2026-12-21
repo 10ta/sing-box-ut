@@ -12,7 +12,7 @@ const mbpsToBytes = 1_000_000 / 8
 type obfsSettings struct {
 	geckoPassword                string
 	minPacketSize, maxPacketSize int
-	sunshinePassword             string
+	meowPassword                 string
 }
 
 func obfsOptions(obfs *option.HachimiObfs) (obfsSettings, error) {
@@ -25,13 +25,13 @@ func obfsOptions(obfs *option.HachimiObfs) (obfsSettings, error) {
 	switch obfs.Type {
 	case hachimi.ObfsTypeGecko:
 		return obfsSettings{geckoPassword: obfs.Password, minPacketSize: obfs.MinPacketSize, maxPacketSize: obfs.MaxPacketSize}, nil
-	case hachimi.ObfsTypeSunshine:
+	case hachimi.ObfsTypeMeow:
 		if obfs.MinPacketSize != 0 || obfs.MaxPacketSize != 0 {
-			return obfsSettings{}, E.New("sunshine: fixed 1392-byte packets; min_packet_size and max_packet_size are gecko only")
+			return obfsSettings{}, E.New("meow: min_packet_size and max_packet_size are gecko only")
 		}
-		return obfsSettings{sunshinePassword: obfs.Password}, nil
+		return obfsSettings{meowPassword: obfs.Password}, nil
 	case hachimi.ObfsTypeSalamander:
-		return obfsSettings{}, E.New("obfs: hachimi supports gecko and sunshine, not salamander")
+		return obfsSettings{}, E.New("obfs: hachimi supports gecko and meow, not salamander")
 	default:
 		return obfsSettings{}, E.New("unknown obfs type: ", obfs.Type)
 	}

@@ -30,7 +30,7 @@ import (
 type ServiceOptions struct {
 	Context            context.Context
 	Logger             logger.Logger
-	SunshinePassword   string
+	MeowPassword       string
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -52,7 +52,7 @@ type ServerHandler interface {
 type Service[U comparable] struct {
 	ctx                context.Context
 	logger             logger.Logger
-	sunshinePassword   string
+	meowPassword       string
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -87,11 +87,11 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 	if len(options.TLSConfig.NextProtos()) == 0 {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
-	if options.SunshinePassword != "" {
+	if options.MeowPassword != "" {
 		if options.GeckoPassword != "" {
-			return nil, E.New("sunshine and gecko cannot be combined")
+			return nil, E.New("meow and gecko cannot be combined")
 		}
-		configureSunshine(quicConfig, &options.Congestion)
+		configureMeow(quicConfig, &options.Congestion)
 	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
@@ -107,7 +107,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 	return &Service[U]{
 		ctx:                options.Context,
 		logger:             options.Logger,
-		sunshinePassword:   options.SunshinePassword,
+		meowPassword:       options.MeowPassword,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -136,8 +136,8 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 		return err
 	}
 	var options qtls.ListenOptions
-	if s.sunshinePassword != "" {
-		options.PacketCodec = newSunshineCodec(s.sunshinePassword, true)
+	if s.meowPassword != "" {
+		options.PacketCodec = newMeowCodec(s.meowPassword, true)
 	} else if s.geckoPassword != "" {
 		options.PacketCodec = NewGeckoCodec([]byte(s.geckoPassword), s.geckoMinPacketSize, s.geckoMaxPacketSize)
 	}

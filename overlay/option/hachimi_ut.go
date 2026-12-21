@@ -4,7 +4,7 @@ import "github.com/sagernet/sing/common/json/badoption"
 
 // MinPacketSize and MaxPacketSize apply to gecko only.
 type HachimiObfs struct {
-	Type          string `json:"type,omitempty" enum:"gecko,sunshine"`
+	Type          string `json:"type,omitempty" enum:"gecko,meow"`
 	Password      string `json:"password,omitempty"`
 	MinPacketSize int    `json:"min_packet_size,omitempty"`
 	MaxPacketSize int    `json:"max_packet_size,omitempty"`

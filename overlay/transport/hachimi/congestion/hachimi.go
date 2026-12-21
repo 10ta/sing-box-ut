@@ -41,8 +41,8 @@ type Options struct {
 	// Limiter is shared by every connection of one inbound or outbound; nil
 	// means no rate cap.
 	Limiter *RateLimiter
-	// FixedDatagramSize charges a padded UDP payload instead of its QUIC bytes.
-	FixedDatagramSize uint64
+	// DatagramOverhead counts outer framing beyond the QUIC payload.
+	DatagramOverhead uint64
 	// QueueTarget is the most queue the delay brake tolerates; 0 = 30 ms.
 	QueueTarget time.Duration
 	Tuning      Tuning
@@ -138,7 +138,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b.h.limiter = options.Limiter
 	if options.Limiter != nil {
 		b.h.share = &limiterShare{}
-		b.h.fixedDatagramSize = options.FixedDatagramSize
+		b.h.datagramOverhead = options.DatagramOverhead
 	}
 	b.h.p = options.params()
 	return b
@@ -203,10 +203,10 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
-	limiter           *RateLimiter
-	fixedDatagramSize uint64
-	share             *limiterShare // this connection's part of limiter
-	p                 params
+	limiter          *RateLimiter
+	datagramOverhead uint64
+	share            *limiterShare // this connection's part of limiter
+	p                params
 
 	// Phase each sent packet was paced in, by packet number; 0 = unknown.
 	phases [phaseRingSize]sendPhase
@@ -266,7 +266,7 @@ func (b *bbrSender) currentPhaseUT() sendPhase {
 }
 
 func (b *bbrSender) wireSizeUT(bytes congestion.ByteCount) uint64 {
-	return max(uint64(bytes), b.h.fixedDatagramSize) + wireOverhead
+	return uint64(bytes) + b.h.datagramOverhead + wireOverhead
 }
 
 // onPacketSentUT tags the packet with its pacing phase and charges the

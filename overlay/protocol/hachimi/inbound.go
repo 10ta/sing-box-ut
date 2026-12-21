@@ -118,7 +118,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	hysteriaService, err := hachimi.NewService[int](hachimi.ServiceOptions{
 		Context:            ctx,
 		Logger:             logger,
-		SunshinePassword:   obfs.sunshinePassword,
+		MeowPassword:       obfs.meowPassword,
 		GeckoPassword:      obfs.geckoPassword,
 		GeckoMinPacketSize: obfs.minPacketSize,
 		GeckoMaxPacketSize: obfs.maxPacketSize,

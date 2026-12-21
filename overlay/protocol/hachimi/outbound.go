@@ -79,7 +79,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		ServerPorts:        options.ServerPorts,
 		HopInterval:        time.Duration(options.HopInterval),
 		HopIntervalMax:     time.Duration(options.HopIntervalMax),
-		SunshinePassword:   obfs.sunshinePassword,
+		MeowPassword:       obfs.meowPassword,
 		GeckoPassword:      obfs.geckoPassword,
 		GeckoMinPacketSize: obfs.minPacketSize,
 		GeckoMaxPacketSize: obfs.maxPacketSize,

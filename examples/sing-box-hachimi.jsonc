@@ -5,7 +5,7 @@
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or sunshine; omit for none
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or meow; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports

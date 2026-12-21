@@ -534,17 +534,17 @@ func TestShareJoinAndIdle(t *testing.T) {
 	}
 }
 
-func TestRateLimiterPaddedPackets(t *testing.T) {
-	for fixed, want := range map[uint64]uint64{0: 50 + 28, 1392: 1392 + 28} {
+func TestRateLimiterDatagramOverhead(t *testing.T) {
+	for _, overhead := range []uint64{0, 36} {
 		l := NewRateLimiter(1_000_000)
-		b := NewSender(simPacketSize, Options{Limiter: l, FixedDatagramSize: fixed}).(*bbrSender)
+		b := NewSender(simPacketSize, Options{Limiter: l, DatagramOverhead: overhead}).(*bbrSender)
 		b.SetRTTStatsProvider(&simRTT{smoothed: time.Millisecond})
 		b.onPacketSentUT(simEpoch, 1, 50)
-		if got := l.burst - uint64(l.tokens); got != want {
-			t.Fatalf("fixed size %d: charged %d, want %d", fixed, got, want)
+		if got := l.burst - uint64(l.tokens); got != 50+overhead+28 {
+			t.Fatalf("overhead %d: charged %d", overhead, got)
 		}
-		l.tokens = 1300
-		if b.hasLimiterBudgetUT(simEpoch) != (fixed == 0) {
+		l.tokens = float64(simPacketSize + wireOverhead)
+		if b.hasLimiterBudgetUT(simEpoch) != (overhead == 0) {
 			t.Fatal("incorrect wire budget")
 		}
 	}

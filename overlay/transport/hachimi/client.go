@@ -35,7 +35,7 @@ type ClientOptions struct {
 	ServerPorts        []string
 	HopInterval        time.Duration
 	HopIntervalMax     time.Duration
-	SunshinePassword   string
+	MeowPassword       string
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -58,7 +58,7 @@ type Client struct {
 	serverPorts        []uint16
 	hopInterval        time.Duration
 	hopIntervalMax     time.Duration
-	sunshinePassword   string
+	meowPassword       string
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -97,11 +97,11 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if len(options.TLSConfig.NextProtos()) == 0 {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
-	if options.SunshinePassword != "" {
+	if options.MeowPassword != "" {
 		if options.GeckoPassword != "" {
-			return nil, E.New("sunshine and gecko cannot be combined")
+			return nil, E.New("meow and gecko cannot be combined")
 		}
-		configureSunshine(quicConfig, &options.Congestion)
+		configureMeow(quicConfig, &options.Congestion)
 	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
@@ -136,7 +136,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		serverPorts:        serverPorts,
 		hopInterval:        options.HopInterval,
 		hopIntervalMax:     options.HopIntervalMax,
-		sunshinePassword:   options.SunshinePassword,
+		meowPassword:       options.MeowPassword,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -237,8 +237,8 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 }
 
 func (c *Client) packetCodec() quic.PacketCodec {
-	if c.sunshinePassword != "" {
-		return newSunshineCodec(c.sunshinePassword, false)
+	if c.meowPassword != "" {
+		return newMeowCodec(c.meowPassword, false)
 	}
 	if c.geckoPassword != "" {
 		return NewGeckoCodec([]byte(c.geckoPassword), c.geckoMinPacketSize, c.geckoMaxPacketSize)
@@ -347,7 +347,10 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		<-quicConn.Context().Done()
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
-	c.startPathSelection(quicConn, conn.watch)
+	if c.pathSelection.Enabled {
+		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
+		c.startPathSelection(quicConn, conn.watch, &conn.pathAddr)
+	}
 	return conn, nil
 }
 
@@ -361,13 +364,15 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		conn.releaseStream(false)
 		return nil, err
 	}
-	return &clientConn{
+	clientStream := &clientConn{
 		Stream:      stream,
 		parent:      conn,
 		destination: destination,
 		keepSession: qtls.KeepSessionFromContext(ctx),
 		wait:        streamWait{watch: conn.watch},
-	}, nil
+	}
+	clientStream.wait.register(destination)
+	return clientStream, nil
 }
 
 func (c *Client) ListenPacket(ctx context.Context) (net.PacketConn, error) {
@@ -385,6 +390,9 @@ func (c *Client) ListenPacket(ctx context.Context) (net.PacketConn, error) {
 	clientPacketConn := newUDPPacketConn(c.ctx, conn.quicConn, func() {
 		conn.releaseUDPSession(sessionID)
 	})
+	if c.pathSelection.Enabled {
+		clientPacketConn.pathAddr = &conn.pathAddr
+	}
 	conn.access.Lock()
 	select {
 	case <-conn.connDone:
@@ -462,6 +470,7 @@ type clientQUICConnection struct {
 	udpSessionID uint32
 	streams      int
 	closeIdle    *atomic.Bool
+	pathAddr     atomic.Pointer[pathLocalAddr]
 	watch        *connWatch // stall log (stall.go); nil without a logger
 }
 
@@ -547,14 +556,15 @@ type clientConn struct {
 	parent         *clientQUICConnection
 	destination    M.Socksaddr
 	keepSession    bool
-	requestWritten bool
+	writeAccess    sync.Mutex
+	requestWritten atomic.Bool
 	responseRead   bool
 	closeOnce      sync.Once
 	wait           streamWait // stall log (stall.go)
 }
 
 func (c *clientConn) NeedHandshake() bool {
-	return !c.requestWritten
+	return !c.requestWritten.Load()
 }
 
 func (c *clientConn) Read(p []byte) (n int, err error) {
@@ -583,18 +593,24 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 }
 
 func (c *clientConn) Write(p []byte) (n int, err error) {
-	if !c.requestWritten {
+	// quic-go serializes writes inside the stream. Include the first request
+	// header and timing in that ordering when callers write concurrently.
+	c.writeAccess.Lock()
+	defer c.writeAccess.Unlock()
+	if c.wait.watch != nil {
+		c.wait.beginWrite(time.Now())
+		defer func() { c.wait.endWrite(c.destination, n, len(p), err) }()
+	}
+	if !c.requestWritten.Load() {
 		buffer := protocol.WriteTCPRequest(c.destination.String(), p)
 		defer buffer.Release()
-		c.wait.wrote(time.Now()) // before: the reply may be read before Write returns
 		_, err = c.Stream.Write(buffer.Bytes())
 		if err != nil {
 			return 0, qtls.WrapError(err)
 		}
-		c.requestWritten = true
+		c.requestWritten.Store(true)
 		return len(p), nil
 	}
-	c.wait.wrote(time.Now())
 	n, err = c.Stream.Write(p)
 	return n, qtls.WrapError(err)
 }
@@ -614,6 +630,9 @@ func (c *clientConn) Close() error {
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,
 	// but a past write deadline does; buffered data and the FIN are unaffected.
 	c.Stream.SetWriteDeadline(time.Now())
-	c.closeOnce.Do(func() { c.parent.releaseStream(c.keepSession) })
+	c.closeOnce.Do(func() {
+		c.wait.unregister()
+		c.parent.releaseStream(c.keepSession)
+	})
 	return err
 }

@@ -3,6 +3,7 @@ package hachimi
 import (
 	"context"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -93,5 +94,76 @@ func TestConnWatchSince(t *testing.T) {
 	// Older than every kept sample: the oldest kept (10 s, the first 10 were overwritten).
 	if got := w.since(base).at; !got.Equal(base.Add(10 * time.Second)) {
 		t.Fatalf("since 0 s: got %v", got.Sub(base))
+	}
+}
+
+// Hold a real upload in QUIC flow control by not reading at the server.
+// The wait for data and the write duration are independent diagnostics.
+type pauseReader struct {
+	echoHandler
+	resume chan struct{}
+}
+
+func (h pauseReader) NewConnectionEx(ctx context.Context, c net.Conn, _ M.Socksaddr, _ M.Socksaddr, _ N.CloseHandlerFunc) {
+	go func() {
+		defer c.Close()
+		select {
+		case <-h.resume:
+		case <-ctx.Done():
+			return
+		}
+		_, _ = io.Copy(io.Discard, c)
+	}()
+}
+
+func TestPendingUpload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	h := pauseReader{resume: make(chan struct{})}
+	server := startTestService(t, ctx, testObfsMode{}, h, nil)
+	logs := newTestLogger(t)
+	client, err := NewClient(ClientOptions{Context: ctx, Dialer: N.SystemDialer, Logger: logs, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseWithError(io.EOF)
+	conn, err := client.DialConn(ctx, M.ParseSocksaddr("upload.test:80"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err = conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := conn.Write(make([]byte, 9<<20)); done <- err }()
+	deadline := time.After(9 * time.Second)
+	for !logs.has("stall: TCP write pending to upload.test:80", "QUIC tx") {
+		select {
+		case err := <-done:
+			t.Fatalf("upload ended before diagnostic: %v", err)
+		case <-deadline:
+			t.Fatal("no live pending-write report")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	close(h.resume)
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !logs.has("stall: TCP write finished to upload.test:80", "9437184/9437184 B") {
+		t.Fatal("no completed-write report")
+	}
+	watch := conn.(*clientConn).wait.watch
+	if err = conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	watch.access.Lock()
+	defer watch.access.Unlock()
+	if len(watch.streams) != 0 {
+		t.Fatal("closed stream retained by sampler")
 	}
 }

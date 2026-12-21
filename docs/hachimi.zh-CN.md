@@ -10,11 +10,11 @@
 - 稳态在途数据最多 1.5 BDP（BBR 是 2），ACK 聚合的补偿最多再加 0.25 BDP。
 - `max_mbps`：可选的速率上限，单位 Mbit/s，按线上字节计，同一个入站（服务端发出的）或出站（客户端发出的）的所有连接共用。都想多要的连接平分，按 1 − 各自丢包率加权；用不满一份的连接（路径更慢、应用空闲或流量小）只拿它要的，余下的归其它连接；只有一条连接时它拿全部。每 50 ms 按各连接实际发出的量重算一次。
 
-和 hysteria2 选项的区别：没有 `up_mbps`、`down_mbps`、`ignore_client_bandwidth`、`bbr_profile`、`brutal_debug`、`realm`。`obfs` 支持 `gecko` 和 `sunshine`，仍不支持单独的 `salamander`。两端都不混淆或都用相同的 Gecko 设置时，hachimi 和 hysteria2 可以互连（hachimi 服务端负责下载方向的拥塞控制，不用 Brutal）。`ut_reroute` 暂不适用于 hachimi。
+和 hysteria2 选项的区别：没有 `up_mbps`、`down_mbps`、`ignore_client_bandwidth`、`bbr_profile`、`brutal_debug`、`realm`。`obfs` 支持 `gecko` 和 `meow`，仍不支持单独的 `salamander`。两端都不混淆或都用相同的 Gecko 设置时，hachimi 和 hysteria2 可以互连（hachimi 服务端负责下载方向的拥塞控制，不用 Brutal）。`ut_reroute` 暂不适用于 hachimi。
 
-**Sunshine（可选）**：在两端的 hachimi 配置里把下方的 `obfs` 替换为 `"obfs": { "type": "sunshine", "password": "<OBFS_PASSWORD>" }`，使用相同的高熵随机密钥，建议 32 个随机字节的 Base64 文本。不要复用用户密码，也不要带 Gecko 的 `min_packet_size`、`max_packet_size`。只有支持此模式的 hachimi 两端才能互连，不能直接连接 Sunshine、Moonlight 或原版 hysteria2。
+**[Meow v1](../protocol/meow.md)** 是 Hachimi 独立的变长 UDP 封装。两端升级后，在下面的入站和出站同时设置 `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }`。两端使用相同的高熵随机密钥，例如 32 个随机字节的 Base64 文本；不要复用用户密码。不要设置 Gecko 专用的 `min_packet_size` 或 `max_packet_size`。不接受旧类型别名，不自动回退。若需分批升级，先在另一个端口部署新入站，再切换客户端。
 
-上传和下载都使用加密视频包外形，UDP 负载固定为 1392 字节：12 字节 IV、4 字节小端帧号、16 字节 AES-256-GCM 认证标签、1360 字节密文（2 字节长度、最多 1358 字节 QUIC 数据、填充）。握手和 ACK 也填满，不攒帧、不分片，因此下载时的上行流量可能明显增加。路径需能承载 1392 字节 UDP 负载（普通 IPv4 MTU 至少 1420，IPv6 至少 1440）。本模式关闭路径 MTU 探测，调小 `initial_packet_size` 不会缩短外层包。端口仍按配置使用，不模拟真实串流的方向、端口分工或 TCP 前奏。
+每个 QUIC 数据报使用 AES-256-GCM 独立认证加密，两个方向分别派生密钥。UDP 负载比内层多 36 字节，最多 1392 字节，不填充短包、不攒包。包长和时序仍可见。仅在此模式下将内层包长限制在 1356 字节以内并关闭路径 MTU 探测；启用 Chrome 模式时，QUIC 可能选择更小的初始包长。传送最大包时，普通 IPv4 / IPv6 路径的 MTU 至少需要 1420 / 1440 字节。`max_mbps` 的计量包含封装开销。
 
 服务端（`inbounds`）：
 
@@ -41,7 +41,7 @@
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // 端口跳跃，同 hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko 或 sunshine；不要混淆就省略
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko 或 meow；不要混淆就省略
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
@@ -85,6 +85,14 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 ```
 
 等待期间连接一直在收数据，说明是目标慢（网站回得晚）；什么也没收到或丢包很多，说明是隧道的问题。长轮询（服务端有消息才回的请求，比如聊天软件）也会记下它的等待。用 `grep stall:` 可以找出全部。
+
+一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
+
+要测实际 UDP 负载，在组装好的源码树中运行下方命令。它在本机分别下载、上传和双向传送 8 MiB，统计双向 UDP 字节与包数（含握手，不含 IP/UDP 头），另测切路中持续上传与小流回显。它不是公网测速。
+
+```sh
+HACHIMI_METER=1 go test -count=3 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch)$'
+```
 
 ## 调参
 

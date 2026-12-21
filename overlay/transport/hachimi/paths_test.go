@@ -208,17 +208,17 @@ func TestPathSelectionSwitches(t *testing.T) {
 			server := startService(t, ctx, mode)
 			var observe func([]byte)
 			var malformed atomic.Int64
-			if mode.sunshine != "" {
+			if mode.meow != "" {
 				// Inspect both directions at the UDP relay, including the
 				// handshake and path validation, not just codec unit tests.
 				observe = func(packet []byte) {
-					if len(packet) != 1392 || packet[11] != 'V' {
+					if len(packet) <= meowOverhead || len(packet) > meowMaxDatagram {
 						malformed.Add(1)
 					}
 				}
 				t.Cleanup(func() {
 					if n := malformed.Load(); n != 0 {
-						t.Errorf("%d non-video datagrams", n)
+						t.Errorf("%d out-of-range Meow datagrams", n)
 					}
 				})
 			}
@@ -230,15 +230,15 @@ func TestPathSelectionSwitches(t *testing.T) {
 			}, observe)
 			logger := newTestLogger(t)
 			client, err := NewClient(ClientOptions{
-				Context:          ctx,
-				Dialer:           N.SystemDialer,
-				Logger:           logger,
-				ServerAddress:    relay,
-				GeckoPassword:    mode.gecko,
-				SunshinePassword: mode.sunshine,
-				Password:         testPassword,
-				TLSConfig:        clientTLS(t, ctx),
-				PathSelection:    PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
+				Context:       ctx,
+				Dialer:        N.SystemDialer,
+				Logger:        logger,
+				ServerAddress: relay,
+				GeckoPassword: mode.gecko,
+				MeowPassword:  mode.meow,
+				Password:      testPassword,
+				TLSConfig:     clientTLS(t, ctx),
+				PathSelection: PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -267,12 +267,16 @@ func TestPathSelectionSwitches(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer packetConn.Close()
+			initialAddr := packetConn.LocalAddr().String()
 			udpEchoOnce(t, packetConn)
 
 			select {
 			case <-switched:
 			case <-time.After(20 * time.Second):
 				t.Fatal("no path switch")
+			}
+			if packetConn.LocalAddr().String() == initialAddr {
+				t.Fatal("UDP session kept the old local address")
 			}
 			// let the server follow: its address changes on the next packet
 			echoOnce(t, conn, 1024)
@@ -292,6 +296,9 @@ func TestPathSelectionSwitches(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			if n := switches.Load(); n > 2 {
 				t.Fatalf("%d switches between equal fast routes", n)
+			}
+			if !logger.has("after switch +", "TCP writes completed") || !logger.has("after switch +", "QUIC tx") {
+				t.Fatal("missing post-migration byte counts")
 			}
 			// the rounds after a switch log the new sender's state
 			if !logger.has("after switch +", "sender startup", "sender probe_bw", "sender drain") {
@@ -438,4 +445,41 @@ func TestRaisePathBuffers(t *testing.T) {
 	// nothing to raise: must neither panic nor loop
 	raisePathBuffers(plainPathConn{})
 	raisePathBuffers(nil)
+}
+
+func TestPathSocketSwitchAndRetire(t *testing.T) {
+	newSocket := func() *pathSocket {
+		local, remote := net.Pipe()
+		socket := newPathSocket(local)
+		t.Cleanup(func() { socket.Close(); remote.Close() })
+		return socket
+	}
+	dead := newSocket()
+	dead.retire()
+	if err := dead.activate(func() error { t.Fatal("selected parked socket"); return nil }); err != net.ErrClosed {
+		t.Fatalf("got %v", err)
+	}
+	failed := newSocket()
+	if err := failed.activate(func() error { return io.EOF }); err != io.EOF || !failed.retire() {
+		t.Fatal("failed switch left socket active")
+	}
+	// Read error arriving while quic-go is accepting a switch: the new path
+	// must not become a silent sink once the switch succeeds.
+	live := newSocket()
+	started := make(chan struct{})
+	parked := make(chan bool, 1)
+	if err := live.activate(func() error {
+		go func() { close(started); parked <- live.retire() }()
+		<-started
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if <-parked || live.retired.Load() {
+		t.Fatal("parked the active socket")
+	}
+	live.deactivate()
+	if !live.retire() {
+		t.Fatal("could not park former path")
+	}
 }

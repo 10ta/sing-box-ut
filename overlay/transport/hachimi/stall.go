@@ -10,6 +10,10 @@ package hachimi
 // sender's state: a connection that kept receiving meanwhile points at the
 // target, one that received nothing (or lost much) at the tunnel.
 //
+// Separately, the same sampler reports outstanding Write calls. A long
+// Write is not necessarily stuck: check connection progress alongside it.
+// No per-Write timer, goroutine, or allocation is needed.
+//
 // Times are taken just before each write: the answer can be read before
 // Write returns. Measured from the last write, not the first: an upload that takes long and
 // is then answered at once is no wait. A long poll (a request the server holds
@@ -46,6 +50,9 @@ type connWatch struct {
 	quicConn *quic.Conn
 	sender   atomic.Pointer[senderBox]
 
+	start   time.Time                   // monotonic origin for pending writes
+	written atomic.Uint64               // bytes accepted by completed TCP writes
+	streams map[*streamWait]M.Socksaddr // guarded by access
 	access  sync.Mutex
 	samples [connSamples]connSample
 	next    int
@@ -61,7 +68,7 @@ func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.
 	if log == nil {
 		return nil
 	}
-	w := &connWatch{logger: log, quicConn: quicConn}
+	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr)}
 	w.setSender(sender)
 	w.sample(time.Now())
 	go w.run()
@@ -87,7 +94,30 @@ func (w *connWatch) sample(now time.Time) {
 	w.samples[w.next] = connSample{at: now, stats: stats}
 	w.next = (w.next + 1) % connSamples
 	w.count = min(w.count+1, connSamples)
+	var oldest time.Time
+	var destination M.Socksaddr
+	var pending int
+	for stream, addr := range w.streams {
+		stamp := stream.writing.Load()
+		if stamp == 0 {
+			continue
+		}
+		began := w.start.Add(time.Duration(stamp - 1))
+		if now.Sub(began) < streamSlowAfter {
+			continue
+		}
+		pending++
+		if stamp != stream.reported && (oldest.IsZero() || began.Before(oldest)) {
+			oldest, destination = began, addr
+		}
+		stream.reported = stamp
+	}
 	w.access.Unlock()
+	// At most one line per sample regardless of the number of blocked streams.
+	if !oldest.IsZero() {
+		w.logger.Info("stall: TCP write pending to ", destination, " for ", now.Sub(oldest).Round(100*time.Millisecond),
+			" (", pending, " slow writes); ", w.activity(oldest))
+	}
 }
 
 // setSender records the controller now installed (path selection installs a
@@ -125,6 +155,7 @@ func (w *connWatch) activity(t time.Time) string {
 		saturatingSub(now.PacketsSent, start.stats.PacketsSent),
 		saturatingSub(now.PacketsLost, start.stats.PacketsLost),
 		now.LatestRTT.Round(time.Millisecond), now.SmoothedRTT.Round(time.Millisecond))
+	line += fmt.Sprintf("; QUIC tx %d B rx %d B", saturatingSub(now.BytesSent, start.stats.BytesSent), saturatingSub(now.BytesReceived, start.stats.BytesReceived))
 	if box := w.sender.Load(); box != nil {
 		if state, ok := congestion.StateOf(box.cc); ok {
 			line += "; sender " + state.String()
@@ -135,12 +166,53 @@ func (w *connWatch) activity(t time.Time) string {
 
 // streamWait is one stream's wait for an answer to its last write.
 type streamWait struct {
-	watch *connWatch
+	watch    *connWatch
+	writing  atomic.Int64 // nanoseconds since watch.start + 1; zero outside Write
+	reported int64        // last reported start; guarded by watch.access
 
 	access    sync.Mutex
 	since     time.Time // last write while not answered; zero: not waiting
 	requestAt time.Time
 	replyAt   time.Time // server reply; zero until it came
+}
+
+func (s *streamWait) register(destination M.Socksaddr) {
+	if w := s.watch; w != nil {
+		w.access.Lock()
+		w.streams[s] = destination
+		w.access.Unlock()
+	}
+}
+
+func (s *streamWait) unregister() {
+	if w := s.watch; w != nil {
+		w.access.Lock()
+		delete(w.streams, s)
+		w.access.Unlock()
+	}
+}
+
+// An incoming reply may clear since while Write is still outstanding.
+// Track the call separately from response timing and do not log payloads.
+func (s *streamWait) beginWrite(now time.Time) {
+	if w := s.watch; w != nil {
+		s.wrote(now)
+		s.writing.Store(int64(now.Sub(w.start)) + 1)
+	}
+}
+
+func (s *streamWait) endWrite(destination M.Socksaddr, n, size int, err error) {
+	w := s.watch
+	if w == nil {
+		return
+	}
+	stamp := s.writing.Swap(0)
+	w.written.Add(uint64(n))
+	began := w.start.Add(time.Duration(stamp - 1))
+	if elapsed := time.Since(began); stamp != 0 && elapsed >= streamSlowAfter {
+		w.logger.Info("stall: TCP write finished to ", destination, " after ", elapsed.Round(100*time.Millisecond),
+			" (", n, "/", size, " B, error=", err, "); ", w.activity(began))
+	}
 }
 
 func (s *streamWait) wrote(now time.Time) {
