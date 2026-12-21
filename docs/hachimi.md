@@ -2,7 +2,7 @@
 
 **English** · [简体中文](hachimi.zh-CN.md)
 
-`hachimi` is a new inbound and outbound pair built from hysteria2: the same wire format, options and port hopping, with its own congestion control at both ends (the server's governs downloads). Hysteria 2 under load either sends at a fixed rate (Brutal) or lets sing-quic's BBR fill the bottleneck queue; measured at peak hours, a download added 326–375 ms of latency with BBR (any profile), 159 ms with Brutal and 54 ms with tsubasa rc3. hachimi's controller is BBR with these changes:
+`hachimi` is a new inbound and outbound pair built from hysteria2: the same default wire format and port hopping, with its own congestion control at both ends (the server's governs downloads). Hysteria 2 under load either sends at a fixed rate (Brutal) or lets sing-quic's BBR fill the bottleneck queue; measured at peak hours, a download added 326–375 ms of latency with BBR (any profile), 159 ms with Brutal and 54 ms with tsubasa rc3. hachimi's controller is BBR with these changes:
 
 - Delay brake: when a round's smallest RTT sample stays above min RTT + a tenth of it (at least 10 ms, at most `queue_target`, 30 ms by default) while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
 - Loss compensation: pacing = gain × bandwidth / (1 − p), with p measured on packets sent in the drain phase (below capacity, so their loss is the path's), capped at 25 %.
@@ -10,7 +10,11 @@
 - At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
 - `max_mbps`: an optional cap in Mbit/s on the wire, shared by all connections of the inbound (what the server sends) or outbound (what the client sends). Connections that want more than an equal part split the cap evenly, weighted by 1 − their loss rate; one that needs less (a slower path, an idle or light application) keeps what it needs and leaves the rest to the others; a single connection gets all of it. Recomputed every 50 ms from what each one sent.
 
-Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`; `obfs` is `gecko` only (salamander is refused: gecko is salamander plus a split, padded handshake, so its first packets have no fixed size). A hysteria2 client can use a hachimi server (it gets hachimi's control for downloads, never Brutal), and a hachimi client can use a hysteria2 server. `ut_reroute` does not apply to hachimi yet.
+Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `gecko` and `sunshine`, not standalone `salamander`. With no obfuscation or matching Gecko settings, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
+
+**Sunshine (optional):** replace `obfs` in both hachimi examples below with `"obfs": { "type": "sunshine", "password": "<OBFS_PASSWORD>" }`. Use the same high-entropy random secret on both ends, e.g. 32 random bytes encoded as Base64. Do not reuse a user password or set Gecko's `min_packet_size` or `max_packet_size`. Both peers need hachimi with this mode; it does not interoperate with Sunshine, Moonlight or stock hysteria2.
+
+Both directions use the encrypted video layout. Each 1392-byte UDP payload contains a 12-byte IV, a 4-byte little-endian frame number, a 16-byte AES-256-GCM tag and 1360 bytes of ciphertext (2-byte length, up to 1358 QUIC bytes, padding). Handshakes and ACKs are padded too, without batching or splitting, so downloads can use substantially more upstream bandwidth. The path must carry 1392-byte UDP payloads (ordinary IPv4 MTU ≥ 1420, IPv6 ≥ 1440). This mode disables path MTU discovery; reducing `initial_packet_size` does not shrink the outer packet. Ports stay as configured. This does not reproduce a real stream's direction, port roles or TCP setup.
 
 Server (`inbounds`):
 
@@ -37,7 +41,7 @@ Client (`outbounds`):
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko only; omit for none
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or sunshine; omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports

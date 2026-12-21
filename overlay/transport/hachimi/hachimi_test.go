@@ -81,8 +81,16 @@ func testCertificate(t *testing.T) (string, string) {
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
 }
 
+type testObfsMode struct{ name, gecko, sunshine string }
+
+var testObfs = []testObfsMode{
+	{name: "plain"},
+	{name: "gecko", gecko: "gecko-password"},
+	{name: "sunshine", sunshine: "sunshine-password"},
+}
+
 // startService starts a hachimi service on loopback and returns its address.
-func startService(t *testing.T, ctx context.Context, geckoPassword string) M.Socksaddr {
+func startService(t *testing.T, ctx context.Context, mode testObfsMode) M.Socksaddr {
 	t.Helper()
 	logger := log.NewNOPFactory().Logger()
 	certificate, key := testCertificate(t)
@@ -100,13 +108,14 @@ func startService(t *testing.T, ctx context.Context, geckoPassword string) M.Soc
 	}
 	t.Cleanup(func() { serverTLS.Close() })
 	service, err := NewService[int](ServiceOptions{
-		Context:       ctx,
-		Logger:        logger,
-		GeckoPassword: geckoPassword,
-		TLSConfig:     serverTLS,
-		UDPTimeout:    time.Minute,
-		Handler:       echoHandler{},
-		Congestion:    congestion.Options{Limiter: congestion.NewRateLimiter(100_000_000 / 8)},
+		Context:          ctx,
+		Logger:           logger,
+		GeckoPassword:    mode.gecko,
+		SunshinePassword: mode.sunshine,
+		TLSConfig:        serverTLS,
+		UDPTimeout:       time.Minute,
+		Handler:          echoHandler{},
+		Congestion:       congestion.Options{Limiter: congestion.NewRateLimiter(100_000_000 / 8)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -202,23 +211,21 @@ func checkEcho(t *testing.T, ctx context.Context, client streamDialer) {
 }
 
 func TestHachimiLoopback(t *testing.T) {
-	for _, gecko := range []string{"", "gecko-password"} {
-		name := "plain"
-		if gecko != "" {
-			name = "gecko"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, mode := range testObfs {
+		t.Run(mode.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			server := startService(t, ctx, gecko)
+			server := startService(t, ctx, mode)
 			client, err := NewClient(ClientOptions{
-				Context:       ctx,
-				Dialer:        N.SystemDialer,
-				Logger:        log.NewNOPFactory().Logger(),
-				ServerAddress: server,
-				GeckoPassword: gecko,
-				Password:      testPassword,
-				TLSConfig:     clientTLS(t, ctx),
+				Context:          ctx,
+				Dialer:           N.SystemDialer,
+				Logger:           log.NewNOPFactory().Logger(),
+				ServerAddress:    server,
+				GeckoPassword:    mode.gecko,
+				SunshinePassword: mode.sunshine,
+				ChromeParrot:     mode.sunshine != "", // default in the outbound
+				Password:         testPassword,
+				TLSConfig:        clientTLS(t, ctx),
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -234,7 +241,7 @@ func TestHachimiLoopback(t *testing.T) {
 func TestHysteria2ClientCompatible(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := startService(t, ctx, "")
+	server := startService(t, ctx, testObfsMode{})
 	client, err := hysteria2.NewClient(hysteria2.ClientOptions{
 		Context:       ctx,
 		Dialer:        N.SystemDialer,

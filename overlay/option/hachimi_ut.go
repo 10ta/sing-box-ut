@@ -2,10 +2,9 @@ package option
 
 import "github.com/sagernet/sing/common/json/badoption"
 
-// HachimiObfs is gecko only: salamander without the split, padded handshake
-// leaves the first packets at a fixed size, so hachimi does not offer it.
+// MinPacketSize and MaxPacketSize apply to gecko only.
 type HachimiObfs struct {
-	Type          string `json:"type,omitempty" enum:"gecko"`
+	Type          string `json:"type,omitempty" enum:"gecko,sunshine"`
 	Password      string `json:"password,omitempty"`
 	MinPacketSize int    `json:"min_packet_size,omitempty"`
 	MaxPacketSize int    `json:"max_packet_size,omitempty"`

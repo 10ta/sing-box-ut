@@ -2,6 +2,10 @@
 
 按日期倒序追加。总纲见 [persona-protocol.md](persona-protocol.md)。
 
+## 2026-12-21：第一步改为上下行统一视频包
+
+上传也按主机推流的外形封装，短包不切 ENet。UDP 负载一律 1392 字节，外壳用真 AES-GCM；接受方向和端口与真实串流不一致。保留现有 gecko 和无混淆模式。线格式见 [sunshine.md](sunshine.md)，公网性能待实测。
+
 ## 2026-12-21：hachimi 的下一种混淆仿 Sunshine
 
 - 选 Sunshine / Moonlight 公网串流：唯一一种“持续几十 Mbit/s 的 UDP + 常驻 TCP 控制”本来就正常的流量。研究见 [sunshine.md](sunshine.md)

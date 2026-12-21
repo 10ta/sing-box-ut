@@ -534,6 +534,22 @@ func TestShareJoinAndIdle(t *testing.T) {
 	}
 }
 
+func TestRateLimiterPaddedPackets(t *testing.T) {
+	for fixed, want := range map[uint64]uint64{0: 50 + 28, 1392: 1392 + 28} {
+		l := NewRateLimiter(1_000_000)
+		b := NewSender(simPacketSize, Options{Limiter: l, FixedDatagramSize: fixed}).(*bbrSender)
+		b.SetRTTStatsProvider(&simRTT{smoothed: time.Millisecond})
+		b.onPacketSentUT(simEpoch, 1, 50)
+		if got := l.burst - uint64(l.tokens); got != want {
+			t.Fatalf("fixed size %d: charged %d, want %d", fixed, got, want)
+		}
+		l.tokens = 1300
+		if b.hasLimiterBudgetUT(simEpoch) != (fixed == 0) {
+			t.Fatal("incorrect wire budget")
+		}
+	}
+}
+
 func TestRateLimiter(t *testing.T) {
 	if NewRateLimiter(0) != nil {
 		t.Fatal("0 must mean no limiter")

@@ -35,6 +35,7 @@ type ClientOptions struct {
 	ServerPorts        []string
 	HopInterval        time.Duration
 	HopIntervalMax     time.Duration
+	SunshinePassword   string
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -57,6 +58,7 @@ type Client struct {
 	serverPorts        []uint16
 	hopInterval        time.Duration
 	hopIntervalMax     time.Duration
+	sunshinePassword   string
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -95,6 +97,12 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if len(options.TLSConfig.NextProtos()) == 0 {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
+	if options.SunshinePassword != "" {
+		if options.GeckoPassword != "" {
+			return nil, E.New("sunshine and gecko cannot be combined")
+		}
+		configureSunshine(quicConfig, &options.Congestion)
+	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
 			options.GeckoMinPacketSize = geckoDefaultMinPacketSize
@@ -128,6 +136,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		serverPorts:        serverPorts,
 		hopInterval:        options.HopInterval,
 		hopIntervalMax:     options.HopIntervalMax,
+		sunshinePassword:   options.SunshinePassword,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -228,6 +237,9 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 }
 
 func (c *Client) packetCodec() quic.PacketCodec {
+	if c.sunshinePassword != "" {
+		return newSunshineCodec(c.sunshinePassword, false)
+	}
 	if c.geckoPassword != "" {
 		return NewGeckoCodec([]byte(c.geckoPassword), c.geckoMinPacketSize, c.geckoMaxPacketSize)
 	}

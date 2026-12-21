@@ -54,7 +54,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
-	geckoPassword, geckoMinPacketSize, geckoMaxPacketSize, err := obfsOptions(options.Obfs)
+	obfs, err := obfsOptions(options.Obfs)
 	if err != nil {
 		return nil, err
 	}
@@ -79,9 +79,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		ServerPorts:        options.ServerPorts,
 		HopInterval:        time.Duration(options.HopInterval),
 		HopIntervalMax:     time.Duration(options.HopIntervalMax),
-		GeckoPassword:      geckoPassword,
-		GeckoMinPacketSize: geckoMinPacketSize,
-		GeckoMaxPacketSize: geckoMaxPacketSize,
+		SunshinePassword:   obfs.sunshinePassword,
+		GeckoPassword:      obfs.geckoPassword,
+		GeckoMinPacketSize: obfs.minPacketSize,
+		GeckoMaxPacketSize: obfs.maxPacketSize,
 		Password:           options.Password,
 		TLSConfig:          tlsConfig,
 		QUICOptions: qtls.QUICOptions{

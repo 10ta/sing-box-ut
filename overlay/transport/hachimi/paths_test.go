@@ -25,6 +25,7 @@ type routeRelay struct {
 	listener *net.UDPConn
 	server   *net.UDPAddr
 	delay    func(index int) time.Duration
+	observe  func([]byte)
 
 	access sync.Mutex
 	routes map[string]*relayRoute
@@ -35,7 +36,7 @@ type relayRoute struct {
 	delay    time.Duration
 }
 
-func startRouteRelay(t *testing.T, server M.Socksaddr, delay func(index int) time.Duration) M.Socksaddr {
+func startRouteRelay(t *testing.T, server M.Socksaddr, delay func(index int) time.Duration, observe func([]byte)) M.Socksaddr {
 	t.Helper()
 	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -45,6 +46,7 @@ func startRouteRelay(t *testing.T, server M.Socksaddr, delay func(index int) tim
 		listener: listener,
 		server:   server.UDPAddr(),
 		delay:    delay,
+		observe:  observe,
 		routes:   make(map[string]*relayRoute),
 	}
 	t.Cleanup(func() {
@@ -79,6 +81,9 @@ func (r *routeRelay) loop() {
 			go r.back(route, client)
 		}
 		r.access.Unlock()
+		if r.observe != nil {
+			r.observe(buffer[:n])
+		}
 		packet := append([]byte(nil), buffer[:n]...)
 		time.AfterFunc(route.delay, func() { _, _ = route.upstream.Write(packet) })
 	}
@@ -90,6 +95,9 @@ func (r *routeRelay) back(route *relayRoute, client *net.UDPAddr) {
 		n, err := route.upstream.Read(buffer)
 		if err != nil {
 			return
+		}
+		if r.observe != nil {
+			r.observe(buffer[:n])
 		}
 		packet := append([]byte(nil), buffer[:n]...)
 		time.AfterFunc(route.delay, func() { _, _ = r.listener.WriteToUDP(packet, client) })
@@ -193,31 +201,44 @@ func udpEchoOnce(t *testing.T, packetConn net.PacketConn) {
 // TCP stream and UDP session opened before the switch, and the server must
 // follow (the echo then takes the fast route's round trip).
 func TestPathSelectionSwitches(t *testing.T) {
-	for _, gecko := range []string{"", "gecko-password"} {
-		name := "plain"
-		if gecko != "" {
-			name = "gecko"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, mode := range testObfs {
+		t.Run(mode.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			server := startService(t, ctx, gecko)
+			server := startService(t, ctx, mode)
+			var observe func([]byte)
+			var malformed atomic.Int64
+			if mode.sunshine != "" {
+				// Inspect both directions at the UDP relay, including the
+				// handshake and path validation, not just codec unit tests.
+				observe = func(packet []byte) {
+					if len(packet) != 1392 || packet[11] != 'V' {
+						malformed.Add(1)
+					}
+				}
+				t.Cleanup(func() {
+					if n := malformed.Load(); n != 0 {
+						t.Errorf("%d non-video datagrams", n)
+					}
+				})
+			}
 			relay := startRouteRelay(t, server, func(index int) time.Duration {
 				if index == 0 {
 					return 60 * time.Millisecond
 				}
 				return 5 * time.Millisecond
-			})
+			}, observe)
 			logger := newTestLogger(t)
 			client, err := NewClient(ClientOptions{
-				Context:       ctx,
-				Dialer:        N.SystemDialer,
-				Logger:        logger,
-				ServerAddress: relay,
-				GeckoPassword: gecko,
-				Password:      testPassword,
-				TLSConfig:     clientTLS(t, ctx),
-				PathSelection: PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
+				Context:          ctx,
+				Dialer:           N.SystemDialer,
+				Logger:           logger,
+				ServerAddress:    relay,
+				GeckoPassword:    mode.gecko,
+				SunshinePassword: mode.sunshine,
+				Password:         testPassword,
+				TLSConfig:        clientTLS(t, ctx),
+				PathSelection:    PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
 			})
 			if err != nil {
 				t.Fatal(err)

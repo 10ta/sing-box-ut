@@ -77,7 +77,15 @@
 - 握手前奏
   1. 真实会话先有 HTTPS 和 RTSP 两条 TCP，没有就直接来 UDP 是不一致；放第二步
 
-## 🪜 第一步（待批准）
+## 第一步的实现：双向视频外形
+
+以 1392 字节为整个 UDP 负载，不是对真实 Sunshine 包长的测量。每个 QUIC datagram 对应一个视频包，两个方向都如此；不区分 ACK、握手和大上传。保留 gecko，配置和限制见 [hachimi](../docs/hachimi.zh-CN.md)。
+
+线格式（整数均小端）：`IV[12] | frameNumber[4] | tag[16] | ciphertext[1360]`。AES-256-GCM 用帧号的原始 4 字节做附加认证数据；明文为 `length[2] | QUIC[length] | 零填充`，`1 ≤ length ≤ 1358`。外壳不保存重放窗口，内层仍由 QUIC 处理重复包。
+
+每个发送 codec（含候选路径）随机生成 11 字节起点。包计数从 1 开始，低 32 位作为帧号，完整计数加到起点前 8 字节（模 2⁶⁴），保留其余 3 字节，再追加 `V` 得到 IV。方向根密钥为 `HMAC-SHA256(密码原始字节, "hachimi/sunshine/v1/" + 发送方)`，发送方为 `client` 或 `server`。从 IV 前 8 字节减去帧号低 24 位（模 2⁶⁴），拼回原来的 3 字节，得到本轮 11 字节起点。用 `HMAC-SHA256(方向根密钥, 本轮起点)` 作为 AES 密钥，每 2²⁴ 包换一轮；接收端独立算出每包的密钥，不要求按序到达。
+
+## 🪜 最初提案（短包 ENet 和删除 gecko 未采用）
 
 - 新增 `obfs.type: "sunshine"`，实现 `quic.PacketCodec`，挂在 gecko 现在的位置
   1. 满长的包：视频外形（计数器 IV、递增的 frameNumber、AES-GCM tag、固定长度）

@@ -13,7 +13,7 @@ import (
 func TestStallLog(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := startService(t, ctx, "")
+	server := startService(t, ctx, testObfsMode{})
 	logs := newTestLogger(t)
 	client, err := NewClient(ClientOptions{
 		Context:       ctx,

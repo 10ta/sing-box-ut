@@ -2,7 +2,7 @@
 
 [English](hachimi.md) · **简体中文**
 
-`hachimi` 是以 hysteria2 为蓝本的一对新入站和出站：线上格式、选项和端口跳跃都相同，两端各用自己的拥塞控制（下载方向由服务端的决定）。Hysteria 2 满载时要么按固定速率发（Brutal），要么让 sing-quic 的 BBR 把瓶颈队列塞满；晚高峰实测，下载时延迟增加 BBR（任何 profile）326–375 ms，Brutal 159 ms，tsubasa rc3 54 ms。hachimi 的拥塞控制是改过的 BBR：
+`hachimi` 是以 hysteria2 为蓝本的一对新入站和出站：默认沿用其线上格式和端口跳跃，两端各用自己的拥塞控制（下载方向由服务端的决定）。Hysteria 2 满载时要么按固定速率发（Brutal），要么让 sing-quic 的 BBR 把瓶颈队列塞满；晚高峰实测，下载时延迟增加 BBR（任何 profile）326–375 ms，Brutal 159 ms，tsubasa rc3 54 ms。hachimi 的拥塞控制是改过的 BBR：
 
 - 延迟刹车：不在探测时，一轮里最小的 RTT 样本仍高于最小 RTT 加它的十分之一（至少 10 ms，最多 `queue_target`，默认 30 ms），说明带宽估高了：估计值重置为这一轮实际送达的速率，排空队列，并减少探测（最少每 8 个周期一次）。
 - 丢包补偿：发送速率 = 增益 × 带宽 / (1 − p)。p 只用排空阶段发出的包测（低于容量，丢的是线路的包，不是自己挤掉的），上限 25 %。
@@ -10,7 +10,11 @@
 - 稳态在途数据最多 1.5 BDP（BBR 是 2），ACK 聚合的补偿最多再加 0.25 BDP。
 - `max_mbps`：可选的速率上限，单位 Mbit/s，按线上字节计，同一个入站（服务端发出的）或出站（客户端发出的）的所有连接共用。都想多要的连接平分，按 1 − 各自丢包率加权；用不满一份的连接（路径更慢、应用空闲或流量小）只拿它要的，余下的归其它连接；只有一条连接时它拿全部。每 50 ms 按各连接实际发出的量重算一次。
 
-和 hysteria2 选项的区别：没有 `up_mbps`、`down_mbps`、`ignore_client_bandwidth`、`bbr_profile`、`brutal_debug`、`realm`；`obfs` 只有 `gecko`（salamander 会被拒绝：gecko 就是 salamander 加上拆分、填充握手包，首批包不再是固定长度）。hysteria2 客户端可以连 hachimi 服务端（下载由 hachimi 控制，不会用 Brutal），hachimi 客户端也可以连 hysteria2 服务端。`ut_reroute` 暂不适用于 hachimi。
+和 hysteria2 选项的区别：没有 `up_mbps`、`down_mbps`、`ignore_client_bandwidth`、`bbr_profile`、`brutal_debug`、`realm`。`obfs` 支持 `gecko` 和 `sunshine`，仍不支持单独的 `salamander`。两端都不混淆或都用相同的 Gecko 设置时，hachimi 和 hysteria2 可以互连（hachimi 服务端负责下载方向的拥塞控制，不用 Brutal）。`ut_reroute` 暂不适用于 hachimi。
+
+**Sunshine（可选）**：在两端的 hachimi 配置里把下方的 `obfs` 替换为 `"obfs": { "type": "sunshine", "password": "<OBFS_PASSWORD>" }`，使用相同的高熵随机密钥，建议 32 个随机字节的 Base64 文本。不要复用用户密码，也不要带 Gecko 的 `min_packet_size`、`max_packet_size`。只有支持此模式的 hachimi 两端才能互连，不能直接连接 Sunshine、Moonlight 或原版 hysteria2。
+
+上传和下载都使用加密视频包外形，UDP 负载固定为 1392 字节：12 字节 IV、4 字节小端帧号、16 字节 AES-256-GCM 认证标签、1360 字节密文（2 字节长度、最多 1358 字节 QUIC 数据、填充）。握手和 ACK 也填满，不攒帧、不分片，因此下载时的上行流量可能明显增加。路径需能承载 1392 字节 UDP 负载（普通 IPv4 MTU 至少 1420，IPv6 至少 1440）。本模式关闭路径 MTU 探测，调小 `initial_packet_size` 不会缩短外层包。端口仍按配置使用，不模拟真实串流的方向、端口分工或 TCP 前奏。
 
 服务端（`inbounds`）：
 
@@ -37,7 +41,7 @@
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // 端口跳跃，同 hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // 只有 gecko；不要混淆就省略
+  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko 或 sunshine；不要混淆就省略
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用

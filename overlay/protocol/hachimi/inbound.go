@@ -48,7 +48,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
-	geckoPassword, geckoMinPacketSize, geckoMaxPacketSize, err := obfsOptions(options.Obfs)
+	obfs, err := obfsOptions(options.Obfs)
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +118,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	hysteriaService, err := hachimi.NewService[int](hachimi.ServiceOptions{
 		Context:            ctx,
 		Logger:             logger,
-		GeckoPassword:      geckoPassword,
-		GeckoMinPacketSize: geckoMinPacketSize,
-		GeckoMaxPacketSize: geckoMaxPacketSize,
+		SunshinePassword:   obfs.sunshinePassword,
+		GeckoPassword:      obfs.geckoPassword,
+		GeckoMinPacketSize: obfs.minPacketSize,
+		GeckoMaxPacketSize: obfs.maxPacketSize,
 		TLSConfig:          tlsConfig,
 		QUICOptions: qtls.QUICOptions{
 			IdleTimeout:             options.IdleTimeout.Build(),

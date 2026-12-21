@@ -9,19 +9,30 @@ import (
 // mbpsToBytes turns max_mbps into bytes per second.
 const mbpsToBytes = 1_000_000 / 8
 
-func obfsOptions(obfs *option.HachimiObfs) (password string, minPacketSize, maxPacketSize int, err error) {
+type obfsSettings struct {
+	geckoPassword                string
+	minPacketSize, maxPacketSize int
+	sunshinePassword             string
+}
+
+func obfsOptions(obfs *option.HachimiObfs) (obfsSettings, error) {
 	if obfs == nil {
-		return "", 0, 0, nil
+		return obfsSettings{}, nil
 	}
 	if obfs.Password == "" {
-		return "", 0, 0, E.New("missing obfs password")
+		return obfsSettings{}, E.New("missing obfs password")
 	}
 	switch obfs.Type {
 	case hachimi.ObfsTypeGecko:
-		return obfs.Password, obfs.MinPacketSize, obfs.MaxPacketSize, nil
+		return obfsSettings{geckoPassword: obfs.Password, minPacketSize: obfs.MinPacketSize, maxPacketSize: obfs.MaxPacketSize}, nil
+	case hachimi.ObfsTypeSunshine:
+		if obfs.MinPacketSize != 0 || obfs.MaxPacketSize != 0 {
+			return obfsSettings{}, E.New("sunshine: fixed 1392-byte packets; min_packet_size and max_packet_size are gecko only")
+		}
+		return obfsSettings{sunshinePassword: obfs.Password}, nil
 	case hachimi.ObfsTypeSalamander:
-		return "", 0, 0, E.New("obfs: hachimi offers gecko only (salamander leaves the handshake at a fixed size)")
+		return obfsSettings{}, E.New("obfs: hachimi supports gecko and sunshine, not salamander")
 	default:
-		return "", 0, 0, E.New("unknown obfs type: ", obfs.Type)
+		return obfsSettings{}, E.New("unknown obfs type: ", obfs.Type)
 	}
 }
