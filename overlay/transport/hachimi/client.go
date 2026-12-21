@@ -115,8 +115,8 @@ func NewClient(options ClientOptions) (*Client, error) {
 		}
 		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
 		if options.MeowFEC {
-			if options.PathSelection.Enabled || len(options.ServerPorts) > 0 {
-				return nil, E.New("meow: fec cannot be combined with path_selection or server_ports yet")
+			if len(options.ServerPorts) > 0 {
+				return nil, E.New("meow: fec cannot be combined with server_ports yet")
 			}
 			configureMeowFEC(quicConfig, &options.Congestion)
 		}

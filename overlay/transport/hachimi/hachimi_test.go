@@ -95,6 +95,8 @@ var testObfs = []testObfsMode{
 
 var adaptiveMode = testObfsMode{name: "adaptive", meow: "meow-password", adaptive: true}
 
+var fecMode = testObfsMode{name: "fec", meow: "meow-password", fec: true}
+
 // startService starts a hachimi service on loopback and returns its address.
 func startService(t *testing.T, ctx context.Context, mode testObfsMode) M.Socksaddr {
 	t.Helper()

@@ -37,12 +37,16 @@ package hachimi
 //   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
 //     frames are encrypted, so size is the only sign of an acknowledgment-
 //     only packet: acknowledgments repeat and are not worth repairs.
+//   - With path selection every path is a FEC stream of its own, with its
+//     own numbers, generations and loss: the client has a fecClientConn per
+//     socket, the server a fecPeer per source address.
 //
 // Known gaps (see protocol/NOTES.md): repairs bypass the congestion
 // controller and max_mbps; QUIC still declares a rebuilt packet lost when
 // three later ones are acknowledged first; generations are at most 64
-// packets, not a round trip of them; no path selection, port hopping or
-// adaptive MTU with fec; generation numbers do not wrap.
+// packets, not a round trip of them; path probes on candidate paths get
+// repairs like data; no port hopping or adaptive MTU with fec; generation
+// numbers do not wrap.
 
 import (
 	"encoding/binary"

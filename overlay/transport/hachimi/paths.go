@@ -480,6 +480,11 @@ func (s *pathSelector) addCandidate() error {
 		return E.Cause(err, "open candidate socket")
 	}
 	raisePathBuffers(conn)
+	if s.client.meowFEC {
+		// Each path is a FEC stream of its own (the server keeps one per
+		// source address); the client's figures start it measured.
+		conn = newFECClientConn(conn, s.client.meowPassword, &s.client.fecMemory)
+	}
 	socket := newPathSocket(conn)
 	transport := &quic.Transport{
 		Conn:        socket,
