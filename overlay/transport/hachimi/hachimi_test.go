@@ -84,6 +84,7 @@ func testCertificate(t *testing.T) (string, string) {
 type testObfsMode struct {
 	name, gecko, meow string
 	adaptive          bool
+	fec               bool
 }
 
 var testObfs = []testObfsMode{
@@ -133,6 +134,7 @@ func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, han
 		GeckoPassword:   mode.gecko,
 		MeowPassword:    mode.meow,
 		MeowAdaptiveMTU: mode.adaptive,
+		MeowFEC:         mode.fec,
 		TLSConfig:       serverTLS,
 		UDPTimeout:      time.Minute,
 		Handler:         handler,

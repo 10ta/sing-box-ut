@@ -9,6 +9,7 @@ type HachimiObfs struct {
 	MinPacketSize int    `json:"min_packet_size,omitempty"`
 	MaxPacketSize int    `json:"max_packet_size,omitempty"`
 	AdaptiveMTU   bool   `json:"adaptive_mtu,omitempty"`
+	FEC           bool   `json:"fec,omitempty"` // experimental, meow only, both ends
 }
 
 type HachimiInboundOptions struct {

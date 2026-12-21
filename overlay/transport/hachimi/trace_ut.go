@@ -42,6 +42,11 @@ func (s *serverSession[U]) startTrace(sender quicCongestion.CongestionControlEx)
 				if state, ok := congestion.StateOf(sender); ok {
 					line += "; sender " + state.String()
 				}
+				if s.fecConn != nil {
+					if stats, ok := s.fecConn.PeerStats(remote); ok {
+						line += "; " + stats.String()
+					}
+				}
 				s.logger.Info("trace: ", remote, ": ", line)
 			}
 			last = stats

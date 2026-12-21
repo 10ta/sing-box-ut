@@ -38,6 +38,7 @@ type ClientOptions struct {
 	HopIntervalMax     time.Duration
 	MeowPassword       string
 	MeowAdaptiveMTU    bool
+	MeowFEC            bool
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -62,6 +63,8 @@ type Client struct {
 	hopIntervalMax     time.Duration
 	meowPassword       string
 	meowAdaptiveMTU    bool
+	meowFEC            bool
+	fecConn            atomic.Pointer[fecClientConn] // the latest, for its counters
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -110,6 +113,12 @@ func NewClient(options ClientOptions) (*Client, error) {
 			return nil, E.New("meow and gecko cannot be combined")
 		}
 		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
+		if options.MeowFEC {
+			if options.PathSelection.Enabled || len(options.ServerPorts) > 0 {
+				return nil, E.New("meow: fec cannot be combined with path_selection or server_ports yet")
+			}
+			configureMeowFEC(quicConfig, &options.Congestion)
+		}
 		if options.MeowAdaptiveMTU && len(options.ServerPorts) > 0 {
 			quicConfig.DisablePathMTUDiscovery = true
 		}
@@ -149,6 +158,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		hopIntervalMax:     options.HopIntervalMax,
 		meowPassword:       options.MeowPassword,
 		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
+		meowFEC:            options.MeowFEC,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -249,6 +259,9 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 }
 
 func (c *Client) packetCodec() quic.PacketCodec {
+	if c.meowFEC {
+		return nil // fecClientConn encrypts
+	}
 	if c.meowPassword != "" {
 		return meowTransportCodec(c.meowPassword, false, c.meowAdaptiveMTU)
 	}
@@ -293,6 +306,11 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if c.meowFEC {
+		fecConn := newFECClientConn(rawConn, c.meowPassword)
+		c.fecConn.Store(fecConn)
+		rawConn = fecConn
 	}
 	codec := c.packetCodec()
 	return c.authenticateAndWrap(ctx, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {

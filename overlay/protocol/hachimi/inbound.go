@@ -120,6 +120,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		Logger:             logger,
 		MeowPassword:       obfs.meowPassword,
 		MeowAdaptiveMTU:    obfs.adaptiveMTU,
+		MeowFEC:            obfs.fec,
 		GeckoPassword:      obfs.geckoPassword,
 		GeckoMinPacketSize: obfs.minPacketSize,
 		GeckoMaxPacketSize: obfs.maxPacketSize,

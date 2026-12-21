@@ -32,6 +32,7 @@ type ServiceOptions struct {
 	Logger             logger.Logger
 	MeowPassword       string
 	MeowAdaptiveMTU    bool
+	MeowFEC            bool
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -55,6 +56,8 @@ type Service[U comparable] struct {
 	logger             logger.Logger
 	meowPassword       string
 	meowAdaptiveMTU    bool
+	meowFEC            bool
+	fecConn            *fecServerConn
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -99,6 +102,9 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 			return nil, E.New("meow and gecko cannot be combined")
 		}
 		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
+		if options.MeowFEC {
+			configureMeowFEC(quicConfig, &options.Congestion)
+		}
 	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
@@ -116,6 +122,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		logger:             options.Logger,
 		meowPassword:       options.MeowPassword,
 		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
+		meowFEC:            options.MeowFEC,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -144,13 +151,17 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 		return err
 	}
 	var options qtls.ListenOptions
-	if s.meowPassword != "" {
+	if s.meowFEC {
+		s.fecConn = newFECServerConn(conn, s.meowPassword)
+		conn = s.fecConn
+		options.DisableVersionNegotiationPackets = true
+	} else if s.meowPassword != "" {
 		options.PacketCodec = meowTransportCodec(s.meowPassword, true, s.meowAdaptiveMTU)
 	} else if s.geckoPassword != "" {
 		options.PacketCodec = NewGeckoCodec([]byte(s.geckoPassword), s.geckoMinPacketSize, s.geckoMaxPacketSize)
 	}
-	options.DisableVersionNegotiationPackets = options.PacketCodec != nil
-	options.StatelessReset = options.PacketCodec == nil
+	options.DisableVersionNegotiationPackets = options.DisableVersionNegotiationPackets || options.PacketCodec != nil
+	options.StatelessReset = options.PacketCodec == nil && !s.meowFEC
 	listener, err := qtls.Listen(conn, s.tlsConfig, s.quicConfig, options)
 	if err != nil {
 		return err
