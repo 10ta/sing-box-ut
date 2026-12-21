@@ -2,12 +2,13 @@ package option
 
 import "github.com/sagernet/sing/common/json/badoption"
 
-// MinPacketSize and MaxPacketSize apply to gecko only.
+// MinPacketSize and MaxPacketSize apply to gecko only. AdaptiveMTU is meow only.
 type HachimiObfs struct {
 	Type          string `json:"type,omitempty" enum:"gecko,meow"`
 	Password      string `json:"password,omitempty"`
 	MinPacketSize int    `json:"min_packet_size,omitempty"`
 	MaxPacketSize int    `json:"max_packet_size,omitempty"`
+	AdaptiveMTU   bool   `json:"adaptive_mtu,omitempty"`
 }
 
 type HachimiInboundOptions struct {
@@ -58,6 +59,7 @@ type HachimiPathSelection struct {
 // field experiments; unset fields keep the defaults. Not a stable interface:
 // fields may change or go away once the defaults are settled.
 type HachimiExperimentalCongestion struct {
+	StreamStartup           bool               `json:"stream_startup,omitempty"`
 	BrakeQueueShare         float64            `json:"brake_queue_share,omitempty"`
 	BrakeQueueMin           badoption.Duration `json:"brake_queue_min,omitempty"`
 	BrakeMaxBackoff         int                `json:"brake_max_backoff,omitempty"`

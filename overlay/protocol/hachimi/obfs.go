@@ -10,6 +10,7 @@ import (
 const mbpsToBytes = 1_000_000 / 8
 
 type obfsSettings struct {
+	adaptiveMTU                  bool
 	geckoPassword                string
 	minPacketSize, maxPacketSize int
 	meowPassword                 string
@@ -24,12 +25,15 @@ func obfsOptions(obfs *option.HachimiObfs) (obfsSettings, error) {
 	}
 	switch obfs.Type {
 	case hachimi.ObfsTypeGecko:
+		if obfs.AdaptiveMTU {
+			return obfsSettings{}, E.New("adaptive_mtu requires meow")
+		}
 		return obfsSettings{geckoPassword: obfs.Password, minPacketSize: obfs.MinPacketSize, maxPacketSize: obfs.MaxPacketSize}, nil
 	case hachimi.ObfsTypeMeow:
 		if obfs.MinPacketSize != 0 || obfs.MaxPacketSize != 0 {
 			return obfsSettings{}, E.New("meow: min_packet_size and max_packet_size are gecko only")
 		}
-		return obfsSettings{meowPassword: obfs.Password}, nil
+		return obfsSettings{meowPassword: obfs.Password, adaptiveMTU: obfs.AdaptiveMTU}, nil
 	case hachimi.ObfsTypeSalamander:
 		return obfsSettings{}, E.New("obfs: hachimi supports gecko and meow, not salamander")
 	default:

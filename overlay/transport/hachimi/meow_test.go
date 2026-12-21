@@ -146,7 +146,7 @@ func TestMeowPacketBudget(t *testing.T) {
 	for initial, want := range map[uint16]uint16{0: 1356, 1200: 1200, 1452: 1356} {
 		config := &quic.Config{InitialPacketSize: initial}
 		var cc congestion.Options
-		configureMeow(config, &cc)
+		configureMeow(config, &cc, false)
 		if !config.DisablePathMTUDiscovery || config.InitialPacketSize != want || cc.DatagramOverhead != 36 {
 			t.Fatalf("budget for %d", initial)
 		}

@@ -14,7 +14,11 @@
 
 **Meow v1** 是 Hachimi 独立的变长 UDP 封装。两端升级后，在下面的入站和出站同时设置 `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }`。两端使用相同的高熵随机密钥，例如 32 个随机字节的 Base64 文本；不要复用用户密码。不要设置 Gecko 专用的 `min_packet_size` 或 `max_packet_size`。不接受旧类型别名，不自动回退。若需分批升级，先在另一个端口部署新入站，再切换客户端。
 
-每个 QUIC 数据报使用 AES-256-GCM 独立认证加密，两个方向分别派生密钥。UDP 负载比内层多 36 字节，最多 1392 字节，不填充短包、不攒包。包长和时序仍可见。仅在此模式下将内层包长限制在 1356 字节以内并关闭路径 MTU 探测；启用 Chrome 模式时，QUIC 可能选择更小的初始包长。传送最大包时，普通 IPv4 / IPv6 路径的 MTU 至少需要 1420 / 1440 字节。非 Chrome 模式下，若路径静默丢弃 1392 字节的 UDP 负载，默认握手就可能超时，不只是大流变慢。
+每个 QUIC 数据报使用 AES-256-GCM 独立认证加密，两个方向分别派生密钥。UDP 负载比内层多 36 字节，最多 1392 字节，不填充短包、不攒包。包长和时序仍可见。Meow 将内层包长限制在 1356 字节以内，默认关闭路径 MTU 探测；启用 Chrome 模式时，QUIC 可能选择更小的初始包长。传送最大包时，普通 IPv4 / IPv6 路径的 MTU 至少需要 1420 / 1440 字节。非 Chrome 模式下，若路径静默丢弃 1392 字节的 UDP 负载，默认握手就可能超时，不只是大流变慢。
+
+**小 MTU 路径（可选）**：在入站和出站的 `obfs` 对象里都加 `"adaptive_mtu": true`，出站顶层加 `"disable_chrome_parrot": true`（否则 Chrome 会覆盖初始大小）。不能同时设置非零的 `initial_packet_size`。只适用于 Meow，默认关闭。两端分别从内层 1200 字节起步，由 QUIC 在确认探测成功后增大包长，UDP 负载不超过 1392 字节。路径至少要容纳 **1236 字节 UDP 负载**，即普通 IPv4 / IPv6 的 IP MTU 至少 1264 / 1284 字节，额外隧道开销另算。此选项不能解决所有传输中途 MTU 突降的问题。
+
+若显式禁用路径 MTU 探测或平台不支持，发送端保持小包。启用选路或端口跳跃时，客户端也保持小包。线上格式仍为 Meow v1；新旧端可以互通，但只升级一端不能保证反向包通过窄路径。建议先升级服务端，回滚时移除新增字段并恢复原 Chrome 设置，再重连。
 
 `max_mbps` 按连接对端地址族计入基本 IP/UDP 头（IPv4 为 28 字节，IPv6 为 48 字节），另计 Meow 的 36 字节或 Gecko 常规短头包的 8 字节。不含额外隧道头，也不是对握手填充、分片和全部控制包的逐包抓包计费。
 
@@ -67,7 +71,7 @@
 | `probe_interval` | `1s` | 每个候选两次探测的间隔（100ms–1m） |
 | `margin` | `20ms` | 切换至少要省的 RTT（0–1s） |
 
-不能和 `server_ports`（端口跳跃）同用，只用于客户端。开启后连接不用 ECN 和路径 MTU 探测（quic-go 迁移后沿用连接最初的 ECN 设定，而候选 socket 不能打 ECN 标记、不能设 DF），包长保持 `initial_packet_size`（默认 1252；多数线路 1350 可用）。
+不能和 `server_ports`（端口跳跃）同用，只用于客户端。开启后连接不用 ECN 和路径 MTU 探测（quic-go 迁移后沿用连接最初的 ECN 设定，而候选 socket 不能打 ECN 标记、不能设 DF），包长保持该模式的初始值；Meow 自适应模式下客户端固定为内层 1200 字节。
 
 ```json
 {
@@ -95,10 +99,26 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 - `TestWireMeter`：每种封装各做 8 MiB 下载、上传和双向传送。统计双向 UDP 负载和包数，含握手，不含 IP/UDP 头。
 - `TestUploadAcrossSwitch`：慢转快、快转慢、丢包、回切和候选失效。按服务端实际读取计算最长停顿（达到 3 s 判失败）及各段吞吐，另报同连接小流回显 p99。检查原 TCP 流及服务端 UDP 会话。
 - `TestPathActivity`：持续约 36 s 的单向上传、每 7 s 一次的单字节交互、纯探测暂停及 UDP 恢复。直接数候选 socket 发包。
-- `TestPathLimits`：在 IPv4 和可用的 IPv6 回环上，对照无混淆、Gecko、Meow（关闭 Chrome 模式）。按 12 Mbit/s 限制 8 MiB 上传，预热后统计双向 UDP 负载、估算 IP 层上行、有效吞吐及同步回显 p99。分别对 1392 和 1391 字节的 UDP 负载上限做 3 次独立认证（每次 1.2 s），双向静默丢弃超长包。
+- `TestPathLimits`：在 IPv4 和可用的 IPv6 回环上，对照无混淆、Gecko、固定和自适应 Meow（关闭 Chrome 模式）。按 12 Mbit/s 限制 8 MiB 上传，预热后统计双向 UDP 负载、估算 IP 层上行、有效吞吐及同步回显 p99。分别对 1392 和 1391 字节的 UDP 负载上限做 3 次独立认证（每次 1.2 s），双向静默丢弃超长包。
+- `TestMeowAdaptiveMTU`：双向静默丢弃超长 UDP 包，验证 1235 字节下限以下的失败、1236–1392 字节范围的 TCP 回显与 4096 字节 UDP 分片回显。
+- `TestLoadedFirstByte`：在已认证的同一条连接上，四条大流各传 2 MiB，分别测上传、下载。两端都限 12 Mbit/s，每 25 ms 新建一条短流，统计从拨流到收到首个业务字节的 p95/p99 及大流总吞吐。对照 `stream_startup` 开关，剔除第一条大流完成后的样本。
 
 ```sh
-HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch|PathActivity|PathLimits)$'
+HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch|PathActivity|PathLimits|MeowAdaptiveMTU|LoadedFirstByte)$'
+```
+
+### 双层隧道实验
+
+在 Linux 的 `work/` 内运行。需要 Python 3、iproute2、util-linux、IPv6、`/dev/net/tun` 和可用的用户/网络命名空间。脚本只在隔离的 veth 上抓包，临时记录时间、端口和长度；不连接外部服务器。两个 TUN 各套一层 IPv4/UDP，合计增加 56 字节。用户态队列单程延迟 8 ms、排队上限 65 ms，下行 60 Mbit/s，上行由 `--up` 指定。
+
+每种地址族分别对照无混淆、Gecko、固定和自适应 Meow，关闭 Chrome 模式。每组认证 3 次，成功后上传 2 MiB，客户端限 6 Mbit/s。输出有效吞吐、满载回显 p99、双向 UDP 字节，以及抓包测得的内层 IP 和最外层 IP 速率。与 `max_mbps` 对照时看内层；外层含隧道额外开销。外层 MTU 1410 时内层只有 1354，固定 Meow 的最大包放不下。实验不代表公网表现。
+
+实验子进程默认设 `QUIC_GO_DISABLE_GSO=1`，让无混淆对照组和两种封装都按单包发送。不影响正常运行的程序。要复现固定版 quic-go 的 Plain 回退竞态，在 `go test -c` 后加 `-race`，并在第二条 Python 命令前加 `QUIC_GO_DISABLE_GSO=0`。
+
+```sh
+go test -c -o ./hachimi-lab.test -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/
+python3 -I ../test/hachimi-lab.py ./hachimi-lab.test --mtu 1410 --up 8
+python3 -I ../test/hachimi-lab.py ./hachimi-lab.test --mtu 1500 --up 4
 ```
 
 ## 调参
@@ -117,9 +137,12 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 | `loss_max_rate` | `0.25` | 丢包补偿的丢包率上限（0–0.5） |
 | `knee_min_extra_loss` | `0.05` | 探测包比巡航包多丢多少算限速器（0–0.5） |
 | `knee_max_backoff` | `64` | 识别出限速器后探测退避，增益周期数 |
+| `stream_startup` | `false` | 将新 TCP 流与常规流放在同一紧急度的两个队列，交替发送；常规流之间继续轮转 |
 | `disable_brake` | `false` | 关闭延迟刹车 |
 | `disable_loss_compensation` | `false` | 关闭丢包补偿 |
 | `disable_knee` | `false` | 关闭限速器识别 |
+
+`stream_startup` 只影响本端发送：出站管上传，入站管下载。每条 TCP 流各方向累计写入预算为 4 KiB（含请求或响应头），达到预算的那次写入整体转入常规队列，之后不再重置。不按端口、目标或包长识别业务，不改变 UDP。交替提供的是发送机会，不是固定带宽保证，重传仍由 QUIC 控制。
 
 ```json
 {

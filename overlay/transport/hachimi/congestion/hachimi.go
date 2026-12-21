@@ -38,6 +38,8 @@ import (
 
 // Options configures the controller of one connection.
 type Options struct {
+	// StreamStartup selects the bounded new-stream queue in the transport.
+	StreamStartup bool
 	// Limiter is shared by every connection of one inbound or outbound; nil
 	// means no rate cap.
 	Limiter *RateLimiter

@@ -62,7 +62,7 @@ func TestPathLimits(t *testing.T) {
 				}
 				pc.Close()
 			}
-			for _, mode := range testObfs {
+			for _, mode := range append(testObfs, adaptiveMode) {
 				t.Run(mode.name, func(t *testing.T) {
 					t.Run("capped", func(t *testing.T) { measureCappedUpload(t, mode, family.address, family.headers) })
 					for _, limit := range []int{meowMaxDatagram, meowMaxDatagram - 1} {
@@ -84,7 +84,7 @@ func measureHandshakes(t *testing.T, mode testObfsMode, address string, limit in
 	for range trials {
 		client, err := NewClient(ClientOptions{
 			Context: ctx, Dialer: N.SystemDialer, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
-			GeckoPassword: mode.gecko, MeowPassword: mode.meow,
+			GeckoPassword: mode.gecko, MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -100,13 +100,13 @@ func measureHandshakes(t *testing.T, mode testObfsMode, address string, limit in
 		}
 	}
 	t.Logf("authenticated=%d/%d oversize drops=%d", success, trials, ceiling.drops.Load())
-	if (limit == meowMaxDatagram || mode.meow == "") && success != trials {
+	if (limit == meowMaxDatagram || mode.meow == "" || mode.adaptive) && success != trials {
 		t.Error("expected all handshakes to fit")
 	}
 	if success != trials && ceiling.drops.Load() == 0 {
 		t.Error("handshake failed without an oversize datagram")
 	}
-	if mode.meow != "" && limit < meowMaxDatagram && ceiling.drops.Load() == 0 {
+	if mode.meow != "" && !mode.adaptive && limit < meowMaxDatagram && ceiling.drops.Load() == 0 {
 		t.Error("maximum-size Meow datagram not exercised")
 	}
 }
@@ -119,7 +119,7 @@ func measureCappedUpload(t *testing.T, mode testObfsMode, address string, header
 	server := startTestServiceAt(t, ctx, mode, transferHandler{}, func(pc net.PacketConn) net.PacketConn { meter.PacketConn = pc; return meter }, address)
 	client, err := NewClient(ClientOptions{
 		Context: ctx, Dialer: N.SystemDialer, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
-		GeckoPassword: mode.gecko, MeowPassword: mode.meow,
+		GeckoPassword: mode.gecko, MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
 		Congestion: congestion.Options{Limiter: congestion.NewRateLimiter(mbps * 1_000_000 / 8)},
 	})
 	if err != nil {

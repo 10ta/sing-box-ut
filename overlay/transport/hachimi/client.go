@@ -37,6 +37,7 @@ type ClientOptions struct {
 	HopInterval        time.Duration
 	HopIntervalMax     time.Duration
 	MeowPassword       string
+	MeowAdaptiveMTU    bool
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -60,6 +61,7 @@ type Client struct {
 	hopInterval        time.Duration
 	hopIntervalMax     time.Duration
 	meowPassword       string
+	meowAdaptiveMTU    bool
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -89,6 +91,11 @@ func NewClient(options ClientOptions) (*Client, error) {
 		KeepAlivePeriod:                hysteria.DefaultKeepAlivePeriod,
 		ChromeParrot:                   options.ChromeParrot,
 	}
+	if options.MeowAdaptiveMTU {
+		if err := validateAdaptiveMTU(options.MeowPassword, options.QUICOptions.InitialPacketSize, options.ChromeParrot); err != nil {
+			return nil, err
+		}
+	}
 	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
 	if options.PathSelection.Enabled {
 		// hachimi: see plainPathConn; without DF, PMTUD would probe sizes
@@ -102,7 +109,10 @@ func NewClient(options ClientOptions) (*Client, error) {
 		if options.GeckoPassword != "" {
 			return nil, E.New("meow and gecko cannot be combined")
 		}
-		configureMeow(quicConfig, &options.Congestion)
+		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
+		if options.MeowAdaptiveMTU && len(options.ServerPorts) > 0 {
+			quicConfig.DisablePathMTUDiscovery = true
+		}
 	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
@@ -138,6 +148,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		hopInterval:        options.HopInterval,
 		hopIntervalMax:     options.HopIntervalMax,
 		meowPassword:       options.MeowPassword,
+		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -239,7 +250,7 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
 
 func (c *Client) packetCodec() quic.PacketCodec {
 	if c.meowPassword != "" {
-		return newMeowCodec(c.meowPassword, false)
+		return meowTransportCodec(c.meowPassword, false, c.meowAdaptiveMTU)
 	}
 	if c.geckoPassword != "" {
 		return NewGeckoCodec([]byte(c.geckoPassword), c.geckoMinPacketSize, c.geckoMaxPacketSize)
@@ -374,6 +385,7 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		keepSession: qtls.KeepSessionFromContext(ctx),
 		wait:        streamWait{watch: conn.watch},
 	}
+	clientStream.startup.init(stream, c.congestion.StreamStartup)
 	clientStream.wait.register(destination)
 	return clientStream, nil
 }
@@ -562,6 +574,7 @@ type clientConn struct {
 	destination    M.Socksaddr
 	keepSession    bool
 	writeAccess    sync.Mutex
+	startup        streamStartup
 	requestWritten atomic.Bool
 	responseRead   bool
 	closeOnce      sync.Once
@@ -619,6 +632,7 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 // as QUIC admits them, not time spent blocked waiting for flow control.
 // Keep the small-write buffering fast path (a non-nil limiter disables it).
 func (c *clientConn) writeStream(p []byte) (int, error) {
+	c.startup.beforeWrite(c.Stream, len(p))
 	a := c.parent.activity
 	if a != nil && len(p) > int(quicCongestion.MaxPacketBufferSize) {
 		return c.Stream.WriteWithLimit(p, a.admit)

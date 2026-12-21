@@ -26,6 +26,7 @@ func congestionOptions(maxMbps int, queueTarget time.Duration, experimental *opt
 		return options, nil
 	}
 	e := experimental
+	options.StreamStartup = e.StreamStartup
 	for _, check := range []struct {
 		name     string
 		value    float64

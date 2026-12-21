@@ -31,6 +31,7 @@ type ServiceOptions struct {
 	Context            context.Context
 	Logger             logger.Logger
 	MeowPassword       string
+	MeowAdaptiveMTU    bool
 	GeckoPassword      string
 	GeckoMinPacketSize int
 	GeckoMaxPacketSize int
@@ -53,6 +54,7 @@ type Service[U comparable] struct {
 	ctx                context.Context
 	logger             logger.Logger
 	meowPassword       string
+	meowAdaptiveMTU    bool
 	geckoPassword      string
 	geckoMinPacketSize int
 	geckoMaxPacketSize int
@@ -80,6 +82,11 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		KeepAlivePeriod:                hysteria.DefaultKeepAlivePeriod,
 		DisablePathManager:             true,
 	}
+	if options.MeowAdaptiveMTU {
+		if err := validateAdaptiveMTU(options.MeowPassword, options.QUICOptions.InitialPacketSize, false); err != nil {
+			return nil, err
+		}
+	}
 	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
 	if options.MasqueradeHandler == nil {
 		options.MasqueradeHandler = http.NotFoundHandler()
@@ -91,7 +98,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		if options.GeckoPassword != "" {
 			return nil, E.New("meow and gecko cannot be combined")
 		}
-		configureMeow(quicConfig, &options.Congestion)
+		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
 	}
 	if options.GeckoPassword != "" {
 		if options.GeckoMinPacketSize == 0 {
@@ -108,6 +115,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		ctx:                options.Context,
 		logger:             options.Logger,
 		meowPassword:       options.MeowPassword,
+		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
 		geckoPassword:      options.GeckoPassword,
 		geckoMinPacketSize: options.GeckoMinPacketSize,
 		geckoMaxPacketSize: options.GeckoMaxPacketSize,
@@ -137,7 +145,7 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 	}
 	var options qtls.ListenOptions
 	if s.meowPassword != "" {
-		options.PacketCodec = newMeowCodec(s.meowPassword, true)
+		options.PacketCodec = meowTransportCodec(s.meowPassword, true, s.meowAdaptiveMTU)
 	} else if s.geckoPassword != "" {
 		options.PacketCodec = NewGeckoCodec([]byte(s.geckoPassword), s.geckoMinPacketSize, s.geckoMaxPacketSize)
 	}
@@ -275,7 +283,9 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 	if len(destination.Fqdn) > 255 {
 		return E.New("fqdn too long")
 	}
-	s.handler.NewConnectionEx(auth.ContextWithUser(s.ctx, s.authUser), &serverConn{Stream: stream}, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), destination, nil)
+	conn := &serverConn{Stream: stream}
+	conn.startup.init(stream, s.congestion.StreamStartup)
+	s.handler.NewConnectionEx(auth.ContextWithUser(s.ctx, s.authUser), conn, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), destination, nil)
 	return nil
 }
 
@@ -306,27 +316,33 @@ func (s *serverSession[U]) closeWithError(err error) {
 
 type serverConn struct {
 	*quic.Stream
+	writeAccess     sync.Mutex
+	startup         streamStartup
 	responseWritten bool
 }
 
 func (c *serverConn) HandshakeFailure(err error) error {
+	c.writeAccess.Lock()
+	defer c.writeAccess.Unlock()
 	if c.responseWritten {
 		return os.ErrInvalid
 	}
 	c.responseWritten = true
 	buffer := protocol.WriteTCPResponse(false, err.Error(), nil)
 	defer buffer.Release()
-	return common.Error(c.Stream.Write(buffer.Bytes()))
+	return common.Error(c.writeStream(buffer.Bytes()))
 }
 
 func (c *serverConn) HandshakeSuccess() error {
+	c.writeAccess.Lock()
+	defer c.writeAccess.Unlock()
 	if c.responseWritten {
 		return nil
 	}
 	c.responseWritten = true
 	buffer := protocol.WriteTCPResponse(true, "", nil)
 	defer buffer.Release()
-	return common.Error(c.Stream.Write(buffer.Bytes()))
+	return common.Error(c.writeStream(buffer.Bytes()))
 }
 
 func (c *serverConn) Read(p []byte) (n int, err error) {
@@ -334,18 +350,25 @@ func (c *serverConn) Read(p []byte) (n int, err error) {
 	return n, qtls.WrapError(err)
 }
 
+func (c *serverConn) writeStream(p []byte) (int, error) {
+	c.startup.beforeWrite(c.Stream, len(p))
+	return c.Stream.Write(p)
+}
+
 func (c *serverConn) Write(p []byte) (n int, err error) {
+	c.writeAccess.Lock()
+	defer c.writeAccess.Unlock()
 	if !c.responseWritten {
 		c.responseWritten = true
 		buffer := protocol.WriteTCPResponse(true, "", p)
 		defer buffer.Release()
-		_, err = c.Stream.Write(buffer.Bytes())
+		_, err = c.writeStream(buffer.Bytes())
 		if err != nil {
 			return 0, qtls.WrapError(err)
 		}
 		return len(p), nil
 	}
-	n, err = c.Stream.Write(p)
+	n, err = c.writeStream(p)
 	return n, qtls.WrapError(err)
 }
 

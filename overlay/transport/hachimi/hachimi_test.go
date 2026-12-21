@@ -83,6 +83,7 @@ func testCertificate(t *testing.T) (string, string) {
 
 type testObfsMode struct {
 	name, gecko, meow string
+	adaptive          bool
 }
 
 var testObfs = []testObfsMode{
@@ -90,6 +91,8 @@ var testObfs = []testObfsMode{
 	{name: "gecko", gecko: "gecko-password"},
 	{name: "meow", meow: "meow-password"},
 }
+
+var adaptiveMode = testObfsMode{name: "adaptive", meow: "meow-password", adaptive: true}
 
 // startService starts a hachimi service on loopback and returns its address.
 func startService(t *testing.T, ctx context.Context, mode testObfsMode) M.Socksaddr {
@@ -103,6 +106,11 @@ func startTestService(t *testing.T, ctx context.Context, mode testObfsMode, hand
 }
 
 func startTestServiceAt(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string) M.Socksaddr {
+	t.Helper()
+	return startMeterService(t, ctx, mode, handler, wrap, address, 100, false)
+}
+
+func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string, mbps uint64, startup bool) M.Socksaddr {
 	t.Helper()
 	logger := log.NewNOPFactory().Logger()
 	certificate, key := testCertificate(t)
@@ -120,14 +128,15 @@ func startTestServiceAt(t *testing.T, ctx context.Context, mode testObfsMode, ha
 	}
 	t.Cleanup(func() { serverTLS.Close() })
 	service, err := NewService[int](ServiceOptions{
-		Context:       ctx,
-		Logger:        logger,
-		GeckoPassword: mode.gecko,
-		MeowPassword:  mode.meow,
-		TLSConfig:     serverTLS,
-		UDPTimeout:    time.Minute,
-		Handler:       handler,
-		Congestion:    congestion.Options{Limiter: congestion.NewRateLimiter(100_000_000 / 8)},
+		Context:         ctx,
+		Logger:          logger,
+		GeckoPassword:   mode.gecko,
+		MeowPassword:    mode.meow,
+		MeowAdaptiveMTU: mode.adaptive,
+		TLSConfig:       serverTLS,
+		UDPTimeout:      time.Minute,
+		Handler:         handler,
+		Congestion:      congestion.Options{StreamStartup: startup, Limiter: congestion.NewRateLimiter(mbps * 1_000_000 / 8)},
 	})
 	if err != nil {
 		t.Fatal(err)

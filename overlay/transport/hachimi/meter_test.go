@@ -55,15 +55,19 @@ func (h transferHandler) NewConnectionEx(_ context.Context, c net.Conn, _, _ M.S
 		if _, err := io.ReadFull(c, command[:]); err != nil {
 			return
 		}
+		size := meterSize
+		if command[0] == 'u' || command[0] == 'd' {
+			size = bulkStreamSize
+		}
 		switch command[0] {
-		case 'D':
-			_, _ = io.Copy(c, bytes.NewReader(make([]byte, meterSize)))
-		case 'U':
+		case 'D', 'd':
+			_, _ = io.Copy(c, bytes.NewReader(make([]byte, size)))
+		case 'U', 'u':
 			sink := h.upload
 			if sink == nil {
 				sink = io.Discard
 			}
-			if _, err := io.CopyN(sink, c, meterSize); err == nil {
+			if _, err := io.CopyN(sink, c, int64(size)); err == nil {
 				_, _ = c.Write([]byte{1})
 			}
 		case 'E':

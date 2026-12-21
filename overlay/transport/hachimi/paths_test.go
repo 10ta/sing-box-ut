@@ -210,7 +210,7 @@ func udpEchoOnce(t *testing.T, packetConn net.PacketConn) {
 // TCP stream and UDP session opened before the switch, and the server must
 // follow (the echo then takes the fast route's round trip).
 func TestPathSelectionSwitches(t *testing.T) {
-	for _, mode := range testObfs {
+	for _, mode := range append(testObfs, adaptiveMode) {
 		t.Run(mode.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -239,15 +239,16 @@ func TestPathSelectionSwitches(t *testing.T) {
 			}, observe)
 			logger := newTestLogger(t)
 			client, err := NewClient(ClientOptions{
-				Context:       ctx,
-				Dialer:        N.SystemDialer,
-				Logger:        logger,
-				ServerAddress: relay,
-				GeckoPassword: mode.gecko,
-				MeowPassword:  mode.meow,
-				Password:      testPassword,
-				TLSConfig:     clientTLS(t, ctx),
-				PathSelection: PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
+				Context:         ctx,
+				Dialer:          N.SystemDialer,
+				Logger:          logger,
+				ServerAddress:   relay,
+				GeckoPassword:   mode.gecko,
+				MeowPassword:    mode.meow,
+				MeowAdaptiveMTU: mode.adaptive,
+				Password:        testPassword,
+				TLSConfig:       clientTLS(t, ctx),
+				PathSelection:   PathSelectionOptions{Enabled: true, ProbeInterval: 100 * time.Millisecond},
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -40,8 +40,8 @@ func TestCongestionOptions(t *testing.T) {
 	if _, err := congestionOptions(-1, 0, nil); err == nil {
 		t.Error("negative max_mbps: accepted")
 	}
-	options, err := congestionOptions(8, 10*time.Millisecond, &option.HachimiExperimentalCongestion{CwndGain: 2})
-	if err != nil || options.Limiter == nil || options.QueueTarget != 10*time.Millisecond || options.Tuning.CwndGain != 2 {
+	options, err := congestionOptions(8, 10*time.Millisecond, &option.HachimiExperimentalCongestion{CwndGain: 2, StreamStartup: true})
+	if err != nil || options.Limiter == nil || options.QueueTarget != 10*time.Millisecond || options.Tuning.CwndGain != 2 || !options.StreamStartup {
 		t.Fatalf("settings not carried over: %+v, %v", options, err)
 	}
 }
