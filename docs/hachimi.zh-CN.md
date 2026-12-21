@@ -94,6 +94,8 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
 
+**服务端发送跟踪**：服务端环境变量设 `HACHIMI_TRACE=1` 后启动（systemd：`systemctl edit sing-box`，在 `[Service]` 下加 `Environment=HACHIMI_TRACE=1`，再重启）。每 5 秒，过去 5 秒发送不少于 256 KiB 的连接各记一行 `trace: <客户端地址>: sent … Mbit/s, … packets (mean … B), lost … (…%); received … packets; rtt …; cwnd …; sender …`。丢包是发送端测得的下载方向 QUIC 丢包。删掉变量并重启即关闭。用 `journalctl -u sing-box | grep trace:` 查找。
+
 在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
 
 - `TestWireMeter`：每种封装各做 8 MiB 下载、上传和双向传送。统计双向 UDP 负载和包数，含握手，不含 IP/UDP 头。

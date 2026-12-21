@@ -94,6 +94,8 @@ Traffic on other streams shows activity, not the cause of a delay. Long polls ma
 
 If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
 
+**Server sender trace.** Start the server with `HACHIMI_TRACE=1` in its environment (for systemd: `systemctl edit sing-box`, add `Environment=HACHIMI_TRACE=1` under `[Service]`, then restart). Every 5 s, each connection that sent at least 256 KiB logs `trace: <client address>: sent … Mbit/s, … packets (mean … B), lost … (…%); received … packets; rtt …; cwnd …; sender …`. The loss is QUIC's on the download direction, measured by the sender. Remove the variable and restart to turn it off. Find it with `journalctl -u sing-box | grep trace:`.
+
 Run these local tests in the prepared source tree. They are not WAN benchmarks. Repeat without `-race` for performance comparisons.
 
 - `TestWireMeter`: 8 MiB downloads, uploads and duplex transfers per mode. Counts UDP payload bytes and packets in both directions, including the handshake but excluding IP/UDP headers.
