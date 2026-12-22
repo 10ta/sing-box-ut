@@ -239,19 +239,9 @@ func TestFECLossEstimate(t *testing.T) {
 // had lost a quarter).
 func TestFECSurvivesLossAboveAverage(t *testing.T) {
 	random := rand.New(rand.NewSource(3))
-	var stats FECStats
-	stats.told.Store(packLoss(0.17, 512))
-	frames := 0
-	s := newFECSender(func([]byte) error { frames++; return nil }, &stats)
-	defer s.close()
-	packet := make([]byte, 1200)
-	const generations = 20
-	for range generations * fecMaxSources {
-		if err := s.send(packet); err != nil {
-			t.Fatal(err)
-		}
-	}
-	repairs := (frames - generations*fecMaxSources) / generations
+	// Computed, not counted from a sender's frames: a slow run lets the
+	// quiet timer close generations early.
+	repairs := fec.RepairsFor(fecMaxSources, sizedLoss(packLoss(0.17, 512)), fecSure)
 	short := 0
 	const trials = 20000
 	for range trials {
@@ -307,10 +297,12 @@ func TestFECFrames(t *testing.T) {
 	var aStats, bStats FECStats
 	var mu sync.Mutex
 	var delivered [][]byte
+	written := 0
 	b := newFECReceiver(&bStats, nil)
 	a := newFECSender(func(frame []byte) error {
 		mu.Lock()
 		defer mu.Unlock()
+		written++
 		if random.Float64() < 0.13 {
 			return nil
 		}
@@ -322,6 +314,23 @@ func TestFECFrames(t *testing.T) {
 		return nil
 	}, &aStats)
 	defer a.close()
+	// quiet waits until the open generation closed and every numbered frame
+	// was written: repairs still on their way while the next packets go out
+	// would arrive late and count as lost.
+	quiet := func() {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(fecQuiet) {
+			a.mu.Lock()
+			mu.Lock()
+			done := len(a.sources) == 0 && written == int(a.seq)
+			mu.Unlock()
+			a.mu.Unlock()
+			if done {
+				return
+			}
+		}
+		t.Fatal("the sender did not fall quiet")
+	}
 	const n = 2000
 	for i := 0; i < n; i++ {
 		size := 1000
@@ -338,10 +347,10 @@ func TestFECFrames(t *testing.T) {
 			aStats.told.Store(bStats.measured.Load())
 		}
 		if i%64 == 63 {
-			time.Sleep(3 * fecQuiet) // a quiet sender: the generation closes
+			quiet()
 		}
 	}
-	time.Sleep(3 * fecQuiet)
+	quiet()
 	mu.Lock()
 	defer mu.Unlock()
 	seen := make(map[uint32]bool)

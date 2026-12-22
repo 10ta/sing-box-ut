@@ -302,7 +302,7 @@ jobs:
           # Job logs need admin rights through the API, annotations are public:
           # failures and the hachimi simulation's numbers go there.
           annotate() { # LEVEL TITLE FILE
-            { grep -E -e '--- FAIL|^FAIL|panic:|_test\.go:[0-9]+:' "$3" || true; } | sed -n 1,120p |
+            { grep -E -e '--- FAIL|^FAIL|panic:|race detected|_test\.go:[0-9]+:' "$3" || true; } | sed -n 1,120p |
               sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' | sed "s/^/::$1 title=$2::/"
           }
           # shellcheck disable=SC2086
