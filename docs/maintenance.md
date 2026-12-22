@@ -17,6 +17,8 @@ A tried change becomes a commit on `main` and a release only when the unit tests
 | `<tag>-ut` | the first build of a sing-box tag |
 | `<tag>-ut.2`, `.3`, … | later builds of the same tag: a sing-box-lx update, or a change to this repository |
 
+Each is published as a full release marked latest. If one turns out bad, point latest back at the previous release: `gh release edit <tag> --latest` (its files then answer `releases/latest/download/`; the Android and macOS clients take the newest release that has their file, so mark the bad one as a draft to hide it from them).
+
 ## When an update fails
 
 Hand the issue's link to whoever fixes the build. Once the fix is on `main` and its build passes, the update retries the same change at once (and at the next daily run otherwise); closing the issue makes it retry as well. The issue closes itself when the change passes, not when the fix's own build passes: that build uses the current pins. To retry by hand, run **Actions → update → Run workflow**.

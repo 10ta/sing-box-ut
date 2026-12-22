@@ -32,4 +32,4 @@
 ]
 ```
 
-然后打开 `http://<主机>:9010/dashboard/`。内核必须是本仓库的构建（侧栏显示的是内核的版本）：官方内核换了 URL 之后，要等 `update_interval` 过完才会换掉旧文件，而且不认测速地址。不管哪个内核，想马上换成新面板：停掉 sing-box，删掉 `path` 目录，再启动。想固定版本，就改用某个 release 里的 `sing-box-dashboard_<版本>.zip`。面板取自同一 sing-box 版本的 Windows 客户端所带的那个提交，所以它的 API 和内核一致；SFW 里也有同样的改动。
+然后打开 `http://<主机>:9010/dashboard/`。内核必须是本仓库的构建（侧栏显示的是内核的版本）：官方内核换了 URL 之后，要等 `update_interval` 过完才会换掉旧文件，而且不认测速地址。不管哪个内核，想马上换成新面板：停掉 sing-box，删掉 `path` 目录，再启动。想固定版本，就改用某个 release 里的 `sing-box-dashboard.zip`。面板取自同一 sing-box 版本的 Windows 客户端所带的那个提交，所以它的 API 和内核一致；SFW 里也有同样的改动。

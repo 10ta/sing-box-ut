@@ -17,6 +17,8 @@
 | `<tag>-ut` | 一个 sing-box tag 的第一次构建 |
 | `<tag>-ut.2`、`.3`、… | 同一个 tag 的后续构建：sing-box-lx 更新，或本仓库的改动 |
 
+每个都发布为正式 release 并标为 latest。某个版本有问题时，把 latest 指回上一版：`gh release edit <tag> --latest`（`releases/latest/download/` 随即给出那一版的文件；Android 和 macOS 客户端取的是带有对应文件的最新 release，要让它们也看不到坏版本，把它改成草稿）。
+
 ## 更新失败时
 
 把 issue 链接交给修复的人。修复推到 `main`、它自己的构建通过之后，会马上重试同一个变化（否则下一次每日更新也会重试）；关闭 issue 也会让它重试。issue 在这个变化通过时自动关闭，而不是在修复本身的构建通过时：那次构建用的还是当前钉住的版本。想手动重试，运行 **Actions → update → Run workflow**。

@@ -37,7 +37,7 @@ Each build is the untouched sing-box tag in `upstream.ref` plus patches, release
 One sing-box core supports split XHTTP uploads and downloads, WARP over MASQUE, hachimi, quality-based groups and the web dashboard.
 
 - ✅ Good fit: a sing-box client (CLI, SFA, SFW or macOS service) that talks to Xray over XHTTP, uses WARP over MASQUE, runs hysteria2 or hachimi, or wants groups that select by failure rate rather than one delay.
-- ❌ Not a fit: you need the Vision flow (not supported for now), an XHTTP server (client only; keep Xray on the server), WARP over HTTP/2, or a stable release line (every build is a prerelease that follows sing-box's newest tag).
+- ❌ Not a fit: you need the Vision flow (not supported for now), an XHTTP server (client only; keep Xray on the server), WARP over HTTP/2, or builds of stable sing-box only (every release here follows sing-box's newest tag, alphas and betas included).
 
 ## 🚀 Quick Start
 
@@ -59,17 +59,25 @@ sing-box version 1.15.0-beta.4-ut
 
 ## 📦 Installation
 
-Every build is a prerelease: `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly. Every file is named `sing-box_<version>_<os>_<arch>.<ext>`, except the Windows client, `SFW_<version>_windows_<arch>.exe`, and the dashboard, `sing-box-dashboard_<version>.zip`.
+Every build that passes the checks is a full release and becomes the latest one, whatever sing-box tag it is built from (the tag in its name says alpha or beta): `<tag>-ut`, then `<tag>-ut.2`, `<tag>-ut.3`, … for later builds of the same sing-box tag. Package managers order them correctly. File names carry no version, so `https://github.com/10ta/sing-box-ut/releases/latest/download/<file>` always gets the newest build; `sing-box version` shows which one it is. Every file is named `sing-box_<os>_<arch>.<ext>`, except the Windows client, `SFW_windows_<arch>.exe`, and the dashboard, `sing-box-dashboard.zip`.
 
 | File | For |
 |---|---|
-| `sing-box_<version>_linux_amd64.deb`, `…_arm64.deb` | Debian and Ubuntu. Replaces the official `sing-box` package (same name and layout), with `/usr/lib/libcronet.so` for the naive outbound |
-| `sing-box_<version>_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so`, no installation |
-| `sing-box_<version>_windows_amd64.zip`, `…_arm64.zip` | Windows: `sing-box.exe` and `libcronet.dll` (keep them together) |
-| `sing-box_<version>_android_arm64.apk` | Android: SFA with the patched core; updates itself from this repository |
-| `SFW_<version>_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of SFW, upstream's native client, with the patched core |
-| `sing-box_<version>_darwin_amd64.tar.gz`, `…_arm64.tar.gz` | macOS 12 or later: a folder that installs itself as a service and updates its config and itself |
-| `sing-box-dashboard_<version>.zip` | The web dashboard for the `api` service; also on the `dashboard-pages` branch |
+| `sing-box_linux_amd64.deb`, `…_arm64.deb` | Debian and Ubuntu. Replaces the official `sing-box` package (same name and layout), with `/usr/lib/libcronet.so` for the naive outbound |
+| `sing-box_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so`, no installation |
+| `sing-box_windows_amd64.zip`, `…_arm64.zip` | Windows: `sing-box.exe` and `libcronet.dll` (keep them together) |
+| `sing-box_android_arm64.apk` | Android: SFA with the patched core; updates itself from this repository |
+| `SFW_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of SFW, upstream's native client, with the patched core |
+| `sing-box_darwin_amd64.tar.gz`, `…_arm64.tar.gz` | macOS 12 or later: a folder that installs itself as a service and updates its config and itself |
+| `sing-box-dashboard.zip` | The web dashboard for the `api` service; also on the `dashboard-pages` branch |
+
+On Debian and Ubuntu, install or update as root:
+
+```bash
+curl -fL -o sing-box.deb https://github.com/10ta/sing-box-ut/releases/latest/download/sing-box_linux_amd64.deb
+dpkg -i --force-confold sing-box.deb
+systemctl restart sing-box
+```
 
 > [!NOTE]
 > The APK keeps the official application id, so it replaces the official SFA (uninstall that first). SFW is signed with a self-signed certificate; leave its own update check off, it offers the official installer. Details for Android, SFW and macOS: [docs/clients.md](docs/clients.md).

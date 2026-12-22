@@ -37,7 +37,7 @@
 一个 sing-box 内核即可使用 XHTTP 分离上下行、通过 MASQUE 连接 WARP，并提供 hachimi、质量分组和网页面板。
 
 - ✅ 适合：sing-box 客户端（命令行、SFA、SFW 或 macOS 服务）通过 XHTTP 连 Xray、走 MASQUE 用 WARP、使用 hysteria2 或 hachimi，或者想让分组按失败率而不是单次延迟选节点。
-- ❌ 不适合：需要 Vision flow（暂不支持）；需要 XHTTP 服务端（只有客户端，服务端继续用 Xray）；需要 WARP 走 HTTP/2；需要稳定版发布线（每次构建都是预发布，跟随 sing-box 最新的 tag）。
+- ❌ 不适合：需要 Vision flow（暂不支持）；需要 XHTTP 服务端（只有客户端，服务端继续用 Xray）；需要 WARP 走 HTTP/2；只想要基于 sing-box 稳定版的构建（这里的每个 release 都跟随 sing-box 最新的 tag，包括 alpha 和 beta）。
 
 ## 🚀 快速开始
 
@@ -59,17 +59,25 @@ sing-box version 1.15.0-beta.4-ut
 
 ## 📦 安装
 
-每次构建都是一个预发布：`<tag>-ut`，同一个 sing-box tag 之后的构建依次是 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序。所有文件都叫 `sing-box_<version>_<os>_<arch>.<ext>`，只有 Windows 客户端叫 `SFW_<version>_windows_<arch>.exe`，面板叫 `sing-box-dashboard_<version>.zip`。
+每次通过检查的构建都是正式 release，并成为 latest，不管它基于哪个 sing-box tag（名字里的 tag 会写明 alpha 或 beta）：`<tag>-ut`，同一个 sing-box tag 之后的构建依次是 `<tag>-ut.2`、`<tag>-ut.3`……包管理器能正确排序。文件名不带版本号，所以 `https://github.com/10ta/sing-box-ut/releases/latest/download/<文件名>` 总是最新的构建，具体版本用 `sing-box version` 查看。所有文件都叫 `sing-box_<os>_<arch>.<ext>`，只有 Windows 客户端叫 `SFW_windows_<arch>.exe`，面板叫 `sing-box-dashboard.zip`。
 
 | 文件 | 用途 |
 |---|---|
-| `sing-box_<version>_linux_amd64.deb`、`…_arm64.deb` | Debian 和 Ubuntu。替换官方 `sing-box` 包（包名和布局相同），带 naive 出站要用的 `/usr/lib/libcronet.so` |
-| `sing-box_<version>_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何 glibc 的 Linux：`sing-box` 和 `libcronet.so`，无需安装 |
-| `sing-box_<version>_windows_amd64.zip`、`…_arm64.zip` | Windows：`sing-box.exe` 和 `libcronet.dll`（放在一起） |
-| `sing-box_<version>_android_arm64.apk` | Android：带补丁内核的 SFA，从本仓库自动更新 |
-| `SFW_<version>_windows_amd64.exe`、`…_arm64.exe` | Windows：上游原生客户端 SFW 的安装包，带补丁内核 |
-| `sing-box_<version>_darwin_amd64.tar.gz`、`…_arm64.tar.gz` | macOS 12 及以上：一个文件夹，自己装成服务，自动更新配置和本体 |
-| `sing-box-dashboard_<version>.zip` | `api` 服务用的网页面板；`dashboard-pages` 分支上也有 |
+| `sing-box_linux_amd64.deb`、`…_arm64.deb` | Debian 和 Ubuntu。替换官方 `sing-box` 包（包名和布局相同），带 naive 出站要用的 `/usr/lib/libcronet.so` |
+| `sing-box_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何 glibc 的 Linux：`sing-box` 和 `libcronet.so`，无需安装 |
+| `sing-box_windows_amd64.zip`、`…_arm64.zip` | Windows：`sing-box.exe` 和 `libcronet.dll`（放在一起） |
+| `sing-box_android_arm64.apk` | Android：带补丁内核的 SFA，从本仓库自动更新 |
+| `SFW_windows_amd64.exe`、`…_arm64.exe` | Windows：上游原生客户端 SFW 的安装包，带补丁内核 |
+| `sing-box_darwin_amd64.tar.gz`、`…_arm64.tar.gz` | macOS 12 及以上：一个文件夹，自己装成服务，自动更新配置和本体 |
+| `sing-box-dashboard.zip` | `api` 服务用的网页面板；`dashboard-pages` 分支上也有 |
+
+Debian 和 Ubuntu 上用 root 安装或更新：
+
+```bash
+curl -fL -o sing-box.deb https://github.com/10ta/sing-box-ut/releases/latest/download/sing-box_linux_amd64.deb
+dpkg -i --force-confold sing-box.deb
+systemctl restart sing-box
+```
 
 > [!NOTE]
 > APK 沿用官方的 application id，会替换官方 SFA（先卸载官方的）。SFW 用自签名证书签名；不要打开它自带的检查更新，那会装回官方安装包。Android、SFW 和 macOS 的细节见 [docs/clients.zh-CN.md](docs/clients.zh-CN.md)。

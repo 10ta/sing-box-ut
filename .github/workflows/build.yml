@@ -13,11 +13,13 @@
 #              changed against main (all of them for another sing-box tag, or
 #              as input parts asks). Never publishes, promotes or opens issues.
 #
-# Release files are all named sing-box_<version>_<os>_<arch>.<ext>: "_" only
-# separates fields (the version itself contains "-"), and it is the Debian
-# convention for .deb files, so official and -ut .deb names have one shape.
-# The Windows client installer is SFW_<version>_windows_<arch>.exe: same
-# fields, another product name, so it is never taken for the CLI.
+# Release files are all named sing-box_<os>_<arch>.<ext>, without the version:
+# every release is a full release marked latest, so
+# releases/latest/download/<file> is a fixed address for the newest build. The
+# version is in the release tag, the package and the binary itself.
+# The Windows client installer is SFW_windows_<arch>.exe: same fields, another
+# product name, so it is never taken for the CLI. Installed Android and macOS
+# clients find their file by its ending (_android_arm64.apk, _darwin_<arch>.tar.gz).
 #
 # Jobs: resolve, test, binaries (Linux .deb/.tar.gz, Windows .zip), interop
 # (against Xray), android (APK), windows-client-source + windows-client (SFW
@@ -360,22 +362,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          scripts/package-deb.sh work bin/sing-box "${{ matrix.arch }}" "$VERSION" "dist/sing-box_${VERSION}_linux_${{ matrix.arch }}.deb" bin/libcronet.so
+          scripts/package-deb.sh work bin/sing-box "${{ matrix.arch }}" "$VERSION" "dist/sing-box_linux_${{ matrix.arch }}.deb" bin/libcronet.so
           # Plain archive: one directory with the binary, the library the naive
           # outbound loads from beside it, and the license.
-          name="sing-box_${VERSION}_linux_${{ matrix.arch }}"
+          name="sing-box_linux_${{ matrix.arch }}"
           mkdir "$name"
           cp bin/sing-box bin/libcronet.so work/LICENSE "$name/"
           tar -czf "dist/$name.tar.gz" --owner=0 --group=0 "$name"
       - name: Package .zip
         if: matrix.os == 'windows'
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist
           # Same layout as the Linux archive: one directory, the .exe and the .dll side by side.
-          name="sing-box_${VERSION}_windows_${{ matrix.arch }}"
+          name="sing-box_windows_${{ matrix.arch }}"
           mkdir "$name"
           cp bin/sing-box.exe bin/libcronet.dll work/LICENSE "$name/"
           zip -q -r "dist/$name.zip" "$name"
@@ -549,11 +549,11 @@ jobs:
           ls -la app/build/outputs/apk/other/release/
           mkdir -p "$GITHUB_WORKSPACE/dist"
           suffix=; [ "${{ steps.signing.outputs.signed }}" = throwaway ] && suffix=_throwaway-key
-          cp app/build/outputs/apk/other/release/*arm64-v8a*.apk "$GITHUB_WORKSPACE/dist/sing-box_${VERSION}_android_arm64${suffix}.apk"
+          cp app/build/outputs/apk/other/release/*arm64-v8a*.apk "$GITHUB_WORKSPACE/dist/sing-box_android_arm64${suffix}.apk"
           # What the app's update check reads (android/overlay). Not for a
           # throwaway key: such an APK cannot update an installed one.
           if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ] && [ -z "$suffix" ]; then
-            printf '{"version_code": %s}\n' "$code" > "$GITHUB_WORKSPACE/dist/sing-box_${VERSION}_android_arm64.json"
+            printf '{"version_code": %s}\n' "$code" > "$GITHUB_WORKSPACE/dist/sing-box_android_arm64.json"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -684,7 +684,7 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          cp "${files[0]}" "dist/SFW_${VERSION}_windows_${{ matrix.arch }}.exe"
+          cp "${files[0]}" "dist/SFW_windows_${{ matrix.arch }}.exe"
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -782,11 +782,9 @@ jobs:
       - name: Package
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
-        run: scripts/ci-run.sh "package" scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz"
+        run: scripts/ci-run.sh "package" scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_darwin_${{ matrix.arch }}.tar.gz"
       - name: Install, update and roll back
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-        run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_${VERSION}_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
+        run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-darwin-${{ matrix.arch }}
@@ -837,13 +835,11 @@ jobs:
           pnpm test
           pnpm build
       - name: Pack
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist
           # Flat zip: the api service's dashboard downloader takes it with or without a top folder.
-          (cd work/clients/desktop/dashboard/dist && zip -qr "$GITHUB_WORKSPACE/dist/sing-box-dashboard_${VERSION}.zip" .)
+          (cd work/clients/desktop/dashboard/dist && zip -qr "$GITHUB_WORKSPACE/dist/sing-box-dashboard.zip" .)
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -891,7 +887,7 @@ jobs:
           { echo "promoted=true"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
 
   release:
-    name: Publish prerelease
+    name: Publish release
     needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote]
     # Android, the Windows client, macOS and the dashboard may fail without blocking the other artifacts.
     if: >-
@@ -958,13 +954,13 @@ jobs:
             fi
             echo
             if [ "$MACOS" = success ]; then
-              echo "macOS (\`sing-box_*_darwin_*.tar.gz\`): included. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
+              echo "macOS (\`sing-box_darwin_*.tar.gz\`): included. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
             else
               echo "macOS: not built in this run (not added later; the next release has it again)."
             fi
             echo
             if [ "$DASHBOARD" = success ]; then
-              echo "Dashboard (\`sing-box-dashboard_*.zip\`): included, and published to the \`dashboard-pages\` branch that \`services[].dashboard.download_url\` can point to."
+              echo "Dashboard (\`sing-box-dashboard.zip\`): included, and published to the \`dashboard-pages\` branch that \`services[].dashboard.download_url\` can point to."
             else
               echo "Dashboard: not built in this run; the \`dashboard-pages\` branch keeps the previous one."
             fi
@@ -974,10 +970,10 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
               gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY" &&
-                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease \
+                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest \
                   --title "$TAG" --notes-file notes.md --target "$TARGET" &&
                 break
-            elif gh release create "$TAG" dist/* --prerelease --title "$TAG" --notes-file notes.md \
+            elif gh release create "$TAG" dist/* --latest --title "$TAG" --notes-file notes.md \
                 --target "$TARGET" --repo "$GITHUB_REPOSITORY"; then
               break
             fi
@@ -1000,7 +996,7 @@ jobs:
         run: |
           set -euo pipefail
           pages=$(mktemp -d)
-          unzip -q dist/sing-box-dashboard_*.zip -d "$pages"
+          unzip -q dist/sing-box-dashboard.zip -d "$pages"
           cd "$pages"
           git init -q -b dashboard-pages
           git add -A

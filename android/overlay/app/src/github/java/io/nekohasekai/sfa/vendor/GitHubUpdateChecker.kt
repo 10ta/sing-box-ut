@@ -3,9 +3,10 @@ package io.nekohasekai.sfa.vendor
 // sing-box-ut: replaces upstream's checker (scripts/android-update.sh copies
 // it into the client). Upstream asks SagerNet/sing-box, whose APKs carry
 // another signature and cannot update this build. This one asks the
-// repository the APK was built from. Every -ut release is a prerelease, so
-// the track setting is ignored (releases/latest would skip them all). The
-// version comes from the release's sing-box_<version>_android_arm64.json
+// repository the APK was built from. It has one release line, so the track
+// setting is ignored, and it reads the list rather than releases/latest: the
+// newest release may lack an APK. The
+// version comes from the release's sing-box_android_arm64.json
 // ({"version_code": N}), not from the tag: libbox's compareSemver ignores the
 // "-ut.N" part, so ut.2 and ut.3 of one tag would compare equal.
 // libbox calls as in upstream's checker (sing-ffi bindings since 1.15.0-beta.3).

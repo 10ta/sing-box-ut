@@ -60,13 +60,13 @@ release() { # VERSION [FAKE]
   tar -xzf "$pkg" -C "$stage"
   echo "$v" > "$stage/sing-box-ut/VERSION"
   if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$stage/sing-box-ut/sing-box"; chmod 755 "$stage/sing-box-ut/sing-box"; fi
-  name="sing-box_${v}_darwin_${arch}.tar.gz"
+  name="sing-box_darwin_${arch}.tar.gz"
   (cd "$stage" && tar -czf "$root/releases/$name" sing-box-ut)
   rm -rf "$stage"
   sum=$(shasum -a 256 "$root/releases/$name" | cut -d' ' -f1)
   cat > "$root/releases/list.json" <<JSON
 [
-  { "tag_name": "v$v", "draft": false, "prerelease": true, "body": null,
+  { "tag_name": "v$v", "draft": false, "prerelease": false, "body": null,
     "assets": [ { "name": "$name", "browser_download_url": "file://$root/releases/$name", "digest": "sha256:$sum", "label": null } ] }
 ]
 JSON
