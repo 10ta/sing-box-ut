@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/transport/hachimi/fec"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -322,5 +323,70 @@ func TestFECFrames(t *testing.T) {
 	}
 	if bStats.Rebuilt.Load() == 0 || missing > n/20 {
 		t.Fatalf("rebuilt %d, %d protected packets still missing", bStats.Rebuilt.Load(), missing)
+	}
+}
+
+// The tally tells how losses came and which generations stayed incomplete,
+// and survives the frame that carries it to the peer.
+func TestFECTally(t *testing.T) {
+	var a fecArrivals
+	seq := uint16(65500)
+	for _, lost := range []int{1, 3, 5, 40, 1} {
+		for i := 0; i < 20; i++ {
+			a.arrive(seq)
+			seq++
+		}
+		seq += uint16(lost)
+	}
+	for i := 0; i < 2*fecReorder; i++ {
+		a.arrive(seq)
+		seq++
+	}
+	a.arrive(seq - 60) // long counted: only late
+	if got := a.tally; got.lost != 50 || got.runs != [6]uint32{2, 1, 1, 0, 0, 1} || got.late != 1 || got.arrived < 100 {
+		t.Fatalf("tally %s", &got)
+	}
+
+	var stats, peerStats FECStats
+	r := newFECReceiver(&stats, nil)
+	var number uint16
+	source := func(gen uint32, index byte) {
+		frame := binary.BigEndian.AppendUint16([]byte{fecSourceFrame}, number)
+		number++
+		frame = append(binary.BigEndian.AppendUint32(frame, gen), index, 1, 2, 3)
+		r.receive(frame)
+	}
+	source(0, 0) // generation 0: sources 1 and 2 missing, no repair came
+	source(0, 3)
+	source(1, 0) // generation 1: three of four missing, one repair
+	sources := [][]byte{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}}
+	repair := binary.BigEndian.AppendUint16([]byte{fecRepairFrame}, number)
+	number++
+	repair = append(binary.BigEndian.AppendUint32(repair, 1), 4, 0, 0)
+	r.receive(append(repair, fec.Encode(sources, fec.Coefficients(1, 0, 4))...))
+	for gen := uint32(2); gen < 2+fecKeepGenerations; gen++ {
+		source(gen, 0)
+	}
+	tally := r.dueTally(time.Now())
+	if tally == nil || tally.bare != 2 || tally.shortGenerations != 1 || tally.shortMissing != 3 {
+		t.Fatalf("tally %s", tally)
+	}
+	if r.dueTally(time.Now()) != nil {
+		t.Fatal("a second tally at once")
+	}
+	peer := newFECReceiver(&peerStats, nil)
+	defer func() {
+		if peer.dueTally(time.Now()) != nil {
+			t.Error("a tally called for a tally")
+		}
+	}()
+	newFECSender(func(frame []byte) error {
+		if packet, rebuilt := peer.receive(frame); packet != nil || rebuilt != nil {
+			t.Error("a tally delivered a packet")
+		}
+		return nil
+	}, &stats).sendTally(tally)
+	if got := peerStats.peer.Load(); got == nil || *got != *tally {
+		t.Fatalf("peer read %v, want %v", got, tally)
 	}
 }

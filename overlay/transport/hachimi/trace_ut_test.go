@@ -21,7 +21,7 @@ func TestTraceLine(t *testing.T) {
 	if !ok {
 		t.Fatal("interval not logged")
 	}
-	for _, want := range []string{"sent 2.0 Mbit/s", "1000 packets (mean 1250 B)", "lost 50 (5.0%)", "received 300 packets", "rtt min 120ms smoothed 150ms", "cwnd 64 KiB"} {
+	for _, want := range []string{"sent 2.0 Mbit/s", "1000 packets (mean 1250 B)", "lost 50 (5.0%)", "received 300 packets", "rtt min 120ms smoothed 150ms", "cwnd 64 KiB", "lost in all 51"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("%q missing from %q", want, line)
 		}

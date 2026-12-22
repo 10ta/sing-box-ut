@@ -56,7 +56,9 @@ func (s *serverSession[U]) startTrace(sender quicCongestion.CongestionControlEx)
 	}()
 }
 
-// traceLine describes the interval between two snapshots, or reports false
+// traceLine describes the interval between two snapshots (and the lost packets
+// in all: the number falls when a packet declared lost turns out delivered,
+// rebuilt by FEC for one), or reports false
 // when the connection sent less than traceMinBytes in it.
 func traceLine(last, now quic.ConnectionStats, interval time.Duration) (string, bool) {
 	bytes := saturatingSub(now.BytesSent, last.BytesSent)
@@ -71,9 +73,9 @@ func traceLine(last, now quic.ConnectionStats, interval time.Duration) (string, 
 		lossRate = 100 * float64(lost) / float64(packets)
 		meanSize = bytes / packets
 	}
-	return fmt.Sprintf("sent %.1f Mbit/s, %d packets (mean %d B), lost %d (%.1f%%); received %d packets; rtt min %v smoothed %v deviation %v; cwnd %d KiB",
+	return fmt.Sprintf("sent %.1f Mbit/s, %d packets (mean %d B), lost %d (%.1f%%); received %d packets; rtt min %v smoothed %v deviation %v; cwnd %d KiB; lost in all %d",
 		float64(bytes)*8/interval.Seconds()/1e6, packets, meanSize, lost, lossRate,
 		saturatingSub(now.PacketsReceived, last.PacketsReceived),
 		now.MinRTT.Round(time.Millisecond), now.SmoothedRTT.Round(time.Millisecond), now.MeanDeviation.Round(time.Millisecond),
-		now.CongestionWindow/1024), true
+		now.CongestionWindow/1024, now.PacketsLost), true
 }

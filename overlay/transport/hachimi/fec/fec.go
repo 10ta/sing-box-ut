@@ -139,6 +139,19 @@ func (d *Decoder) Has(i int) bool { _, ok := d.sources[i]; return ok }
 // Done reports whether every source is held.
 func (d *Decoder) Done() bool { return d.done }
 
+// Missing counts the sources not held. closed: a repair said how many there
+// are; without one only holes before the last source received count.
+func (d *Decoder) Missing() (n int, closed bool) {
+	if d.k > 0 {
+		return d.k - len(d.sources), true
+	}
+	last := -1
+	for i := range d.sources {
+		last = max(last, i)
+	}
+	return last + 1 - len(d.sources), false
+}
+
 // AddSource records a received source and returns the sources it lets the
 // decoder rebuild with the repairs already held. The decoder keeps the slice.
 func (d *Decoder) AddSource(i int, b []byte) (map[int][]byte, error) {
