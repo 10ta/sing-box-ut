@@ -48,6 +48,7 @@ type connWatch struct {
 	quicConn *quic.Conn
 	sender   atomic.Pointer[senderBox]
 	fecPath  atomic.Pointer[fecTracePath]
+	trace    *trafficTrace // only the sampling loop mutates the window
 
 	start   time.Time                   // monotonic origin for pending writes
 	written atomic.Uint64               // bytes accepted by completed TCP writes
@@ -63,11 +64,14 @@ type senderBox struct {
 }
 
 // newConnWatch returns nil without a logger; every method accepts nil.
-func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx) *connWatch {
+func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool) *connWatch {
 	if log == nil {
 		return nil
 	}
 	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr)}
+	if trace {
+		w.trace = newTrafficTrace(quicConn.ConnectionStats(), w.start)
+	}
 	w.setSender(sender)
 	w.sample(time.Now())
 	go w.run()
@@ -112,6 +116,16 @@ func (w *connWatch) sample(now time.Time) {
 		stream.reported = stamp
 	}
 	w.access.Unlock()
+	if w.trace != nil && now.Sub(w.trace.at) >= traceInterval {
+		if line := w.trace.sample(stats, now); line != "" {
+			if box := w.sender.Load(); box != nil {
+				if state, ok := congestion.StateOf(box.cc); ok {
+					line += "; sender " + state.String()
+				}
+			}
+			w.logger.Info("trace: client: ", line)
+		}
+	}
 	// At most one line per sample regardless of the number of blocked streams.
 	if !oldest.IsZero() {
 		w.logger.Info("stall: TCP write pending to ", destination, " for ", now.Sub(oldest).Round(100*time.Millisecond),

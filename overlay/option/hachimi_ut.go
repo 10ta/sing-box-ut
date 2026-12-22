@@ -22,6 +22,7 @@ type HachimiInboundOptions struct {
 	// MaxMbps caps what the server sends, all connections together, in
 	// Mbit/s on the wire; 0 = no cap.
 	MaxMbps                int                            `json:"max_mbps,omitempty"`
+	HachimiTrace           *bool                          `json:"hachimi_trace,omitempty"`
 	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 }
@@ -40,6 +41,7 @@ type HachimiOutboundOptions struct {
 	// MaxMbps caps what the client sends (upload), in Mbit/s on the wire;
 	// 0 = no cap.
 	MaxMbps                int                            `json:"max_mbps,omitempty"`
+	HachimiTrace           *bool                          `json:"hachimi_trace,omitempty"`
 	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 	DisableChromeParrot    bool                           `json:"disable_chrome_parrot,omitempty"`

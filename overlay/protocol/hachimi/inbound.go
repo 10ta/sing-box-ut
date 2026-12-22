@@ -121,6 +121,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		MeowPassword:       obfs.meowPassword,
 		MeowAdaptiveMTU:    obfs.adaptiveMTU,
 		MeowFEC:            obfs.fec,
+		Trace:              options.HachimiTrace,
 		GeckoPassword:      obfs.geckoPassword,
 		GeckoMinPacketSize: obfs.minPacketSize,
 		GeckoMaxPacketSize: obfs.maxPacketSize,

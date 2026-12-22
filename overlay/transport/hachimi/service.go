@@ -30,6 +30,7 @@ import (
 type ServiceOptions struct {
 	Context            context.Context
 	Logger             logger.Logger
+	Trace              *bool // nil inherits HACHIMI_TRACE
 	MeowPassword       string
 	MeowAdaptiveMTU    bool
 	MeowFEC            bool
@@ -54,6 +55,7 @@ type ServerHandler interface {
 type Service[U comparable] struct {
 	ctx                context.Context
 	logger             logger.Logger
+	trace              bool
 	meowPassword       string
 	meowAdaptiveMTU    bool
 	meowFEC            bool
@@ -120,6 +122,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 	return &Service[U]{
 		ctx:                options.Context,
 		logger:             options.Logger,
+		trace:              resolveTrace(options.Trace),
 		meowPassword:       options.MeowPassword,
 		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
 		meowFEC:            options.MeowFEC,
@@ -152,7 +155,7 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 	}
 	var options qtls.ListenOptions
 	if s.meowFEC {
-		s.fecConn = newFECServerConn(conn, s.meowPassword)
+		s.fecConn = newFECServerConn(conn, s.meowPassword, s.trace)
 		conn = s.fecConn
 		options.DisableVersionNegotiationPackets = true
 	} else if s.meowPassword != "" {

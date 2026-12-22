@@ -25,17 +25,28 @@ func TestFECTraceBytes(t *testing.T) {
 // Use real UDP sockets and both wrappers. A report rides a source once;
 // rebuilt packets never pass through the socket a second time.
 func TestFECTraceUDP(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in, out bool
+	}{
+		{"neither", false, false}, {"inbound", true, false}, {"outbound", false, true}, {"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testFECTraceUDP(t, tc.in, tc.out) })
+	}
+}
+
+func testFECTraceUDP(t *testing.T, inbound, outbound bool) {
 	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newFECServerConn(server, "test")
+	srv := newFECServerConn(server, "test", inbound)
 	defer srv.Close()
 	sock, err := net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli := newFECClientConn(sock, "test", nil)
+	cli := newFECClientConn(sock, "test", nil, outbound)
 	defer cli.Close()
 	deadline := time.Now().Add(3 * time.Second)
 	if err := cli.SetDeadline(deadline); err != nil {
@@ -64,21 +75,32 @@ func TestFECTraceUDP(t *testing.T) {
 		t.Fatal("no peer")
 	}
 	cli.recv.collect(map[int][]byte{0: {1}})
-	var up, down fecByteSample
-	if traceEnabled {
-		up.source = 200 + meowOverhead + fecPrefix + fecSourceBody + fecReportSize
-		down.plain = 40 + meowOverhead + fecPrefix
-		down.tally = uint64(meowOverhead + fecPrefix + len(new(fecTally).append(nil)))
-	}
-	if got := peer.rx.sample(); got != up || cli.stats.tx.sample().source != up.source {
-		t.Fatalf("up %s, want %s", got, up)
-	}
-	if got := cli.stats.rx.sample(); got != down || peer.tx.sample() != down {
-		t.Fatalf("down %s, want %s", got, down)
+	for _, side := range []struct {
+		name     string
+		enabled  bool
+		up, down fecByteSample
+	}{
+		{"inbound", inbound, peer.rx.sample(), peer.tx.sample()},
+		{"outbound", outbound, cli.stats.tx.sample(), cli.stats.rx.sample()},
+	} {
+		var up, down fecByteSample
+		if side.enabled {
+			up.source = 200 + meowOverhead + fecPrefix + fecSourceBody + fecReportSize
+			down.plain = 40 + meowOverhead + fecPrefix
+			down.tally = uint64(meowOverhead + fecPrefix + len(new(fecTally).append(nil)))
+			// The client sends a tally on receiving the plain response. The
+			// server hasn't read it yet, so only the client counts it here.
+			if side.name == "outbound" {
+				up.tally = down.tally
+			}
+		}
+		if side.up != up || side.down != down {
+			t.Fatalf("%s up/down %s %s, want %s %s", side.name, side.up, side.down, up, down)
+		}
 	}
 	var w connWatch
 	w.tracePath(cli)
-	if (w.beginDownloadTrace() != nil) != traceEnabled {
+	if (w.beginDownloadTrace() != nil) != outbound {
 		t.Fatal("unexpected trace state")
 	}
 }
@@ -86,7 +108,7 @@ func TestFECTraceUDP(t *testing.T) {
 func TestFECTraceCursor(t *testing.T) {
 	var c fecTraceCursor
 	a, b := &net.UDPAddr{Port: 1}, &net.UDPAddr{Port: 2}
-	conn := newFECServerConn(nil, "test")
+	conn := newFECServerConn(nil, "test", true)
 	if c.line(nil, a, true) != "" || c.line(conn, a, true) != "" {
 		t.Fatal("unknown path")
 	}

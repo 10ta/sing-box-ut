@@ -76,10 +76,10 @@ type fecTracePath struct {
 }
 
 func (w *connWatch) tracePath(conn any) {
-	if !traceEnabled || w == nil {
+	if w == nil {
 		return
 	}
-	if c, ok := conn.(*fecClientConn); ok {
+	if c, ok := conn.(*fecClientConn); ok && c.stats.trace {
 		w.fecPath.Store(&fecTracePath{stats: &c.stats, local: c.LocalAddr()})
 	}
 }
@@ -93,7 +93,7 @@ type fecDownloadTrace struct {
 }
 
 func (w *connWatch) beginDownloadTrace() *fecDownloadTrace {
-	if !traceEnabled || w == nil {
+	if w == nil {
 		return nil
 	}
 	path := w.fecPath.Load()

@@ -82,6 +82,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		MeowPassword:       obfs.meowPassword,
 		MeowAdaptiveMTU:    obfs.adaptiveMTU,
 		MeowFEC:            obfs.fec,
+		Trace:              options.HachimiTrace,
 		GeckoPassword:      obfs.geckoPassword,
 		GeckoMinPacketSize: obfs.minPacketSize,
 		GeckoMaxPacketSize: obfs.maxPacketSize,

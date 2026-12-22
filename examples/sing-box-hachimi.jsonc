@@ -1,6 +1,7 @@
 {
   "type": "hachimi",
   "tag": "hachimi-out",
+  // "hachimi_trace": true, // trace only this outbound
   "server": "example.com",
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2

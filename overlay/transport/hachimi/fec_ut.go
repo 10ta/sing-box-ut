@@ -316,6 +316,8 @@ type fecMemory struct{ down, up atomic.Uint32 }
 
 // FECStats counts one end's frames and holds its loss figures.
 type FECStats struct {
+	trace bool // immutable for the lifetime of this path
+
 	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations atomic.Uint64
 
 	tx, rx      fecBytes
@@ -583,7 +585,7 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	if kind < fecSourceFrame || kind > fecTallyFrame {
 		return nil, nil
 	}
-	if traceEnabled {
+	if r.stats.trace {
 		r.stats.rx.add(frame[0], len(frame)+meowOverhead)
 	}
 	r.fresh = r.fresh || kind != fecTallyFrame
@@ -672,13 +674,14 @@ type fecClientConn struct {
 	buf    []byte
 }
 
-func newFECClientConn(conn net.Conn, password string, memory *fecMemory) *fecClientConn {
+func newFECClientConn(conn net.Conn, password string, memory *fecMemory, trace bool) *fecClientConn {
 	raisePathBuffers(conn)
 	c := &fecClientConn{Conn: conn, codec: newMeowCodec(password, false), buf: make([]byte, meowMaxDatagram+64)}
+	c.stats.trace = trace
 	c.sender = newFECSender(func(frame []byte) error {
 		return c.codec.Encode(frame, func(d []byte) error {
 			n, err := conn.Write(d)
-			if traceEnabled {
+			if c.stats.trace {
 				c.stats.wrote(frame[0], len(d), n, err)
 			}
 			return err
@@ -734,6 +737,7 @@ func (c *fecClientConn) Close() error {
 type fecServerConn struct {
 	net.PacketConn
 	codec *meowCodec
+	trace bool
 
 	mu    sync.Mutex
 	peers map[string]*fecPeer
@@ -755,9 +759,9 @@ type fecPending struct {
 	addr net.Addr
 }
 
-func newFECServerConn(conn net.PacketConn, password string) *fecServerConn {
+func newFECServerConn(conn net.PacketConn, password string, trace bool) *fecServerConn {
 	raisePathBuffers(conn)
-	return &fecServerConn{PacketConn: conn, codec: newMeowCodec(password, true), peers: make(map[string]*fecPeer), buf: make([]byte, meowMaxDatagram+64)}
+	return &fecServerConn{PacketConn: conn, trace: trace, codec: newMeowCodec(password, true), peers: make(map[string]*fecPeer), buf: make([]byte, meowMaxDatagram+64)}
 }
 
 func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
@@ -777,10 +781,11 @@ func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
 	p, ok := c.peers[key]
 	if !ok {
 		p = &fecPeer{}
+		p.stats.trace = c.trace
 		p.sender = newFECSender(func(frame []byte) error {
 			return c.codec.Encode(frame, func(d []byte) error {
 				n, err := c.PacketConn.WriteTo(d, addr)
-				if traceEnabled {
+				if p.stats.trace {
 					p.stats.wrote(frame[0], len(d), n, err)
 				}
 				return err

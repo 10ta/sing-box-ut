@@ -18,7 +18,7 @@
 
 **小 MTU 路径（可选）**：在入站和出站的 `obfs` 对象里都加 `"adaptive_mtu": true`，出站顶层加 `"disable_chrome_parrot": true`（否则 Chrome 会覆盖初始大小）。不能同时设置非零的 `initial_packet_size`。只适用于 Meow，默认关闭。两端分别从内层 1200 字节起步，由 QUIC 在确认探测成功后增大包长，UDP 负载不超过 1392 字节。路径至少要容纳 **1236 字节 UDP 负载**，即普通 IPv4 / IPv6 的 IP MTU 至少 1264 / 1284 字节，额外隧道开销另算。此选项不能解决所有传输中途 MTU 突降的问题。
 
-**前向纠错（实验）**：在入站和出站的 `obfs` 对象里都加 `"fec": true`。只适用于 Meow，不能与 `adaptive_mtu` 或 `server_ports` 同用，可以与 `path_selection` 同用，未开启的一端无法与开启的一端互通。每个 QUIC 包编入一组发出，一组结束时再发修复包，接收端可直接重建丢失的包，不必等一次往返。两端各自统计收到方向的丢包并回报对端，对端据此决定修复包数量：干净线路少发，丢包多时多发。小于 128 字节的包（如确认包）不加修复。修复包不计入 `max_mbps`。设 `HACHIMI_TRACE=1` 时服务端跟踪日志附带 `fec` 计数。待完善项见 [protocol/NOTES.md](../protocol/NOTES.md)。
+**前向纠错（实验）**：在入站和出站的 `obfs` 对象里都加 `"fec": true`。只适用于 Meow，不能与 `adaptive_mtu` 或 `server_ports` 同用，可以与 `path_selection` 同用，未开启的一端无法与开启的一端互通。每个 QUIC 包编入一组发出，一组结束时再发修复包，接收端可直接重建丢失的包，不必等一次往返。两端各自统计收到方向的丢包并回报对端，对端据此决定修复包数量：干净线路少发，丢包多时多发。小于 128 字节的包（如确认包）不加修复。修复包不计入 `max_mbps`。启用 `hachimi_trace` 时服务端跟踪日志附带 `fec` 计数。待完善项见 [protocol/NOTES.md](../protocol/NOTES.md)。
 
 若显式禁用路径 MTU 探测或平台不支持，发送端保持小包。启用选路或端口跳跃时，客户端也保持小包。线上格式仍为 Meow v1；新旧端可以互通，但只升级一端不能保证反向包通过窄路径。建议先升级服务端，回滚时移除新增字段并恢复原 Chrome 设置，再重连。
 
@@ -30,6 +30,7 @@
 {
   "type": "hachimi",
   "tag": "hachimi-in",
+  "hachimi_trace": false,
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -45,6 +46,7 @@
 {
   "type": "hachimi",
   "tag": "hachimi-out",
+  // "hachimi_trace": true, // 仅跟踪此出站
   "server": "example.com",
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // 端口跳跃，同 hysteria2
@@ -96,9 +98,11 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
 
-**服务端发送跟踪**：服务端环境变量设 `HACHIMI_TRACE=1` 后启动（systemd：`systemctl edit sing-box`，在 `[Service]` 下加 `Environment=HACHIMI_TRACE=1`，再重启）。每 5 秒，过去 5 秒发送不少于 256 KiB 的连接各记一行 `trace: <客户端地址>: sent … Mbit/s, … packets (mean … B), lost … (…%); received … packets; rtt …; cwnd …; sender …`。丢包是发送端测得的下载方向 QUIC 丢包；判丢的包后来确认送达时，`lost in all` 会回落。开启 `fec` 时，`peer` 是客户端在下载路径上的统计，`here` 是服务端在上传路径上的统计，都从该路径建立时累计：到达和丢失的数据报、按长度分档的连续丢包次数（1、2–3、4–7、8–15、16–31、32 及以上）、重建的包，以及最终缺失的包：所在组没有任何修复包到达（`bare`），或修复包不够（`short`）。`peer` 需要客户端版本支持上报。删掉变量并重启即关闭。用 `journalctl -u sing-box | grep trace:` 查找。
+**连接跟踪**：在要排查的 Hachimi 入站或出站顶层（与 `tag` 同级）设 `"hachimi_trace": true`，重载配置后重连。两端独立，日志级别需允许 `info`。显式 `false` 强制关闭；省略时沿用环境变量 `HACHIMI_TRACE=1`，否则关闭。不影响 `stall:` 和选路日志。
 
-**Meow FEC 短下载**：双端均可用 `HACHIMI_TRACE=1`（默认关闭）。`udp_bytes` 按源包/修复包/未保护包/统计帧列出 UDP 负载字节，含 Meow 和随包回报，不含 IP/UDP 头。`tx` 只计完整写出，`rx` 只计收到的已认证帧，重建不重复计入。
+每条连接约每 5 秒检查一次。任一方向 QUIC 流量达到 256 KiB 时记 `trace:`，随后连续 3 个低流量窗口仍记录，包括零流量。`QUIC tx` / `rx` 是该窗口本端发出 / 收到的字节数，不含外层封装。客户端前缀为 `trace: client:`，服务端带对端地址。比较两端时对齐时间，看客户端 `tx` 对服务端 `rx`（上传），反向为下载。统计覆盖整条连接，不能单凭低谷判定限速。`lost in all` 在迟到确认后可能回落。
+
+**Meow FEC**：服务端 `peer` 为客户端回报的下行统计，`here` 为服务端统计的上行。`runs` 按 1、2–3、4–7、8–15、16–31、32 及以上分档记录连续丢包；`rebuilt` 为重建数。`bare` 表示所在组未收到修复包，`short` 表示修复不足。`udp_bytes` 按源包/修复包/未保护包/统计帧列出 UDP 负载字节，含 Meow 和随包回报，不含 IP/UDP 头。`tx` 只计完整写出，`rx` 只计收到的已认证帧，重建不重复计入。
 
 - 服务端按当前对端地址累计。除常规日志外，每 5 秒及连接结束时检查：收发源包合计新增至少 32 KiB 或新增写入异常（`write_errors`）才补记。`peer` 可能滞后，`bare`、`short` 在旧组淘汰时才更新。
 - 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。

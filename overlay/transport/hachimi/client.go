@@ -32,6 +32,7 @@ type ClientOptions struct {
 	Context            context.Context
 	Dialer             N.Dialer
 	Logger             logger.Logger
+	Trace              *bool // nil inherits HACHIMI_TRACE
 	ServerAddress      M.Socksaddr
 	ServerPorts        []string
 	HopInterval        time.Duration
@@ -57,6 +58,7 @@ type Client struct {
 	ctx                context.Context
 	dialer             N.Dialer
 	logger             logger.Logger
+	trace              bool
 	serverAddr         M.Socksaddr
 	serverPorts        []uint16
 	hopInterval        time.Duration
@@ -153,6 +155,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		ctx:                options.Context,
 		dialer:             options.Dialer,
 		logger:             options.Logger,
+		trace:              resolveTrace(options.Trace),
 		serverAddr:         options.ServerAddress,
 		serverPorts:        serverPorts,
 		hopInterval:        options.HopInterval,
@@ -309,7 +312,7 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 		}
 	}
 	if c.meowFEC {
-		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory)
+		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
 		c.fecConn.Store(fecConn)
 		rawConn = fecConn
 	}
@@ -370,7 +373,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		udpDisabled: !authResponse.UDPEnabled,
 		udpConnMap:  make(map[uint32]*udpPacketConn),
 		closeIdle:   &c.closeIdle,
-		watch:       newConnWatch(c.logger, quicConn, sender),
+		watch:       newConnWatch(c.logger, quicConn, sender, c.trace),
 	}
 	conn.watch.tracePath(rawConn)
 	if c.pathSelection.Enabled {

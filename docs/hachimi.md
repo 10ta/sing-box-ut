@@ -18,7 +18,7 @@ Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM
 
 **Small MTUs (opt-in):** set `"adaptive_mtu": true` inside `obfs` on both peers and `"disable_chrome_parrot": true` at the outbound top level (Chrome overrides the Initial size). Do not set a nonzero `initial_packet_size`. Meow only, off by default. Each sender starts at 1200 inner bytes and QUIC grows the size after successful probes, never exceeding 1392 bytes of UDP payload. A path must carry at least **1236 UDP payload bytes**, or a base IPv4 / IPv6 MTU of 1264 / 1284 bytes before extra tunnel headers. This does not handle every mid-connection MTU decrease.
 
-**Forward error correction (experimental):** set `"fec": true` inside `obfs` on both peers. Meow only; it cannot be combined with `adaptive_mtu` or `server_ports`, and works with `path_selection`, and a peer without it cannot talk to one with it. Each QUIC packet is sent as part of a group, and when the group ends repair packets follow that let the receiver rebuild lost packets without waiting a round trip. Each end measures the loss of what it receives and reports it to the other, which sizes its repairs by it: few on a clean path, more on a lossy one. Packets under 128 bytes, such as acknowledgments, go without repairs. Repairs are not counted against `max_mbps`. With `HACHIMI_TRACE=1` the server trace adds the `fec` counters. The open work is listed in [protocol/NOTES.md](../protocol/NOTES.md).
+**Forward error correction (experimental):** set `"fec": true` inside `obfs` on both peers. Meow only; it cannot be combined with `adaptive_mtu` or `server_ports`, and works with `path_selection`, and a peer without it cannot talk to one with it. Each QUIC packet is sent as part of a group, and when the group ends repair packets follow that let the receiver rebuild lost packets without waiting a round trip. Each end measures the loss of what it receives and reports it to the other, which sizes its repairs by it: few on a clean path, more on a lossy one. Packets under 128 bytes, such as acknowledgments, go without repairs. Repairs are not counted against `max_mbps`. With `hachimi_trace` enabled the server trace adds the `fec` counters. The open work is listed in [protocol/NOTES.md](../protocol/NOTES.md).
 
 A sender with discovery disabled or unsupported stays at the small size. Path selection or port hopping also keeps the client at that size. The wire format remains Meow v1. Mixed peers interoperate, but upgrading just one direction cannot guarantee that return traffic fits. Upgrade the server first. To roll back, remove the added fields, restore the previous Chrome setting and reconnect.
 
@@ -30,6 +30,7 @@ Server (`inbounds`):
 {
   "type": "hachimi",
   "tag": "hachimi-in",
+  "hachimi_trace": false,
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -45,6 +46,7 @@ Client (`outbounds`):
 {
   "type": "hachimi",
   "tag": "hachimi-out",
+  // "hachimi_trace": true, // trace only this outbound
   "server": "example.com",
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2
@@ -96,9 +98,11 @@ Traffic on other streams shows activity, not the cause of a delay. Long polls ma
 
 If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
 
-**Server sender trace.** Start the server with `HACHIMI_TRACE=1` in its environment (for systemd: `systemctl edit sing-box`, add `Environment=HACHIMI_TRACE=1` under `[Service]`, then restart). Every 5 s, each connection that sent at least 256 KiB logs `trace: <client address>: sent … Mbit/s, … packets (mean … B), lost … (…%); received … packets; rtt …; cwnd …; sender …`. The loss is QUIC's on the download direction, measured by the sender; `lost in all` falls again when a packet declared lost turns out delivered. With `fec`, `peer` holds what the client counted on the download path and `here` what the server counted on the upload path, both since the path began: datagrams arrived and lost, losses in a row by length (1, 2–3, 4–7, 8–15, 16–31, 32 or more), packets rebuilt, and packets missing for good, in groups no repair of which arrived (`bare`) or with too few repairs (`short`). `peer` needs a client that reports it. Remove the variable and restart to turn it off. Find it with `journalctl -u sing-box | grep trace:`.
+**Connection trace.** Set `"hachimi_trace": true` next to `tag` on the Hachimi inbound or outbound to diagnose, reload and reconnect. Each side is independent. Allow info logs. Explicit `false` forces tracing off; omission falls back to `HACHIMI_TRACE=1`, otherwise off. Stall and path-selection logs are separate.
 
-**Short Meow FEC transfers.** Set `HACHIMI_TRACE=1` on either or both ends (off by default). `udp_bytes` lists source/repair/plain/tally UDP payload bytes including Meow and piggybacked reports, excluding IP/UDP headers. `tx` counts full writes only. `rx` counts authenticated frames, not rebuilt copies.
+Each connection checks both directions about every 5 s. At least 256 KiB of QUIC traffic in either direction triggers a `trace:` line, followed by up to three consecutive quieter intervals including zero traffic. `QUIC tx` / `rx` count local bytes sent / received in the interval before outer framing. Look for `trace: client:` on the client and the peer address on the server. Align timestamps and compare client `tx` with server `rx` for uploads, the reverse for downloads. A dip in connection-wide counters alone does not establish throttling. `lost in all` can fall after late acknowledgements.
+
+**Meow FEC.** In server logs `peer` reports downloads as counted by the client and `here` uploads as counted by the server. `runs` groups consecutive losses by length (1, 2–3, 4–7, 8–15, 16–31, 32+); `rebuilt` counts recovered packets. Missing sources are grouped by whether no repairs arrived (`bare`) or too few (`short`). `udp_bytes` lists source/repair/plain/tally UDP payload bytes including Meow and piggybacked reports, excluding IP/UDP headers. `tx` counts full writes only. `rx` counts authenticated frames, not rebuilt copies.
 
 - Server totals are per current peer address. At each 5 s tick and on connection close, a supplemental line requires at least 32 KiB of new source traffic in either direction combined or new `write_errors`. The `peer` report can lag; `bare` and `short` update on generation eviction.
 - Client: a TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
