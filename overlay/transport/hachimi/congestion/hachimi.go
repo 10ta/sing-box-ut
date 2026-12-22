@@ -176,6 +176,7 @@ const (
 	phaseRingSize           = 1 << 14
 	limiterBurstWindow      = 5 * time.Millisecond
 	limiterMinBurst         = 10 // packets
+	limiterMaxOwed          = 100 * time.Millisecond
 )
 
 type sendPhase uint8
@@ -556,6 +557,13 @@ type RateLimiter struct {
 	tokens float64
 	last   monotime.Time
 
+	// Repairs of the FEC layer (Repair). It sends them as a generation
+	// closes, ahead of any budget: they are owed, and what comes in pays for
+	// them before it lets more data go.
+	owed        float64
+	repaired    uint64  // wire bytes of repairs since the last measurement
+	repairShare float64 // of all wire bytes, a running mean
+
 	// Connections that sent within shareIdle, and when their send rates
 	// were last measured (share.go).
 	shares     []*limiterShare
@@ -583,7 +591,10 @@ func (l *RateLimiter) refillLocked(now monotime.Time) {
 	if elapsed <= 0 {
 		return
 	}
-	l.tokens = math.Min(float64(l.burst), l.tokens+float64(l.rate)*elapsed.Seconds())
+	income := float64(l.rate) * elapsed.Seconds()
+	paid := min(l.owed, income)
+	l.owed -= paid
+	l.tokens = math.Min(float64(l.burst), l.tokens+income-paid)
 	l.last = now
 }
 
@@ -610,6 +621,22 @@ func (l *RateLimiter) consume(share *limiterShare, now monotime.Time, bytes uint
 	}
 }
 
+// Repair charges one repair packet, sent already, to the bucket. A nil
+// limiter has no cap.
+func (l *RateLimiter) Repair(bytes uint64) {
+	if l != nil {
+		l.repairAt(monotime.Now(), bytes)
+	}
+}
+
+func (l *RateLimiter) repairAt(now monotime.Time, bytes uint64) {
+	l.access.Lock()
+	defer l.access.Unlock()
+	l.refillLocked(now)
+	l.owed = min(l.owed+float64(bytes), float64(l.rate)*limiterMaxOwed.Seconds())
+	l.repaired += bytes
+}
+
 // timeUntil is when bytes will be available, counted from the last update
 // (never earlier than MinPacingDelay after it, so quic-go's send loop does
 // not spin).
@@ -619,6 +646,6 @@ func (l *RateLimiter) timeUntil(bytes uint64) monotime.Time {
 	if l.tokens >= float64(bytes) {
 		return monotime.Time(0)
 	}
-	wait := time.Duration((float64(bytes) - l.tokens) / float64(l.rate) * float64(time.Second))
+	wait := time.Duration((float64(bytes) - l.tokens + l.owed) / float64(l.rate) * float64(time.Second))
 	return l.last.Add(max(wait, congestion.MinPacingDelay))
 }

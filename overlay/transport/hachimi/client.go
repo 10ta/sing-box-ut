@@ -313,6 +313,7 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 	}
 	if c.meowFEC {
 		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
+		fecConn.limiter = c.congestion.Limiter
 		c.fecConn.Store(fecConn)
 		rawConn = fecConn
 	}

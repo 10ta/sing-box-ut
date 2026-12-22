@@ -42,8 +42,11 @@ package hachimi
 //     own numbers, generations and loss: the client has a fecClientConn per
 //     socket, the server a fecPeer per source address.
 //
+// Repairs count towards max_mbps: they go at once, and data then waits until
+// they are paid for (congestion.RateLimiter.Repair).
+//
 // Known gaps (see protocol/NOTES.md): repairs bypass the congestion
-// controller and max_mbps; QUIC still declares a rebuilt packet lost when
+// controller, which without max_mbps sees them only as a smaller path; QUIC still declares a rebuilt packet lost when
 // three later ones are acknowledged first; generations are at most 64
 // packets, not a round trip of them; path probes on candidate paths get
 // repairs like data; no port hopping or adaptive MTU with fec; generation
@@ -671,10 +674,13 @@ type fecClientConn struct {
 	recv   *fecReceiver
 	queue  [][]byte
 	buf    []byte
+
+	limiter *congestion.RateLimiter // repairs are charged to it; nil: no cap
 }
 
 func newFECClientConn(conn net.Conn, password string, memory *fecMemory, trace bool) *fecClientConn {
 	raisePathBuffers(conn)
+	header := ipUDPHeader(conn.RemoteAddr())
 	c := &fecClientConn{Conn: conn, codec: newMeowCodec(password, false), buf: make([]byte, meowMaxDatagram+64)}
 	c.stats.trace = trace
 	c.sender = newFECSender(func(frame []byte) error {
@@ -682,6 +688,9 @@ func newFECClientConn(conn net.Conn, password string, memory *fecMemory, trace b
 			n, err := conn.Write(d)
 			if c.stats.trace {
 				c.stats.wrote(frame[0], len(d), n, err)
+			}
+			if frame[0]&^fecReportFlag == fecRepairFrame && err == nil {
+				c.limiter.Repair(uint64(len(d)) + header)
 			}
 			return err
 		})
@@ -738,6 +747,8 @@ type fecServerConn struct {
 	codec *meowCodec
 	trace bool
 
+	limiter *congestion.RateLimiter // repairs are charged to it; nil: no cap
+
 	mu    sync.Mutex
 	peers map[string]*fecPeer
 	swept time.Time
@@ -781,11 +792,15 @@ func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
 	if !ok {
 		p = &fecPeer{}
 		p.stats.trace = c.trace
+		header := ipUDPHeader(addr)
 		p.sender = newFECSender(func(frame []byte) error {
 			return c.codec.Encode(frame, func(d []byte) error {
 				n, err := c.PacketConn.WriteTo(d, addr)
 				if p.stats.trace {
 					p.stats.wrote(frame[0], len(d), n, err)
+				}
+				if frame[0]&^fecReportFlag == fecRepairFrame && err == nil {
+					c.limiter.Repair(uint64(len(d)) + header)
 				}
 				return err
 			})

@@ -689,6 +689,38 @@ func TestShareJoinAndIdle(t *testing.T) {
 	}
 }
 
+// Repairs go at once and are paid for before more data goes, so that both
+// together keep to the cap; allotments leave them room.
+func TestRateLimiterRepairs(t *testing.T) {
+	const rate, size = 1_000_000, 1000
+	l := NewRateLimiter(rate)
+	share := &limiterShare{}
+	data, repairs, unpaid := 0, 0, 0
+	for i := range 20_000 { // 0.1 ms each
+		now := simEpoch.Add(time.Duration(i) * 100 * time.Microsecond)
+		if !l.available(now, size) {
+			continue
+		}
+		l.consume(share, now, size)
+		data++
+		if unpaid++; unpaid == 64 {
+			unpaid = 0
+			for range 32 {
+				l.repairAt(now, size)
+				repairs++
+			}
+		}
+	}
+	total := (data + repairs) * size
+	if total < 2*rate*95/100 || total > 2*rate*105/100 {
+		t.Fatalf("%d bytes in 2 s under a cap of %d a second", total, rate)
+	}
+	if allot := share.allot.Load(); allot < rate*55/100 || allot > rate*75/100 {
+		t.Fatalf("allotment %d of %d with a third of the bytes repairs", allot, rate)
+	}
+	(*RateLimiter)(nil).Repair(size) // no cap
+}
+
 func TestRateLimiterDatagramOverhead(t *testing.T) {
 	for _, overhead := range []uint64{0, 8, 20, 28, 36, 56} {
 		l := NewRateLimiter(1_000_000)

@@ -156,6 +156,7 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 	var options qtls.ListenOptions
 	if s.meowFEC {
 		s.fecConn = newFECServerConn(conn, s.meowPassword, s.trace)
+		s.fecConn.limiter = s.congestion.Limiter
 		conn = s.fecConn
 		options.DisableVersionNegotiationPackets = true
 	} else if s.meowPassword != "" {

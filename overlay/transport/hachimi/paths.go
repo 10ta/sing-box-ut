@@ -484,7 +484,9 @@ func (s *pathSelector) addCandidate() error {
 	if s.client.meowFEC {
 		// Each path is a FEC stream of its own (the server keeps one per
 		// source address); the client's figures start it measured.
-		conn = newFECClientConn(conn, s.client.meowPassword, &s.client.fecMemory, s.client.trace)
+		fecConn := newFECClientConn(conn, s.client.meowPassword, &s.client.fecMemory, s.client.trace)
+		fecConn.limiter = s.client.congestion.Limiter
+		conn = fecConn
 	}
 	socket := newPathSocket(conn)
 	transport := &quic.Transport{

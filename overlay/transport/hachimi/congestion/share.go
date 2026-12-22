@@ -27,6 +27,9 @@ import (
 //   - what nobody asks for is spread by demand, so the allotments always add
 //     up to the cap and a single connection gets all of it.
 //
+// Repairs of the FEC layer are not sent at a connection's pace, so the
+// allotments divide the cap less the share repairs take of the wire bytes.
+//
 // A connection that sent nothing for shareIdle drops out until it sends again.
 
 const (
@@ -77,6 +80,14 @@ func (l *RateLimiter) chargeLocked(s *limiterShare, now monotime.Time, bytes uin
 }
 
 func (l *RateLimiter) measureLocked(now monotime.Time, elapsed time.Duration) {
+	sent := l.repaired
+	for _, s := range l.shares {
+		sent += s.sent
+	}
+	if sent > 0 {
+		l.repairShare += (float64(l.repaired)/float64(sent) - l.repairShare) / 4
+	}
+	l.repaired = 0
 	kept := l.shares[:0]
 	for _, s := range l.shares {
 		s.rate = float64(s.sent) / elapsed.Seconds()
@@ -105,7 +116,7 @@ func (l *RateLimiter) allocateLocked() {
 		demands[i] = shareGrowth*s.rate + floor
 		weights[i] = s.weight()
 	}
-	for i, a := range allocate(float64(l.rate), demands, weights) {
+	for i, a := range allocate(float64(l.rate)*(1-l.repairShare), demands, weights) {
 		l.shares[i].allot.Store(uint64(a))
 	}
 }
