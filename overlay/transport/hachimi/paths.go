@@ -379,8 +379,9 @@ type pathSelector struct {
 	nextLabel          int
 	summaryAt          time.Time
 
-	// After a switch: the new sender and connection counters, logged each
-	// round until traceUntil to distinguish migration from write stalls.
+	// After a switch, with hachimi_trace: the new sender and connection
+	// counters, logged each round until traceUntil to distinguish migration
+	// from write stalls.
 	sender       quicCongestion.CongestionControlEx
 	traceUntil   time.Time
 	traceAt      time.Time
@@ -665,7 +666,9 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	s.quicConn.SetCongestionControl(s.sender)
 	s.watch.setSender(s.sender)
 	s.traceAt = time.Now()
-	s.traceUntil = s.traceAt.Add(pathTraceFor)
+	if s.client.trace {
+		s.traceUntil = s.traceAt.Add(pathTraceFor)
+	}
 	s.traceStats = s.quicConn.ConnectionStats()
 	if s.watch != nil {
 		s.traceWritten = s.watch.written.Load()

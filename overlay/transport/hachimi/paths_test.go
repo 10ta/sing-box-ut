@@ -242,6 +242,7 @@ func TestPathSelectionSwitches(t *testing.T) {
 				Context:         ctx,
 				Dialer:          N.SystemDialer,
 				Logger:          logger,
+				Trace:           true,
 				ServerAddress:   relay,
 				GeckoPassword:   mode.gecko,
 				MeowPassword:    mode.meow,

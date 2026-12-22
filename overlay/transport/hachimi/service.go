@@ -30,7 +30,7 @@ import (
 type ServiceOptions struct {
 	Context            context.Context
 	Logger             logger.Logger
-	Trace              *bool // nil inherits HACHIMI_TRACE
+	Trace              bool // every diagnostic log of this service
 	MeowPassword       string
 	MeowAdaptiveMTU    bool
 	MeowFEC            bool
@@ -122,7 +122,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 	return &Service[U]{
 		ctx:                options.Context,
 		logger:             options.Logger,
-		trace:              resolveTrace(options.Trace),
+		trace:              options.Trace,
 		meowPassword:       options.MeowPassword,
 		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
 		meowFEC:            options.MeowFEC,

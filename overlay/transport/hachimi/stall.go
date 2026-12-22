@@ -1,6 +1,6 @@
 package hachimi
 
-// Client stall log. Each TCP stream measures how long it
+// Client stall log, with hachimi_trace. Each TCP stream measures how long it
 // waits after its last write: for the server's reply (the server dialled the
 // target) and then for data. A wait of streamSlowAfter or more is logged when
 // it ends (data arrives, or the stream closes), with what the whole QUIC
@@ -63,15 +63,14 @@ type senderBox struct {
 	cc quicCongestion.CongestionControlEx
 }
 
-// newConnWatch returns nil without a logger; every method accepts nil.
+// newConnWatch returns nil without hachimi_trace or a logger; every method
+// that callers use unchecked accepts nil.
 func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool) *connWatch {
-	if log == nil {
+	if !trace || log == nil {
 		return nil
 	}
 	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr)}
-	if trace {
-		w.trace = newTrafficTrace(quicConn.ConnectionStats(), w.start)
-	}
+	w.trace = newTrafficTrace(quicConn.ConnectionStats(), w.start)
 	w.setSender(sender)
 	w.sample(time.Now())
 	go w.run()
@@ -116,7 +115,7 @@ func (w *connWatch) sample(now time.Time) {
 		stream.reported = stamp
 	}
 	w.access.Unlock()
-	if w.trace != nil && now.Sub(w.trace.at) >= traceInterval {
+	if now.Sub(w.trace.at) >= traceInterval {
 		if line := w.trace.sample(stats, now); line != "" {
 			if box := w.sender.Load(); box != nil {
 				if state, ok := congestion.StateOf(box.cc); ok {

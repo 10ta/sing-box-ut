@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/quic-go"
+	"github.com/sagernet/sing-box/log"
 )
 
 func TestTraceLine(t *testing.T) {
@@ -34,13 +35,18 @@ func TestTraceLine(t *testing.T) {
 	}
 }
 
-func TestTraceOverride(t *testing.T) {
-	on, off := true, false
-	for _, env := range []string{"", "1", "0"} {
-		t.Setenv("HACHIMI_TRACE", env)
-		if resolveTrace(nil) != (env == "1") || !resolveTrace(&on) || resolveTrace(&off) {
-			t.Fatalf("wrong instance default or override for env=%q", env)
-		}
+// hachimi_trace is the only switch: without it a client keeps no watch, and
+// everything that logs through one accepts that.
+func TestTraceOff(t *testing.T) {
+	t.Setenv("HACHIMI_TRACE", "1")
+	watch := newConnWatch(log.NewNOPFactory().Logger(), nil, nil, false)
+	if watch != nil {
+		t.Fatal("connection watched without hachimi_trace")
+	}
+	watch.setSender(nil)
+	watch.tracePath(nil)
+	if watch.beginDownloadTrace() != nil {
+		t.Fatal("download traced without hachimi_trace")
 	}
 }
 

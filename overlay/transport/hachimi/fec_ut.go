@@ -29,12 +29,12 @@ package hachimi
 //   - A generation closes at fecMaxSources sources or after fecQuiet
 //     without a packet to protect, and is sent the repairs that make it
 //     whole with probability fecSure (fecCertain for at most fecSmall bytes:
-//     a request). For a tail, closed by the quiet timer, the share gets a
-//     margin of one standard error of its measurement. tsubasa supplies a
-//     full stripe only to an even chance, because it repairs a shortfall
-//     itself and its rate control ignores random loss; here a generation
-//     that falls short is a loss to QUIC above, which retransmits and slows
-//     down, so a full generation is made sure as well.
+//     a request). The share gets a margin of one standard error of its
+//     measurement, as the loss of one generation strays from the average.
+//     tsubasa supplies a full stripe only to an even chance, because it
+//     repairs a shortfall itself and its rate control ignores random loss;
+//     here a generation that falls short waits a round trip for QUIC to
+//     retransmit, and 1 MB is some 13 generations, each of which can stall it.
 //   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
 //     frames are encrypted, so size is the only sign of an acknowledgment-
 //     only packet: acknowledgments repeat and are not worth repairs.
@@ -84,7 +84,7 @@ const (
 	fecMinProtected = 128
 	fecMaxSources   = 64
 	fecQuiet        = 2 * time.Millisecond
-	fecSure         = 0.97
+	fecSure         = 0.995
 	fecCertain      = 0.999
 	fecSmall        = 512
 	fecMaxLoss      = 0.8
@@ -178,11 +178,11 @@ func unpackLoss(v uint32) (share float64, seen int) {
 	return float64(v>>16) / 65535, int(v & 0xffff)
 }
 
-// sizedLoss is the share repairs are sized for: with margin, plus one
-// standard error of a share measured over seen frames.
-func sizedLoss(v uint32, margin bool) float64 {
+// sizedLoss is the share repairs are sized for: the reported one plus one
+// standard error of a share measured over so many frames.
+func sizedLoss(v uint32) float64 {
 	p, n := unpackLoss(v)
-	if margin && n > 0 && p > 0 && p < 1 {
+	if n > 0 && p > 0 && p < 1 {
 		p += math.Sqrt(p * (1 - p) / float64(n))
 	}
 	return min(p, fecMaxLoss)
@@ -404,7 +404,7 @@ func (s *fecSender) send(p []byte) error {
 		s.sources = append(s.sources, frame[header:])
 		s.bytes += len(p)
 		if len(s.sources) >= fecMaxSources {
-			repairs = s.closeLocked(true)
+			repairs = s.closeLocked()
 		} else if !s.closed {
 			s.timer.Reset(fecQuiet)
 		}
@@ -432,7 +432,7 @@ func (s *fecSender) sendTally(t *fecTally) {
 
 func (s *fecSender) flush() {
 	s.mu.Lock()
-	repairs := s.closeLocked(false)
+	repairs := s.closeLocked()
 	s.mu.Unlock()
 	s.sendRepairs(repairs)
 }
@@ -457,18 +457,17 @@ func (s *fecSender) loss() uint32 {
 	return 0
 }
 
-// closeLocked ends the open generation and returns its repairs. full: it
-// closed at fecMaxSources rather than for a quiet sender.
-func (s *fecSender) closeLocked(full bool) [][]byte {
+// closeLocked ends the open generation and returns its repairs.
+func (s *fecSender) closeLocked() [][]byte {
 	k := len(s.sources)
 	if k == 0 {
 		return nil
 	}
-	target, margin := fecSure, !full
+	target := fecSure
 	if s.bytes <= fecSmall {
 		target = fecCertain
 	}
-	n := fec.RepairsFor(k, sizedLoss(s.loss(), margin), target)
+	n := fec.RepairsFor(k, sizedLoss(s.loss()), target)
 	repairs := make([][]byte, 0, n)
 	for seed := 0; seed < n; seed++ {
 		coded := fec.Encode(s.sources, fec.Coefficients(s.gen, uint16(seed), k))

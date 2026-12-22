@@ -19,7 +19,7 @@
 
 **小 MTU 路径（可选）**：在入站和出站的 `obfs` 对象里都加 `"adaptive_mtu": true`，出站顶层加 `"disable_chrome_parrot": true`（否则 Chrome 会覆盖初始大小）。不能同时设置非零的 `initial_packet_size`。只适用于 Meow，默认关闭。两端分别从内层 1200 字节起步，由 QUIC 在确认探测成功后增大包长，UDP 负载不超过 1392 字节。路径至少要容纳 **1236 字节 UDP 负载**，即普通 IPv4 / IPv6 的 IP MTU 至少 1264 / 1284 字节，额外隧道开销另算。此选项不能解决所有传输中途 MTU 突降的问题。
 
-**前向纠错（实验）**：在入站和出站的 `obfs` 对象里都加 `"fec": true`。只适用于 Meow，不能与 `adaptive_mtu` 或 `server_ports` 同用，可以与 `path_selection` 同用，未开启的一端无法与开启的一端互通。每个 QUIC 包编入一组发出，一组结束时再发修复包，接收端可直接重建丢失的包，不必等一次往返。两端各自统计收到方向的丢包并回报对端，对端据此决定修复包数量：干净线路少发，丢包多时多发。小于 128 字节的包（如确认包）不加修复。修复包不计入 `max_mbps`。启用 `hachimi_trace` 时服务端跟踪日志附带 `fec` 计数。待完善项见 [protocol/NOTES.md](../protocol/NOTES.md)。
+**前向纠错（实验）**：在入站和出站的 `obfs` 对象里都加 `"fec": true`。只适用于 Meow，不能与 `adaptive_mtu` 或 `server_ports` 同用，可以与 `path_selection` 同用，未开启的一端无法与开启的一端互通。每个 QUIC 包编入一组发出，一组结束时再发修复包，接收端可直接重建丢失的包，不必等一次往返。两端各自统计收到方向的丢包并回报对端，对端据此决定修复包数量：干净线路少发，丢包多时多发，按该丢包率加测量误差的余量，使 99.5% 的组能修好。小于 128 字节的包（如确认包）不加修复。修复包不计入 `max_mbps`。启用 `hachimi_trace` 时服务端跟踪日志附带 `fec` 计数。待完善项见 [protocol/NOTES.md](../protocol/NOTES.md)。
 
 若显式禁用路径 MTU 探测或平台不支持，发送端保持小包。启用选路或端口跳跃时，客户端也保持小包。线上格式仍为 Meow v1；新旧端可以互通，但只升级一端不能保证反向包通过窄路径。建议先升级服务端，回滚时移除新增字段并恢复原 Chrome 设置，再重连。
 
@@ -89,7 +89,7 @@
 
 ## 卡顿日志
 
-客户端把每个"最后一次写出后等了 3 秒以上"的 TCP 流记在 info 级别：等的可能是服务端回复（服务端已连上目标），也可能是数据。等待结束时（数据到了或流关了）才记，并写出这段时间整条连接的收发，以及拥塞控制器的状态：
+打开 `hachimi_trace` 后，客户端把每个"最后一次写出后等了 3 秒以上"的 TCP 流记在 info 级别：等的可能是服务端回复（服务端已连上目标），也可能是数据。等待结束时（数据到了或流关了）才记，并写出这段时间整条连接的收发，以及拥塞控制器的状态：
 
 ```text
 stall: stream to example.com:443: data 8.2s after its last write (the request; server reply after 0.3s); connection over the last 8.5s: received 2104 packets (2650 KiB), sent 380, lost 2; rtt latest 96ms smoothed 98ms; sender probe_bw bw 41.0 …
@@ -99,7 +99,7 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
 
-**连接跟踪**：在要排查的 Hachimi 入站或出站顶层（与 `tag` 同级）设 `"hachimi_trace": true`，重载配置后重连。两端独立，日志级别需允许 `info`。显式 `false` 强制关闭；省略时沿用环境变量 `HACHIMI_TRACE=1`，否则关闭。不影响 `stall:` 和选路日志。
+**连接跟踪**：在要排查的 Hachimi 入站或出站顶层（与 `tag` 同级）设 `"hachimi_trace": true`，重载配置后重连。两端独立，日志级别需允许 `info`。默认关闭。它是所有诊断日志的唯一开关：`trace:`、`stall:` 和切路后的 `after switch`。路径切换和每分钟的选路摘要始终记录。
 
 每条连接约每 5 秒检查一次。任一方向 QUIC 流量达到 256 KiB 时记 `trace:`，随后连续 3 个低流量窗口仍记录，包括零流量。`QUIC tx` / `rx` 是该窗口本端发出 / 收到的字节数，不含外层封装。客户端前缀为 `trace: client:`，服务端带对端地址。比较两端时对齐时间，看客户端 `tx` 对服务端 `rx`（上传），反向为下载。统计覆盖整条连接，不能单凭低谷判定限速。`lost in all` 在迟到确认后可能回落。
 

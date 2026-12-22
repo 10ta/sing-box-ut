@@ -11,7 +11,7 @@ func TestHachimiTraceOption(t *testing.T) {
 		var out HachimiOutboundOptions
 		for _, tc := range []struct {
 			options any
-			trace   **bool
+			trace   *bool
 		}{{&in, &in.HachimiTrace}, {&out, &out.HachimiTrace}} {
 			err := json.Unmarshal([]byte(input), tc.options)
 			if input == `{"hachimi_trace":1}` {
@@ -23,8 +23,7 @@ func TestHachimiTraceOption(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := *tc.trace
-			if (got == nil) != (input == `{}`) || (got != nil && *got != (input == `{"hachimi_trace":true}`)) {
+			if *tc.trace != (input == `{"hachimi_trace":true}`) {
 				t.Fatalf("%T: wrong trace value for %s", tc.options, input)
 			}
 		}

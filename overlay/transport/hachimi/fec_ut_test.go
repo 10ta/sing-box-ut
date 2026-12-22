@@ -229,8 +229,49 @@ func TestFECLossEstimate(t *testing.T) {
 	if l.share < 0.3 || l.share > 0.5 {
 		t.Fatalf("300 frames into 40%% loss: estimate %.3f", l.share)
 	}
-	if v := sizedLoss(packLoss(0.13, 512), true); v < 0.13 || v > 0.15 {
+	if v := sizedLoss(packLoss(0.13, 512)); v < 0.13 || v > 0.15 {
 		t.Fatalf("margin of 13%% over 512: %.4f", v)
+	}
+}
+
+// A full generation survives a loss somewhat above the average it was sized
+// for: 25% of its frames where 17% was reported (field: failing generations
+// had lost a quarter).
+func TestFECSurvivesLossAboveAverage(t *testing.T) {
+	random := rand.New(rand.NewSource(3))
+	var stats FECStats
+	stats.told.Store(packLoss(0.17, 512))
+	frames := 0
+	s := newFECSender(func([]byte) error { frames++; return nil }, &stats)
+	defer s.close()
+	packet := make([]byte, 1200)
+	const generations = 20
+	for range generations * fecMaxSources {
+		if err := s.send(packet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repairs := (frames - generations*fecMaxSources) / generations
+	short := 0
+	const trials = 20000
+	for range trials {
+		lost := 0
+		for range fecMaxSources + repairs {
+			if random.Float64() < 0.25 {
+				lost++
+			}
+		}
+		if lost > repairs {
+			short++
+		}
+	}
+	share := float64(short) / trials
+	t.Logf("%d repairs for %d sources at a reported 17%%; short in %.1f%% of generations at 25%%", repairs, fecMaxSources, share*100)
+	if share > 0.2 {
+		t.Errorf("short in %.1f%% of generations at 25%% loss, want at most 20%%", share*100)
+	}
+	if repairs > fecMaxSources/2 {
+		t.Errorf("%d repairs for %d sources, want at most half", repairs, fecMaxSources)
 	}
 }
 

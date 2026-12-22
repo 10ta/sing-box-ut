@@ -32,7 +32,7 @@ type ClientOptions struct {
 	Context            context.Context
 	Dialer             N.Dialer
 	Logger             logger.Logger
-	Trace              *bool // nil inherits HACHIMI_TRACE
+	Trace              bool // every diagnostic log of this client
 	ServerAddress      M.Socksaddr
 	ServerPorts        []string
 	HopInterval        time.Duration
@@ -155,7 +155,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		ctx:                options.Context,
 		dialer:             options.Dialer,
 		logger:             options.Logger,
-		trace:              resolveTrace(options.Trace),
+		trace:              options.Trace,
 		serverAddr:         options.ServerAddress,
 		serverPorts:        serverPorts,
 		hopInterval:        options.HopInterval,

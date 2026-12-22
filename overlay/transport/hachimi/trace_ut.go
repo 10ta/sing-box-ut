@@ -2,7 +2,6 @@ package hachimi
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/sagernet/quic-go"
@@ -17,14 +16,6 @@ const (
 	traceMinBytes = 256 << 10
 	traceTail     = 3
 )
-
-// Resolve once per instance. An explicit false also overrides a process default.
-func resolveTrace(enabled *bool) bool {
-	if enabled != nil {
-		return *enabled
-	}
-	return os.Getenv("HACHIMI_TRACE") == "1"
-}
 
 type trafficTrace struct {
 	last quic.ConnectionStats

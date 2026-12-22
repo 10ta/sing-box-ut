@@ -20,6 +20,7 @@ func TestStallLog(t *testing.T) {
 		Context:       ctx,
 		Dialer:        N.SystemDialer,
 		Logger:        logs,
+		Trace:         true,
 		ServerAddress: server,
 		Password:      testPassword,
 		TLSConfig:     clientTLS(t, ctx),
@@ -133,7 +134,7 @@ func testPendingUpload(t *testing.T, selection bool) {
 	server := startTestService(t, ctx, testObfsMode{}, h, nil)
 	logs := newTestLogger(t)
 	client, err := NewClient(ClientOptions{
-		Context: ctx, Dialer: N.SystemDialer, Logger: logs, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
+		Context: ctx, Dialer: N.SystemDialer, Logger: logs, Trace: true, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
 		PathSelection: PathSelectionOptions{Enabled: selection, Candidates: 1, Margin: time.Second},
 	})
 	if err != nil {
