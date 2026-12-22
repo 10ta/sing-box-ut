@@ -7,6 +7,8 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -23,9 +25,12 @@ type lossyConn struct {
 	net.PacketConn
 	loss  float64
 	delay time.Duration
+	rate  float64 // bytes per second the port passes; 0: any
 
 	mu     sync.Mutex
 	rand   *rand.Rand
+	free   time.Time // when the port has sent all it holds
+	full   int       // dropped by the port
 	sent   int
 	lost   int
 	queue  chan lossyDatagram
@@ -62,6 +67,20 @@ func (c *lossyConn) run() {
 func (c *lossyConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	c.mu.Lock()
 	c.sent++
+	out := time.Now()
+	if c.rate > 0 {
+		const buffer = 40 * time.Millisecond
+		if c.free.After(out) {
+			if c.free.Sub(out) > buffer {
+				c.full++
+				c.mu.Unlock()
+				return len(b), nil
+			}
+			out = c.free
+		}
+		out = out.Add(time.Duration(float64(len(b)+28) / c.rate * float64(time.Second)))
+		c.free = out
+	}
 	drop := c.rand.Float64() < c.loss
 	if drop {
 		c.lost++
@@ -71,7 +90,7 @@ func (c *lossyConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		return len(b), nil
 	}
 	select {
-	case c.queue <- lossyDatagram{append([]byte(nil), b...), addr, time.Now().Add(c.delay)}:
+	case c.queue <- lossyDatagram{append([]byte(nil), b...), addr, out.Add(c.delay)}:
 	default: // a full queue is a full buffer
 	}
 	return len(b), nil
@@ -186,6 +205,69 @@ func TestMeowFECLoss(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Downloads through a 50 Mbit/s port and a path that loses 17%: what repairs
+// leave to data. Logs times; run with HACHIMI_METER=1 and without -race.
+func TestMeowFECPort(t *testing.T) {
+	if os.Getenv("HACHIMI_METER") != "1" {
+		t.Skip("set HACHIMI_METER=1 for the full-port measurement")
+	}
+	const delay = 100 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	mode := testObfsMode{name: "meow", meow: "meow-password", fec: true}
+	var link *lossyConn
+	server := startMeterService(t, ctx, mode, sizeHandler{}, func(conn net.PacketConn) net.PacketConn {
+		link = newLossyConn(conn, 0.17, delay, 1)
+		link.rate = 50e6 / 8
+		return link
+	}, "127.0.0.1:0", 50, false)
+	client, err := NewClient(ClientOptions{
+		Context:       ctx,
+		Dialer:        N.SystemDialer,
+		Logger:        log.NewNOPFactory().Logger(),
+		ServerAddress: server,
+		MeowPassword:  mode.meow,
+		MeowFEC:       true,
+		ChromeParrot:  true,
+		Password:      testPassword,
+		TLSConfig:     clientTLS(t, ctx),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseWithError(io.EOF)
+	for _, size := range []int{1e6, 10e6, 1e6, 10e6} {
+		var stats *FECStats
+		if conn := client.fecConn.Load(); conn != nil {
+			stats = &conn.stats
+		}
+		var sources, repairs uint64
+		if stats != nil {
+			sources, repairs = stats.SourcesReceived.Load(), stats.RepairsReceived.Load()
+		}
+		var times []time.Duration
+		for range 8 {
+			elapsed, err := fecDownload(ctx, client, size)
+			if err != nil {
+				t.Fatalf("%d bytes: %v", size, err)
+			}
+			times = append(times, elapsed.Round(time.Millisecond))
+			time.Sleep(100 * time.Millisecond)
+		}
+		share := 0.0
+		if stats != nil {
+			share = 100 * float64(stats.RepairsReceived.Load()-repairs) / float64(stats.SourcesReceived.Load()-sources)
+		}
+		sorted := slices.Clone(times)
+		slices.Sort(sorted)
+		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, repairs %.0f%% of sources, %v",
+			size, sorted[4], float64(size)*8/1e6/(sorted[4]-delay).Seconds(), share, times)
+	}
+	link.mu.Lock()
+	t.Logf("port sent %d, dropped %d at the port and %d on the path", link.sent, link.full, link.lost)
+	link.mu.Unlock()
 }
 
 // Without loss, fec must be transparent: the echo check passes unchanged.
