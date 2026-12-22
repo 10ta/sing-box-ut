@@ -347,6 +347,77 @@ func TestFECSurvivesLossAboveAverage(t *testing.T) {
 	}
 }
 
+// Repairs follow what a short generation costs: many for a response, fewer
+// once a run hides the wait, and the last of a run made up to as many when
+// it pauses.
+func TestFECSupply(t *testing.T) {
+	var stats FECStats
+	stats.told.Store(packLoss(0.17, 512))
+	var mu sync.Mutex
+	repairs := make(map[uint32]int)
+	seeds := make(map[uint64]bool)
+	s := newFECSender(func(frame []byte) error {
+		if frame[0]&^fecReportFlag != fecRepairFrame {
+			return nil
+		}
+		gen := binary.BigEndian.Uint32(frame[fecPrefix:])
+		seed := uint64(gen)<<16 | uint64(binary.BigEndian.Uint16(frame[fecPrefix+5:]))
+		mu.Lock()
+		defer mu.Unlock()
+		if seeds[seed] {
+			t.Errorf("generation %d: a repair sent twice", gen)
+		}
+		seeds[seed] = true
+		repairs[gen]++
+		return nil
+	}, &stats)
+	defer s.close()
+	sure := fec.RepairsFor(fecMaxSources, sizedLoss(packLoss(0.17, 512)), fecSure)
+	bulk := fec.RepairsFor(fecMaxSources, 0.17, fecBulk)
+	if bulk >= sure*3/4 {
+		t.Fatalf("%d repairs in bulk, %d sure", bulk, sure)
+	}
+	// Close generations by hand: a slow run must not count as a pause.
+	const size = 1200
+	run := fecRun/(size*fecMaxSources) + 1
+	generations := run + 2*fecSettle
+	for range generations {
+		s.mu.Lock()
+		for range fecMaxSources {
+			s.sources = append(s.sources, make([]byte, size))
+		}
+		s.bytes += size * fecMaxSources
+		s.run += size * fecMaxSources
+		out := s.closeLocked()
+		s.mu.Unlock()
+		s.sendRepairs(out)
+	}
+	mu.Lock()
+	first, last := repairs[0], repairs[uint32(generations-1)]
+	mu.Unlock()
+	if first != sure || last != bulk {
+		t.Fatalf("%d repairs at the start, %d in bulk; want %d and %d", first, last, sure, bulk)
+	}
+	s.flush() // silent since the zero time: a pause
+	mu.Lock()
+	defer mu.Unlock()
+	for g := range generations {
+		want := sure
+		if g >= run-1 && g < generations-fecSettle {
+			want = bulk
+		}
+		if n := repairs[uint32(g)]; n != want {
+			t.Errorf("generation %d of %d: %d repairs, want %d", g, generations, n, want)
+		}
+	}
+	if n := stats.Settled.Load(); n != uint64(fecSettle*(sure-bulk)) {
+		t.Errorf("%d repairs at the pause, want %d", n, fecSettle*(sure-bulk))
+	}
+	if s.run != 0 || s.recent != nil {
+		t.Errorf("the run goes on after a pause")
+	}
+}
+
 // Arrivals count the numbers that never came, not the ones that came late,
 // across the 16-bit wrap.
 func TestFECArrivals(t *testing.T) {

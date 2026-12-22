@@ -27,14 +27,23 @@ package hachimi
 //     on lossRecent frames; a client also starts a new connection from the
 //     last connection's figures (fecMemory).
 //   - A generation closes at fecMaxSources sources or after fecQuiet
-//     without a packet to protect, and is sent the repairs that make it
-//     whole with probability fecSure (fecCertain for at most fecSmall bytes:
-//     a request). The share gets a margin of one standard error of its
-//     measurement, as the loss of one generation strays from the average.
-//     tsubasa supplies a full stripe only to an even chance, because it
-//     repairs a shortfall itself and its rate control ignores random loss;
-//     here a generation that falls short waits a round trip for QUIC to
-//     retransmit, and 1 MB is some 13 generations, each of which can stall it.
+//     without a packet to protect.
+//   - One rule supplies it: repairs go until it is whole with the chance
+//     that waiting for it calls for. A generation that falls short costs a
+//     round trip, for QUIC to send again what it lost. That is a response's
+//     wait at its start and at its end, so there the chance is fecSure
+//     (fecCertain for at most fecSmall bytes: a request), and the share gets
+//     a margin of one standard error of its measurement. Once fecRun bytes
+//     have gone without a pause, more data follows and hides the wait, while
+//     each repair takes the place of data on a full port: the chance is
+//     fecBulk. When the sender then pauses for fecPause, the generations
+//     that may still be on their way are the end after all, and are supplied
+//     up to fecSure (settle).
+//   - fecBulk is where the port carries most data, repairs and what QUIC
+//     sends again both counted: a flat top between 0.8 and 0.95 at 10 to 25%
+//     loss. An even chance, as tsubasa has it for a sender with data
+//     waiting, takes a receiver that asks for just the symbols missing;
+//     QUIC sends every lost packet of a short generation again.
 //   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
 //     frames are encrypted, so size is the only sign of an acknowledgment-
 //     only packet: acknowledgments repeat and are not worth repairs.
@@ -88,9 +97,19 @@ const (
 	fecMaxSources   = 64
 	fecQuiet        = 2 * time.Millisecond
 	fecSure         = 0.995
+	fecBulk         = 0.9
 	fecCertain      = 0.999
 	fecSmall        = 512
 	fecMaxLoss      = 0.8
+	// The bytes sent without a pause after which a sender is in bulk: past
+	// a 1 MB response, more than a round trip's worth on most paths.
+	fecRun = 1536 << 10
+	// The silence that ends a run. Pacing sends in bursts a few milliseconds
+	// apart, so that fecQuiet is no pause.
+	fecPause = 10 * time.Millisecond
+	// The last generations supplied to fecBulk that a pause supplies again:
+	// about 1 MB, and fewer than a receiver keeps.
+	fecSettle = 12
 
 	fecReportEvery = 16
 	// How often, at most, a receiver tells its peer its counters.
@@ -181,7 +200,7 @@ func unpackLoss(v uint32) (share float64, seen int) {
 	return float64(v>>16) / 65535, int(v & 0xffff)
 }
 
-// sizedLoss is the share repairs are sized for: the reported one plus one
+// sizedLoss is the share sure repairs are sized for: the reported one plus one
 // standard error of a share measured over so many frames.
 func sizedLoss(v uint32) float64 {
 	p, n := unpackLoss(v)
@@ -321,7 +340,7 @@ type fecMemory struct{ down, up atomic.Uint32 }
 type FECStats struct {
 	trace bool // immutable for the lifetime of this path
 
-	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations atomic.Uint64
+	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations, Settled atomic.Uint64
 
 	tx, rx      fecBytes
 	writeErrors atomic.Uint64
@@ -341,7 +360,7 @@ func (s *FECStats) String() string {
 		return strconv.FormatFloat(share*100, 'f', 1, 64) + "% of " + strconv.Itoa(seen)
 	}
 	line := "fec sent " + u(s.SourcesSent.Load()) + " sources " + u(s.RepairsSent.Load()) + " repairs " + u(s.PlainSent.Load()) + " plain in " +
-		u(s.Generations.Load()) + " generations, received " + u(s.SourcesReceived.Load()) + " sources " + u(s.RepairsReceived.Load()) +
+		u(s.Generations.Load()) + " generations (" + u(s.Settled.Load()) + " repairs at pauses), received " + u(s.SourcesReceived.Load()) + " sources " + u(s.RepairsReceived.Load()) +
 		" repairs, rebuilt " + u(s.Rebuilt.Load()) + ", loss received " + l(s.measured.Load()) + " sent " + l(s.told.Load())
 	if t := s.peer.Load(); t != nil {
 		line += "; peer " + t.String()
@@ -367,6 +386,17 @@ type fecSender struct {
 	bytes   int
 	timer   *time.Timer
 	closed  bool
+
+	last   time.Time       // when the last protected packet went
+	run    int             // bytes protected since the last pause
+	recent []fecGeneration // the last ones supplied to fecBulk
+}
+
+// fecGeneration is what it takes to make more repairs of a closed generation.
+type fecGeneration struct {
+	id      uint32
+	sources [][]byte
+	repairs int // made so far
 }
 
 func newFECSender(write func([]byte) error, stats *FECStats) *fecSender {
@@ -406,9 +436,12 @@ func (s *fecSender) send(p []byte) error {
 		frame[body+4] = byte(len(s.sources))
 		s.sources = append(s.sources, frame[header:])
 		s.bytes += len(p)
+		s.run += len(p)
 		if len(s.sources) >= fecMaxSources {
 			repairs = s.closeLocked()
-		} else if !s.closed {
+		}
+		s.last = time.Now()
+		if !s.closed {
 			s.timer.Reset(fecQuiet)
 		}
 	}
@@ -433,11 +466,62 @@ func (s *fecSender) sendTally(t *fecTally) {
 	_ = s.write(frame)
 }
 
+// flush acts on a silence: after fecQuiet the open generation closes, after
+// fecPause the run is over.
 func (s *fecSender) flush() {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	idle := time.Since(s.last)
+	if idle < fecQuiet { // a packet went while the timer fired
+		s.timer.Reset(fecQuiet - idle)
+		s.mu.Unlock()
+		return
+	}
 	repairs := s.closeLocked()
+	var short []fecGeneration
+	if idle < fecPause {
+		s.timer.Reset(fecPause - idle)
+	} else {
+		short, s.recent, s.run = s.recent, nil, 0
+	}
 	s.mu.Unlock()
 	s.sendRepairs(repairs)
+	s.settle(short)
+}
+
+// settle supplies generations sent in bulk up to fecSure. It codes without
+// the lock: new data need not wait for it.
+func (s *fecSender) settle(generations []fecGeneration) {
+	for _, g := range generations {
+		n := fec.RepairsFor(len(g.sources), sizedLoss(s.loss()), fecSure)
+		for seed := g.repairs; seed < n; seed++ {
+			frame := g.repair(seed)
+			s.mu.Lock()
+			binary.BigEndian.PutUint16(frame[1:], s.seq)
+			s.seq++
+			s.mu.Unlock()
+			if s.write(frame) == nil {
+				s.stats.RepairsSent.Add(1)
+				s.stats.Settled.Add(1)
+			}
+		}
+	}
+}
+
+// repair makes one repair frame, its sequence number left out.
+func (g *fecGeneration) repair(seed int) []byte {
+	k := len(g.sources)
+	coded := fec.Encode(g.sources, fec.Coefficients(g.id, uint16(seed), k))
+	frame := make([]byte, fecPrefix+fecRepairBody+len(coded))
+	frame[0] = fecRepairFrame
+	binary.BigEndian.PutUint32(frame[fecPrefix:], g.id)
+	frame[fecPrefix+4] = byte(k)
+	binary.BigEndian.PutUint16(frame[fecPrefix+5:], uint16(seed))
+	copy(frame[fecPrefix+fecRepairBody:], coded)
+	return frame
 }
 
 func (s *fecSender) sendRepairs(repairs [][]byte) {
@@ -466,23 +550,29 @@ func (s *fecSender) closeLocked() [][]byte {
 	if k == 0 {
 		return nil
 	}
-	target := fecSure
-	if s.bytes <= fecSmall {
-		target = fecCertain
+	g := fecGeneration{id: s.gen, sources: s.sources}
+	bulk := s.run > fecRun
+	switch {
+	case bulk:
+		share, _ := unpackLoss(s.loss())
+		g.repairs = fec.RepairsFor(k, share, fecBulk)
+	case s.bytes <= fecSmall:
+		g.repairs = fec.RepairsFor(k, sizedLoss(s.loss()), fecCertain)
+	default:
+		g.repairs = fec.RepairsFor(k, sizedLoss(s.loss()), fecSure)
 	}
-	n := fec.RepairsFor(k, sizedLoss(s.loss()), target)
-	repairs := make([][]byte, 0, n)
-	for seed := 0; seed < n; seed++ {
-		coded := fec.Encode(s.sources, fec.Coefficients(s.gen, uint16(seed), k))
-		frame := make([]byte, fecPrefix+fecRepairBody+len(coded))
-		frame[0] = fecRepairFrame
+	repairs := make([][]byte, 0, g.repairs)
+	for seed := 0; seed < g.repairs; seed++ {
+		frame := g.repair(seed)
 		binary.BigEndian.PutUint16(frame[1:], s.seq)
 		s.seq++
-		binary.BigEndian.PutUint32(frame[fecPrefix:], s.gen)
-		frame[fecPrefix+4] = byte(k)
-		binary.BigEndian.PutUint16(frame[fecPrefix+5:], uint16(seed))
-		copy(frame[fecPrefix+fecRepairBody:], coded)
 		repairs = append(repairs, frame)
+	}
+	if bulk {
+		if len(s.recent) >= fecSettle {
+			s.recent = append(s.recent[:0], s.recent[1:]...)
+		}
+		s.recent = append(s.recent, g)
 	}
 	s.stats.Generations.Add(1)
 	s.gen++
