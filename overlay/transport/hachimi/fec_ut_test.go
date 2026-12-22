@@ -248,7 +248,11 @@ func TestMeowFECPort(t *testing.T) {
 			sources, repairs = stats.SourcesReceived.Load(), stats.RepairsReceived.Load()
 		}
 		var times []time.Duration
-		for range 8 {
+		rounds := 8
+		if size < 10e6 {
+			rounds = 24 // an extra round trip is rare: count more of them
+		}
+		for range rounds {
 			elapsed, err := fecDownload(ctx, client, size)
 			if err != nil {
 				t.Fatalf("%d bytes: %v", size, err)
@@ -262,8 +266,14 @@ func TestMeowFECPort(t *testing.T) {
 		}
 		sorted := slices.Clone(times)
 		slices.Sort(sorted)
-		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, repairs %.0f%% of sources, %v",
-			size, sorted[4], float64(size)*8/1e6/(sorted[4]-delay).Seconds(), share, times)
+		median, waited := sorted[rounds/2], 0
+		for _, elapsed := range times {
+			if elapsed > median+delay*3/4 {
+				waited++
+			}
+		}
+		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, %d of %d waited, repairs %.0f%% of sources, %v",
+			size, median, float64(size)*8/1e6/(median-delay).Seconds(), waited, rounds, share, times)
 	}
 	link.mu.Lock()
 	t.Logf("port sent %d, dropped %d at the port and %d on the path", link.sent, link.full, link.lost)
