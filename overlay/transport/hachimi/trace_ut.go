@@ -29,7 +29,6 @@ func (s *serverSession[U]) startTrace(sender quicCongestion.CongestionControlEx)
 	go func() {
 		ticker := time.NewTicker(traceInterval)
 		defer ticker.Stop()
-		remote := s.quicConn.RemoteAddr()
 		last := s.quicConn.ConnectionStats()
 		for {
 			select {
@@ -38,6 +37,9 @@ func (s *serverSession[U]) startTrace(sender quicCongestion.CongestionControlEx)
 			case <-ticker.C:
 			}
 			stats := s.quicConn.ConnectionStats()
+			// Not once before the loop: the client may move to another path,
+			// and the FEC counters are kept per source address.
+			remote := s.quicConn.RemoteAddr()
 			if line, ok := traceLine(last, stats, traceInterval); ok {
 				if state, ok := congestion.StateOf(sender); ok {
 					line += "; sender " + state.String()
