@@ -8,7 +8,7 @@ Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.r
 
 1. Tries a newer sing-box tag on top of `main`.
 2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
-3. Builds the APK and the Windows client of the newest release if that release lacks them.
+3. Builds the APK, the Windows client and the macOS packages the newest release lacks. A release build leaves macOS out; this step runs right after it to attach those packages, and again every day while GitHub has no macOS runner free.
 
 A tried change becomes a commit on `main` and a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed one leaves `main` and the releases untouched, sends a Telegram message, and opens an issue labelled `auto-update` with what was tried, the failed jobs and their relevant log lines. A failed sing-box update does not hold back a sing-box-lx update, and the other way round.
 

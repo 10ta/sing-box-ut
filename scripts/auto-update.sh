@@ -7,7 +7,8 @@
 #   2. the sing-box-lx branch moved past lx.ref
 #        copied files identical -> commit the new lx.ref to main, no build
 #        copied files changed   -> candidate: build the new lx on top of main
-#   3. the newest release has no APK or no Windows client (SFW)
+#   3. the newest release lacks the APK, the Windows client (SFW) or a macOS
+#      package
 #        -> backfill: try to build what is missing and attach it
 #
 # A candidate that already failed on this exact main commit is skipped (its
@@ -15,7 +16,8 @@
 # block step 2. Fixing main, or closing the issue, makes it try again.
 #
 # Runs in a checkout of main. Environment: GH_TOKEN, GITHUB_REPOSITORY,
-# GITHUB_OUTPUT, LX_BRANCH; optional UPSTREAM_REPO, LX_REPO.
+# GITHUB_OUTPUT, LX_BRANCH; optional UPSTREAM_REPO, LX_REPO, BACKFILL_ONLY=1
+# (only step 3).
 # Writes action=none|candidate|backfill and the inputs for build.yml to GITHUB_OUTPUT.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -45,6 +47,8 @@ candidate() { # UPSTREAM_REF LX_REF SUBJECT BODY
     "body<<UT_BODY_EOF" "$4" "UT_BODY_EOF"
   exit 0
 }
+
+if [ "${BACKFILL_ONLY:-}" != 1 ]; then # steps 1 and 2
 
 # 1. sing-box
 newest_upstream=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$UPSTREAM_REPO" 'v*' |
@@ -92,7 +96,9 @@ else
   echo "auto-update: sing-box-lx $LX_BRANCH is at lx.ref"
 fi
 
-# 3. APK and Windows client of the newest release
+fi # BACKFILL_ONLY
+
+# 3. APK, Windows client and macOS packages of the newest release
 latest=$(gh release list --repo "$repo" --limit 1 --json tagName --jq '.[0].tagName // empty')
 if [ -n "$latest" ]; then
   assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
@@ -105,6 +111,9 @@ if [ -n "$latest" ]; then
     gh api --silent "repos/$repo/contents/scripts/windows-client.sh?ref=$latest" 2>/dev/null; then
     missing+=" sfw"
   fi
+  for arch in amd64 arm64; do
+    grep -qx "sing-box_darwin_$arch.tar.gz" <<< "$assets" || missing+=" macos-$arch"
+  done
   missing=${missing# }
   if [ -n "$missing" ]; then
     echo "auto-update: $latest lacks: $missing; trying to build it"

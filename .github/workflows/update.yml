@@ -10,7 +10,8 @@ on:
   # A fix pushed to main is built with the current pins only (build.yml,
   # release mode): it cannot close a failed update's issue. Once that build
   # passes, retry the failed update now instead of at the next daily run
-  # (only when a "自动更新失败：" issue is open; see the Gate step).
+  # (only when a "自动更新失败：" issue is open; see the Gate step). Otherwise
+  # build what the new release lacks: always macOS, which build.yml leaves out.
   workflow_run:
     workflows: [build]
     types: [completed]
@@ -49,7 +50,7 @@ jobs:
         with:
           ref: main
       - name: Gate
-        # After a build of main: run only if an update failed and waits for a fix.
+        # After a build of main: look for updates only if one failed and waits for a fix.
         id: gate
         if: github.event_name == 'workflow_run'
         env:
@@ -60,17 +61,16 @@ jobs:
             --json title --jq '[.[] | select(.title | startswith("自动更新失败："))] | length')
           echo "open=$open" >> "$GITHUB_OUTPUT"
           if [ "$open" = 0 ]; then
-            echo "no failed update waiting for a fix: nothing to retry"
+            echo "no failed update waiting for a fix: only completing the release"
           else
             echo "$open failed update(s) waiting: retrying on top of the new main"
           fi
       - name: Decide
         id: plan
-        # Not "steps.gate.outputs.open != '0'" alone: when Gate is skipped its
-        # output is null, which GitHub compares as the number 0, so Decide was
-        # skipped on every scheduled and manual run.
-        if: github.event_name != 'workflow_run' || steps.gate.outputs.open != '0'
+        # The event is part of the test: when Gate is skipped its output is
+        # null, which GitHub compares as the number 0.
         env:
+          BACKFILL_ONLY: ${{ github.event_name == 'workflow_run' && steps.gate.outputs.open == '0' && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/auto-update.sh
 

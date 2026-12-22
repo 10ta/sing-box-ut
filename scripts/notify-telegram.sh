@@ -5,6 +5,8 @@
 #   PROMOTED                       candidate: true | false (main moved)
 #   RELEASE_TAG, UPSTREAM_REF, LX_REF, SUBJECT, ISSUE_URL, EVENT, REPO_URL, RUN_URL
 #   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_MACOS, R_DASHBOARD, R_PROMOTE, R_RELEASE   job results
+#   MACOS_WANTED, MACOS_BUILT      architectures asked for and built ("amd64 arm64"):
+#                                  R_MACOS cannot tell which one failed
 #   DRY_RUN=1                      print the message instead of sending it
 # Telegram HTML formatting: unlike its Markdown, version strings such as
 # 1.15.0-alpha.13 need no escaping there. Free text is escaped below.
@@ -26,13 +28,27 @@ icon() {
 later=(); added=()
 if [ "$R_ANDROID" = success ]; then added+=(APK); else later+=(APK); fi
 if [ "${R_WINDOWS_CLIENT:-skipped}" = success ]; then added+=("Windows 客户端"); else later+=("Windows 客户端"); fi
+mac_missing=(); mac_built=()
+for arch in ${MACOS_WANTED:-}; do
+  case " ${MACOS_BUILT:-} " in
+    *" $arch "*) mac_built+=("macOS $arch") ;;
+    *) mac_missing+=("macOS $arch") ;;
+  esac
+done
+if [ "${R_MACOS:-skipped}" != skipped ]; then
+  if [ ${#mac_missing[@]} = 0 ]; then R_MACOS=success; else R_MACOS=failure; fi
+  added+=("${mac_built[@]}"); later+=("${mac_missing[@]}")
+elif [ "$MODE" = candidate ]; then
+  later+=("macOS 包")
+fi
+# A release build leaves macOS out; the update workflow builds it next.
+mac_note=""
+[ "$MODE" != release ] || [ "${R_MACOS:-skipped}" != skipped ] || mac_note="，macOS 包随后单独构建"
 join() { local IFS="、"; echo "$*"; }
 # The dashboard is not backfilled: without it the dashboard-pages branch keeps
 # the previous one, and the title says so.
 dash_note=""
 [ "${R_DASHBOARD:-skipped}" = success ] || [ "$MODE" = backfill ] || dash_note="，面板未更新"
-# macOS is not backfilled either.
-[ "${R_MACOS:-skipped}" = success ] || [ "$MODE" = backfill ] || dash_note+="，缺 macOS 包"
 
 core_ok=1
 for result in "$R_TEST" "$R_BINARIES" "$R_INTEROP"; do
@@ -75,6 +91,7 @@ case $MODE in
     else
       title="⚠️ <b>已发布</b>，$(join "${later[@]}")之后自动补"
     fi
+    [ "$core_ok" = 0 ] || [ "$R_RELEASE" != success ] || title+=$mac_note
     if [ -n "$dash_note" ] && [ "$core_ok" = 1 ] && [ "$R_RELEASE" = success ]; then
       title="${title/✅/⚠️}$dash_note"
     fi ;;
@@ -97,6 +114,8 @@ if [ "$MODE" = backfill ]; then
   [ "$R_ANDROID" = skipped ] || jobs+="$(icon "$R_ANDROID") Android APK
 "
   [ "${R_WINDOWS_CLIENT:-skipped}" = skipped ] || jobs+="$(icon "$R_WINDOWS_CLIENT") Windows 客户端 (SFW)
+"
+  [ "${R_MACOS:-skipped}" = skipped ] || jobs+="$(icon "$R_MACOS") macOS
 "
   jobs+="$(icon "$R_RELEASE") 发布"
 else

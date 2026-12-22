@@ -6,7 +6,8 @@
 #              and only if the core checks pass, commit the pins to main
 #              ("promote") and publish. A failed candidate leaves main alone.
 #   backfill   called by update.yml: build only what the newest release lacks
-#              (input backfill: "apk", "sfw" or both) and attach it
+#              (input backfill: any of "apk", "sfw", "macos-amd64",
+#              "macos-arm64") and attach it
 #   test       called by test.yml (pushes to other branches, Run workflow):
 #              core checks with linux/amd64, linux/arm64 and windows/amd64 only;
 #              Android, SFW, macOS and the dashboard only when their own inputs
@@ -26,7 +27,10 @@
 # installer), promote, release, report (a GitHub issue with the failure
 # details), notify (Telegram).
 # Core checks = test + binaries + interop. Android and the Windows client never
-# block a release; the daily update backfills them.
+# block a release; the daily update backfills them. A release build leaves macOS
+# out: GitHub often has no macOS runner free, gives the job up after 15 minutes
+# and fails the run (continue-on-error does not cover that). update.yml builds
+# the macOS packages right after the release, and daily while they are missing.
 name: build
 
 on:
@@ -84,7 +88,7 @@ on:
         type: string
         default: ""
       backfill:
-        description: "backfill: what to build, space-separated: apk, sfw"
+        description: "backfill: what to build, space-separated: apk, sfw, macos-amd64, macos-arm64"
         type: string
         default: ""
       parts:
@@ -121,6 +125,7 @@ jobs:
       # Optional jobs to run (android sfw macos dashboard) and binary targets.
       jobs: ${{ steps.refs.outputs.jobs }}
       targets: ${{ steps.refs.outputs.targets }}
+      macos: ${{ steps.refs.outputs.macos }}
       subject: ${{ steps.refs.outputs.subject }}
       body: ${{ steps.refs.outputs.body }}
     steps:
@@ -179,14 +184,22 @@ jobs:
             *) echo "::error::unknown mode $MODE"; exit 1 ;;
           esac
           all='{"os":"linux","arch":"amd64"},{"os":"linux","arch":"arm64"},{"os":"windows","arch":"amd64"}'
+          macos='["amd64","arm64"]'
           case $MODE in
             release|candidate)
-              jobs="android sfw macos dashboard"
+              jobs="android sfw dashboard"
+              [ "$MODE" = release ] || jobs+=" macos"
               targets="[$all,{\"os\":\"windows\",\"arch\":\"arm64\"}]" ;;
             backfill)
               jobs=
               case " $IN_BACKFILL " in *" apk "*) jobs+=" android" ;; esac
               case " $IN_BACKFILL " in *" sfw "*) jobs+=" sfw" ;; esac
+              # Only the missing architecture: the other's file stays as published.
+              case " $IN_BACKFILL " in
+                *" macos-amd64 macos-arm64 "*) jobs+=" macos" ;;
+                *" macos-amd64 "*) jobs+=" macos"; macos='["amd64"]' ;;
+                *" macos-arm64 "*) jobs+=" macos"; macos='["arm64"]' ;;
+              esac
               targets="[$all]" ;;
             test)
               targets="[$all]"
@@ -227,6 +240,7 @@ jobs:
             echo "backfill=${IN_BACKFILL:-}"
             echo "jobs=${jobs# }"
             echo "targets=$targets"
+            echo "macos=$macos"
             echo "subject=$subject"
             echo "body<<UT_BODY_EOF"
             printf '%s\n' "$body"
@@ -697,8 +711,8 @@ jobs:
   # a launchd service that updates its config and itself. Built on macOS with
   # the Go of upstream's legacy macOS build and MACOSX_DEPLOYMENT_TARGET 12.0,
   # so it runs on macOS 12 (upstream's Go 1.27 needs 13); the naive outbound
-  # loads libcronet.dylib, which needs 13. Never blocks a release; not
-  # backfilled. The tree is prepared on Linux (prepare.sh uses GNU tools).
+  # loads libcronet.dylib, which needs 13. Never blocks a release; the daily
+  # update backfills it. The tree is prepared on Linux (prepare.sh uses GNU tools).
   macos-source:
     name: macOS source
     needs: resolve
@@ -732,7 +746,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        arch: ${{ fromJSON(needs.resolve.outputs.macos) }}
+    # One architecture can succeed alone, which needs.macos.result cannot tell.
+    outputs:
+      amd64: ${{ steps.built.outputs.amd64 }}
+      arm64: ${{ steps.built.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -791,6 +809,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
           compression-level: 0
+      - name: Record the package
+        id: built
+        run: echo "${{ matrix.arch }}=true" >> "$GITHUB_OUTPUT"
 
   dashboard:
     name: Dashboard
@@ -896,7 +917,8 @@ jobs:
           && needs.test.result == 'success' && needs.binaries.result == 'success' && needs.interop.result == 'success')
         || (needs.resolve.outputs.mode == 'candidate' && needs.promote.outputs.promoted == 'true')
         || (needs.resolve.outputs.mode == 'backfill'
-          && (needs.android.result == 'success' || needs.windows-client.result == 'success'))
+          && (needs.android.result == 'success' || needs.windows-client.result == 'success'
+            || needs.macos.outputs.amd64 == 'true' || needs.macos.outputs.arm64 == 'true'))
       )
     runs-on: ubuntu-latest
     permissions:
@@ -920,16 +942,20 @@ jobs:
           BODY: ${{ needs.resolve.outputs.body }}
           ANDROID: ${{ needs.android.result }}
           WINDOWS_CLIENT: ${{ needs.windows-client.result }}
-          MACOS: ${{ needs.macos.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
         run: |
           set -euo pipefail
           ls -la dist
+          macos=
+          for arch in amd64 arm64; do
+            [ ! -f "dist/sing-box_darwin_$arch.tar.gz" ] || macos+=" $arch"
+          done
           if [ "$MODE" = backfill ]; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
             added=
             [ "$ANDROID" != success ] || added+=$'\n'"- Android APK"
             [ "$WINDOWS_CLIENT" != success ] || added+=$'\n'"- Windows client (SFW)"
+            [ -z "$macos" ] || added+=$'\n'"- macOS:$macos"
             notes=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
               --notes "$notes"$'\n\n'"**Added later by the daily update:**$added"
@@ -953,10 +979,11 @@ jobs:
               echo "Windows client (SFW): not built in this run (usually the Windows client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
             fi
             echo
-            if [ "$MACOS" = success ]; then
-              echo "macOS (\`sing-box_darwin_*.tar.gz\`): included. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
-            else
-              echo "macOS: not built in this run (not added later; the next release has it again)."
+            if [ -n "$macos" ]; then
+              echo "macOS (\`sing-box_darwin_*.tar.gz\`): included for$macos. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
+            fi
+            if [ "$macos" != " amd64 arm64" ]; then
+              echo "macOS packages not included yet are built separately and attached here; when GitHub has no macOS runner free, the daily update tries again."
             fi
             echo
             if [ "$DASHBOARD" = success ]; then
@@ -1072,7 +1099,8 @@ jobs:
     if: >-
       always() && (
         needs.resolve.outputs.mode != 'backfill'
-        || ((needs.android.result == 'success' || needs.windows-client.result == 'success')
+        || ((needs.android.result == 'success' || needs.windows-client.result == 'success'
+            || needs.macos.outputs.amd64 == 'true' || needs.macos.outputs.arm64 == 'true')
           && needs.release.result == 'success')
       )
     runs-on: ubuntu-latest
@@ -1100,6 +1128,8 @@ jobs:
           R_ANDROID: ${{ needs.android.result }}
           R_WINDOWS_CLIENT: ${{ needs.windows-client.result }}
           R_MACOS: ${{ needs.macos.result }}
+          MACOS_WANTED: ${{ join(fromJSON(needs.resolve.outputs.macos || '[]'), ' ') }}
+          MACOS_BUILT: ${{ needs.macos.outputs.amd64 == 'true' && 'amd64' || '' }} ${{ needs.macos.outputs.arm64 == 'true' && 'arm64' || '' }}
           R_DASHBOARD: ${{ needs.dashboard.result }}
           R_PROMOTE: ${{ needs.promote.result }}
           R_RELEASE: ${{ needs.release.result }}
