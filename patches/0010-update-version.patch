@@ -1,0 +1,29 @@
+diff --git a/experimental/desktop/update_windows.go b/experimental/desktop/update_windows.go
+index 4125674..5310dd6 100644
+--- a/experimental/desktop/update_windows.go
++++ b/experimental/desktop/update_windows.go
+@@ -89,7 +89,9 @@ func (p *WindowsPlatform) installUpdate(installerPath string, sessionID uint32,
+ 		return 0, status.Error(codes.InvalidArgument, "update installer has an invalid version")
+ 	}
+ 	if !badversion.IsValid(C.Version) || !badversion.Parse(installerIdentity.version).GreaterThan(badversion.Parse(C.Version)) {
+-		return UpdateNotNewer, nil
++		if !badversion.NewerBuildUT(installerIdentity.version, C.Version) { // ut: Parse drops -ut.N
++			return UpdateNotNewer, nil
++		}
+ 	}
+ 	installerProcess, err := launchUpdateInstaller(installerFinalPath, sessionID)
+ 	if err != nil {
+diff --git a/experimental/libbox/semver.go b/experimental/libbox/semver.go
+index 3f4d877..086a00e 100644
+--- a/experimental/libbox/semver.go
++++ b/experimental/libbox/semver.go
+@@ -17,6 +17,9 @@ func CompareSemver(left string, right string) bool {
+ 	if !semver.IsValid(normalizedRight) {
+ 		return false
+ 	}
++	if badversion.NewerBuildUT(left, right) { // ut: Parse drops -ut.N
++		return true
++	}
+ 	return badversion.Parse(normalizedLeft).GreaterThan(badversion.Parse(normalizedRight))
+ }
+ 

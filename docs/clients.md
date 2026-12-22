@@ -12,7 +12,7 @@ With the default install method (system package installer), **Update** downloads
 
 ## Windows (SFW)
 
-The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW; uninstall the old Electron SFW first. Leave its update check off: it offers upstream's official installer, which would replace the patched core. The native client has its own interface, not the web dashboard: the dashboard's additions (quality badges, right-click tests, test URL, background) are in the browser only, while the core's (`ut_quality`, `ut_balance`, `ut_reroute`, XHTTP, WARP) work in SFW too. A release without the installer gets it from the daily update once the Windows client has caught up.
+The Windows client is signed with a self-signed certificate, so SmartScreen warns on first run (**More info → Run anyway**). It replaces an installed official SFW; uninstall the old Electron SFW first. Its update check (**Settings → App → Check for updates**) asks this repository's releases, whatever the track says, and counts a higher `-ut.N` as newer. If the installed client checks official releases, install the new `SFW_windows_<arch>.exe` by hand once. The native client has its own interface, not the web dashboard: the dashboard's additions (quality badges, right-click tests, test URL, background) are in the browser only, while the core's (`ut_quality`, `ut_balance`, `ut_reroute`, XHTTP, WARP) work in SFW too. A release without the installer gets it from the daily update once the Windows client has caught up.
 
 ## macOS
 

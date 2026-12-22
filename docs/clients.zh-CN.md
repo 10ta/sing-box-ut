@@ -12,7 +12,7 @@ Android 应用沿用官方的 application id，所以不能和官方 SFA 同时�
 
 ## Windows（SFW）
 
-Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW先卸载。不要打开它的检查更新：它提供的是上游官方安装包，会把打过补丁的内核换掉。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW先卸载。检查更新（**设置 → 应用 → 检查更新**）查的是本仓库的 release，不管选的是哪个通道，`-ut.N` 更大就算新版本。如果已装的客户端查的是官方 release，先手动安装一次新的 `SFW_windows_<架构>.exe`。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
 
 ## macOS
 
