@@ -5,11 +5,13 @@ package congestion
 //
 //  1. ProbeBW keeps at most 1.5 BDP in flight (BBR: 2), and the ACK
 //     aggregation allowance on top is capped at 0.25 BDP.
-//  2. Delay brake: when a cruise round's smallest RTT sample sits above
-//     min_rtt + clamp(min_rtt / 10, 10 ms, queue_target = 30 ms), the bandwidth estimate
-//     is overestimated (ACK aggregation, bursts behind a policer): it is
-//     reset to the rate the round actually delivered, the queue is drained,
-//     and probing backs off.
+//  2. Delay brake: when the smallest RTT sample of two cruise rounds in a row
+//     sits above min_rtt + clamp(min_rtt / 10, 10 ms, queue_target = 30 ms)
+//     and the second delivered less than the bandwidth estimate, the estimate
+//     is too high (ACK aggregation, bursts behind a policer): it is lowered
+//     to the rate the round delivered, by at most 15 % at a time, the queue
+//     is drained, and probing backs off. RTT also varies without a queue of
+//     ours, so one brake must stay cheap.
 //  3. Loss compensation: pacing = gain × bw / (1 − p), with p the loss rate
 //     of packets sent in the drain phase (0.75 × bw, below capacity, so their
 //     loss is the path's, not ours). p is capped at 0.25: then even the drain
@@ -22,6 +24,13 @@ package congestion
 //  5. max_rate: one token bucket shared by all connections of an inbound or
 //     outbound, counted in bytes on the wire (IPv4/UDP baseline plus DatagramOverhead);
 //     each connection's pacer is held to its allotment of it (share.go).
+//  6. Unfilled pipe: a packet sent with less than half a BDP in flight, by a
+//     sender that its window has not held back for a min_rtt, counts as
+//     application-limited.
+//     Its sample shows how little was sent, not what the path carries. quic-go
+//     reports only pauses, so it misses retransmissions after a short
+//     response; one such sample replaced the whole estimate once the filter's
+//     older ones had expired.
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -55,7 +64,7 @@ type Options struct {
 type Tuning struct {
 	BrakeQueueShare         float64       // tolerated queue as a share of min_rtt (0.1)
 	BrakeQueueMin           time.Duration // tolerated queue at least (10 ms, at most QueueTarget)
-	BrakeMaxBackoff         int           // probe backoff after a brake, cycles (8)
+	BrakeMaxBackoff         int           // probe backoff after a brake, cycles (4)
 	CwndGain                float64       // ProbeBW cwnd gain (1.5)
 	AckHeightMaxBDP         float64       // ACK aggregation allowance, BDP (0.25)
 	LossMaxRate             float64       // cap of the compensated loss rate (0.25)
@@ -153,7 +162,9 @@ const (
 	defaultQueueTarget      = 30 * time.Millisecond
 	defaultBrakeQueueShare  = 0.1
 	defaultBrakeQueueMin    = 10 * time.Millisecond
-	defaultBrakeMaxBackoff  = 8
+	defaultBrakeMaxBackoff  = 4
+	brakeRounds             = 2    // rounds in a row above the threshold
+	brakeMinShare           = 0.85 // of the estimate, left by one brake
 	defaultKneeMaxBackoff   = 64
 	defaultKneeMinExtraLoss = 0.05
 	defaultLossMaxRate      = 0.25
@@ -231,12 +242,18 @@ type hachimiState struct {
 
 	// Round accounting for the delay brake.
 	roundMinRtt     time.Duration
+	roundMinGain    float64
 	roundMaxGain    float64
-	prevRoundGain   float64
+	prevRoundCruise bool
 	roundStart      monotime.Time
 	roundStartAcked congestion.ByteCount
 	roundAppLimited bool
-	lastBrakeRound  roundTripCount
+	queuedRounds    int // eligible rounds in a row above the threshold
+
+	// The sender filled the pipe and has not stayed far below its window for
+	// a min_rtt since (lowSince: when it fell there), see pipeUnfilledUT.
+	pipeFilled bool
+	lowSince   monotime.Time
 }
 
 func (h *hachimiState) phaseSlot(pn congestion.PacketNumber) *sendPhase {
@@ -269,6 +286,29 @@ func (b *bbrSender) currentPhaseUT() sendPhase {
 
 func (b *bbrSender) wireSizeUT(bytes congestion.ByteCount) uint64 {
 	return uint64(bytes) + b.h.datagramOverhead + wireOverhead
+}
+
+// pipeUnfilledUT reports whether a packet leaves with too little in flight for
+// its bandwidth sample to say anything about the path. In recovery the window
+// can hold a busy sender below half a BDP: those samples still count, or the
+// estimate could not follow a path that became slower. When recovery ends the
+// window jumps back, hence the min_rtt a busy sender gets to refill the pipe.
+func (b *bbrSender) pipeUnfilledUT(now monotime.Time, bytesInFlight congestion.ByteCount) bool {
+	if !b.h.enabled || !b.isAtFullBandwidth {
+		return false
+	}
+	switch {
+	case bytesInFlight >= b.getTargetCongestionWindow(1)/2:
+		b.h.pipeFilled = true
+		b.h.lowSince = 0
+	case bytesInFlight >= b.GetCongestionWindow()/2:
+		b.h.lowSince = 0
+	case b.h.lowSince.IsZero():
+		b.h.lowSince = now
+	case now.Sub(b.h.lowSince) > b.getMinRtt():
+		b.h.pipeFilled = false
+	}
+	return !b.h.pipeFilled
 }
 
 // onPacketSentUT tags the packet with its pacing phase and charges the
@@ -359,9 +399,7 @@ func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bo
 	if !b.h.enabled {
 		return
 	}
-	if b.pacingGain > b.h.roundMaxGain {
-		b.h.roundMaxGain = b.pacingGain
-	}
+	b.noteGainUT()
 	for _, p := range ackedPackets {
 		b.countOutcomeUT(p.PacketNumber, false)
 	}
@@ -410,21 +448,33 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 	}
 }
 
+// noteGainUT records the pacing gains used in the current round.
+func (b *bbrSender) noteGainUT() {
+	b.h.roundMinGain = min(b.h.roundMinGain, b.pacingGain)
+	b.h.roundMaxGain = max(b.h.roundMaxGain, b.pacingGain)
+}
+
 // endRoundUT closes the round that just ended: the delay brake looks at it.
 func (b *bbrSender) endRoundUT(now monotime.Time) {
 	h := &b.h
 	delivered := b.sampler.TotalBytesAcked() - h.roundStartAcked
 	elapsed := now.Sub(h.roundStart)
 	// The RTT samples of a round belong to packets sent in the round before,
-	// so both must have been free of probing.
-	cruise := b.mode == bbrModeProbeBw && h.roundMaxGain <= 1 && h.prevRoundGain <= 1
-	if h.p.brake && cruise && !h.roundStart.IsZero() && !h.roundAppLimited && b.minRtt > 0 && h.roundMinRtt > 0 &&
-		b.roundTripCount > h.lastBrakeRound+2 && delivered >= 4*b.maxDatagramSize && elapsed > 0 {
-		if h.roundMinRtt > h.p.brakeThreshold(b.minRtt) {
-			b.brakeUT(now, BandwidthFromDelta(delivered, elapsed))
+	// so both must have been free of probing, and of draining, which delivers
+	// less than the estimate by design.
+	cruise := b.mode == bbrModeProbeBw && h.roundMinGain == 1 && h.roundMaxGain == 1
+	eligible := h.p.brake && cruise && h.prevRoundCruise && !h.roundStart.IsZero() && !h.roundAppLimited &&
+		b.minRtt > 0 && delivered >= 4*b.maxDatagramSize && elapsed > 0
+	h.prevRoundCruise = cruise
+	if eligible && h.roundMinRtt > h.p.brakeThreshold(b.minRtt) {
+		h.queuedRounds++
+		if rate := BandwidthFromDelta(delivered, elapsed); h.queuedRounds >= brakeRounds && rate < b.bandwidthEstimate() {
+			b.brakeUT(now, rate)
 		}
+	} else {
+		h.queuedRounds = 0
 	}
-	h.prevRoundGain = h.roundMaxGain
+	h.roundMinGain = b.pacingGain
 	h.roundMaxGain = b.pacingGain
 	h.roundMinRtt = 0
 	h.roundStart = now
@@ -432,11 +482,11 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	h.roundAppLimited = false
 }
 
+// brakeUT lowers the estimate to what a round delivered, below it.
 func (b *bbrSender) brakeUT(now monotime.Time, delivered Bandwidth) {
-	if best := b.maxBandwidth.GetBest(); delivered < best {
-		b.maxBandwidth.Reset(delivered, b.roundTripCount)
-	}
-	b.h.lastBrakeRound = b.roundTripCount
+	least := Bandwidth(brakeMinShare * float64(b.bandwidthEstimate()))
+	b.maxBandwidth.Reset(max(delivered, least), b.roundTripCount)
+	b.h.queuedRounds = 0
 	b.h.increaseBackoff(b.h.p.brakeMaxBackoff)
 	// Drain the queue now: the 0.75 phase, then cruise.
 	b.cycleCurrentOffset = 1
@@ -459,9 +509,7 @@ func (b *bbrSender) onGainCycleAdvanceUT() {
 			b.pacingGain = 1
 		}
 	}
-	if b.pacingGain > b.h.roundMaxGain {
-		b.h.roundMaxGain = b.pacingGain
-	}
+	b.noteGainUT()
 }
 
 func (b *bbrSender) evaluateKneeUT() {

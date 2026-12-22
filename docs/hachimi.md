@@ -4,7 +4,8 @@
 
 `hachimi` provides a QUIC proxy inbound and outbound. The client controls uploads and the server controls downloads. Both use BBR with these changes:
 
-- Delay brake: when a round's smallest RTT sample stays above min RTT + a tenth of it (at least 10 ms, at most `queue_target`, 30 ms by default) while not probing, the bandwidth estimate was too high: it is reset to the rate the round delivered, the queue is drained, and probing backs off (up to every 8th cycle).
+- Delay brake: when the smallest RTT sample of two rounds in a row stays above min RTT + a tenth of it (at least 10 ms, at most `queue_target`, 30 ms by default) while not probing, and less arrives than estimated, the bandwidth estimate was too high: it is lowered to the delivered rate, by at most 15 % at a time, the queue is drained, and probing backs off (skipping up to 4 cycles).
+- Short transfers do not lower the bandwidth estimate: packets sent with less than half a bandwidth-delay product in flight count as application-limited.
 - Loss compensation: pacing = gain × bandwidth / (1 − p), with p measured on packets sent in the drain phase (below capacity, so their loss is the path's), capped at 25 %.
 - Policer detection: when probe packets lose clearly more than cruise packets (by 5 points and 2 standard errors), the estimate is capped at what the cruise phase delivered and probing backs off (up to every 64th cycle); a probe without extra loss lifts the cap.
 - At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
@@ -144,7 +145,7 @@ python3 -I ../test/hachimi-lab.py ./hachimi-lab.test --mtu 1500 --up 4
 |---|---|---|
 | `brake_queue_share` | `0.1` | tolerated queue as a share of min RTT (0–1) |
 | `brake_queue_min` | `10ms` | tolerated queue at least (capped at `queue_target`) |
-| `brake_max_backoff` | `8` | probe backoff after a brake, gain cycles |
+| `brake_max_backoff` | `4` | probe backoff after a brake, gain cycles |
 | `cwnd_gain` | `1.5` | steady-state cwnd gain, BDP (1–3) |
 | `ack_height_max_bdp` | `0.25` | ACK aggregation allowance, BDP (0–1) |
 | `loss_max_rate` | `0.25` | cap of the compensated loss rate (0–0.5) |

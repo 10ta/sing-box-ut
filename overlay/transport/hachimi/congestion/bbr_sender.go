@@ -452,6 +452,9 @@ func (b *bbrSender) OnPacketSent(
 	}
 
 	b.sampler.OnPacketSent(sentTime, packetNumber, bytes, bytesInFlight, isRetransmittable)
+	if isRetransmittable && b.pipeUnfilledUT(sentTime, bytesInFlight+bytes) { // hachimi: unfilled pipe
+		b.sampler.MarkAppLimitedUT(packetNumber)
+	}
 }
 
 // CanSend implements the SendAlgorithm interface.

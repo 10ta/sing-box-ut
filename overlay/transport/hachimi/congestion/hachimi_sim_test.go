@@ -13,8 +13,9 @@ import (
 )
 
 // A discrete-event model of bulk senders behind one bottleneck: random loss,
-// an optional policer, a FIFO queue with a byte limit, propagation delay and
-// optional ACK aggregation. Each case logs plain BBR (standard profile, no
+// an optional policer, a FIFO queue with a byte limit, propagation delay with
+// optional jitter, and optional ACK aggregation. A sender can also turn from
+// bulk to short responses. Each case logs plain BBR (standard profile, no
 // hachimi hooks) next to hachimi, so a failure shows how far off it is.
 
 const simPacketSize = congestion.ByteCount(1200)
@@ -27,7 +28,18 @@ type simPath struct {
 	policerRate float64 // bytes per second, 0 = none
 	policerSize float64 // bucket depth, bytes
 	ackEvery    time.Duration
+	jitter      time.Duration // extra delay, a new value up to this every simJitterEvery
+
+	// Bulk until bulkUntil, then burstBytes every burstEvery; 0 = bulk only.
+	bulkUntil  time.Duration
+	burstEvery time.Duration
+	burstBytes congestion.ByteCount
+
+	onAck func(now time.Duration)
 }
+
+// The delay holds for a few rounds, like a radio or a busy router.
+const simJitterEvery = 200 * time.Millisecond
 
 type simResult struct {
 	goodput    float64 // bytes per second delivered after warm-up
@@ -45,6 +57,7 @@ const (
 	simArrive
 	simAck
 	simTick
+	simBurst
 )
 
 // simTickEvery runs the time-based loss detection that stands in for
@@ -119,6 +132,10 @@ type simFlow struct {
 	sendPending bool
 	lastAck     *simEvent
 	delivered   float64
+
+	pending      congestion.ByteCount // left to send after bulkUntil
+	appLimited   bool
+	appLimitedAt time.Duration
 }
 
 type simulator struct {
@@ -131,6 +148,11 @@ type simulator struct {
 	queueEnd time.Duration // when the bottleneck finishes its backlog
 	tokens   float64
 	tokensAt time.Duration
+
+	jitterRandom *rand.Rand
+	jitterUntil  time.Duration
+	jitterNow    time.Duration
+	lastArrival  time.Duration
 
 	warmup, lateFrom time.Duration
 	sent, dropped    int
@@ -151,15 +173,22 @@ func (s *simulator) schedule(e *simEvent) {
 	heap.Push(&s.queue, e)
 }
 
+func (s *simulator) bulk() bool {
+	return s.path.burstEvery == 0 || s.now < s.path.bulkUntil
+}
+
 func (s *simulator) trySend(index int) {
 	f := s.flows[index]
 	for {
+		hasData := s.bulk() || f.pending > 0
 		if !f.cc.CanSend(f.inFlight) {
+			f.appLimited = false
 			return // the next ACK calls again
 		}
 		now := s.mono(s.now)
 		if !f.cc.HasPacingBudget(now) {
-			if f.sendPending {
+			f.appLimited = false
+			if f.sendPending || !hasData {
 				return
 			}
 			next := f.cc.TimeUntilSend(f.inFlight)
@@ -170,6 +199,21 @@ func (s *simulator) trySend(index int) {
 			f.sendPending = true
 			s.schedule(&simEvent{at: at, kind: simSend, flow: index})
 			return
+		}
+		// As quic-go: only a pause that began with room to send is reported,
+		// at the next packet.
+		if !hasData {
+			if !f.appLimited {
+				f.appLimited, f.appLimitedAt = true, s.now
+			}
+			return
+		}
+		if f.appLimited && s.now-f.appLimitedAt >= 2*time.Millisecond {
+			f.cc.OnAppLimited(f.inFlight)
+		}
+		f.appLimited = false
+		if !s.bulk() {
+			f.pending -= min(f.pending, simPacketSize)
 		}
 		pn := f.nextPN
 		f.nextPN++
@@ -223,7 +267,26 @@ func (s *simulator) forward(flow int, pn congestion.PacketNumber) {
 		s.delays = append(s.delays, wait)
 	}
 	s.queueEnd = s.now + wait + time.Duration(size/s.path.rate*float64(time.Second))
-	s.schedule(&simEvent{at: s.queueEnd + s.path.oneWay, kind: simArrive, flow: flow, pn: pn})
+	s.lastArrival = max(s.lastArrival, s.queueEnd+s.path.oneWay+s.extraDelay())
+	s.schedule(&simEvent{at: s.lastArrival, kind: simArrive, flow: flow, pn: pn})
+}
+
+func (s *simulator) extraDelay() time.Duration {
+	if s.path.jitter > 0 && s.now >= s.jitterUntil {
+		s.jitterNow = time.Duration(s.jitterRandom.Float64() * float64(s.path.jitter))
+		s.jitterUntil = s.now + simJitterEvery
+	}
+	return s.jitterNow
+}
+
+// resend puts lost data back in front of a sender of short responses.
+func (s *simulator) resend(f *simFlow, lost []congestion.LostPacketInfo) {
+	if s.bulk() {
+		return
+	}
+	for _, p := range lost {
+		f.pending += p.BytesLost
+	}
 }
 
 func (s *simulator) arrive(e *simEvent) {
@@ -291,6 +354,10 @@ func (s *simulator) ack(e *simEvent) {
 	if len(f.order) > 0 {
 		f.cc.OnPacketsLost(f.order[0])
 	}
+	if s.path.onAck != nil {
+		s.path.onAck(s.now)
+	}
+	s.resend(f, lost)
 	s.trySend(e.flow)
 }
 
@@ -320,6 +387,7 @@ func (s *simulator) tick() {
 		}
 		if len(lost) > 0 {
 			f.cc.OnCongestionEventEx(priorInFlight, s.mono(s.now), nil, lost)
+			s.resend(f, lost)
 			s.trySend(index)
 		}
 	}
@@ -333,6 +401,8 @@ func runSim(path simPath, duration time.Duration, makeCC []func() congestion.Con
 		warmup:   duration / 4,
 		lateFrom: duration * 2 / 3,
 		tokens:   path.policerSize,
+
+		jitterRandom: rand.New(rand.NewSource(2)),
 	}
 	for _, newCC := range makeCC {
 		f := &simFlow{cc: newCC(), outstanding: make(map[congestion.PacketNumber]simSent)}
@@ -343,6 +413,9 @@ func runSim(path simPath, duration time.Duration, makeCC []func() congestion.Con
 		s.trySend(i)
 	}
 	s.schedule(&simEvent{at: simTickEvery, kind: simTick})
+	if path.burstEvery > 0 {
+		s.schedule(&simEvent{at: path.bulkUntil + path.burstEvery, kind: simBurst})
+	}
 	for s.queue.Len() > 0 {
 		e := heap.Pop(&s.queue).(*simEvent)
 		if e.at > duration {
@@ -359,6 +432,12 @@ func runSim(path simPath, duration time.Duration, makeCC []func() congestion.Con
 			s.ack(e)
 		case simTick:
 			s.tick()
+		case simBurst:
+			for i, f := range s.flows {
+				f.pending += path.burstBytes
+				s.trySend(i)
+			}
+			s.schedule(&simEvent{at: s.now + path.burstEvery, kind: simBurst})
 		}
 	}
 	measured := (duration - s.warmup).Seconds()
@@ -460,6 +539,82 @@ func TestHachimiSimPolicer(t *testing.T) {
 	}
 	if r.goodput < 0.75*path.policerRate {
 		t.Errorf("goodput %.1f%% of the policer rate, want at least 75%%", r.goodput/path.policerRate*100)
+	}
+}
+
+// RTT that varies on its own: the brake must not take it for a queue and give
+// the bandwidth away.
+func TestHachimiSimJitter(t *testing.T) {
+	path := simPath{rate: mbps(40), buffer: mbps(40) * 0.2, oneWay: 47 * time.Millisecond, loss: 0.01, jitter: 45 * time.Millisecond}
+	duration := 60 * time.Second
+	logSim(t, "bbr", runSim(path, duration, []func() congestion.CongestionControlEx{newPlainBBR}), path.rate)
+	logSim(t, "no brake", runSim(path, duration, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+		return NewSender(simPacketSize, Options{Tuning: Tuning{DisableBrake: true}})
+	}}), path.rate)
+	r := runSim(path, duration, []func() congestion.CongestionControlEx{newHachimiCC(nil)})
+	logSim(t, "hachimi", r, path.rate)
+	if r.goodput < 0.75*path.rate {
+		t.Errorf("goodput %.1f%% of the bottleneck, want at least 75%%", r.goodput/path.rate*100)
+	}
+}
+
+// Short responses after a bulk transfer say nothing about the path: the
+// estimate must survive them, or the next transfer starts slowly.
+func TestHachimiSimShortResponses(t *testing.T) {
+	path := simPath{
+		rate: mbps(40), buffer: mbps(40) * 0.2, oneWay: 47 * time.Millisecond, loss: 0.02, jitter: 45 * time.Millisecond,
+		bulkUntil: 10 * time.Second, burstEvery: 400 * time.Millisecond, burstBytes: 100_000,
+	}
+	lowest := func(newCC func() congestion.CongestionControlEx) float64 {
+		var b *bbrSender
+		low := math.Inf(1)
+		path.onAck = func(now time.Duration) {
+			if now > path.bulkUntil {
+				low = min(low, float64(b.bandwidthEstimate())/float64(BytesPerSecond))
+			}
+		}
+		runSim(path, 60*time.Second, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+			b = newCC().(*bbrSender)
+			return b
+		}})
+		return low
+	}
+	t.Logf("bbr      lowest estimate %.1f Mbit/s", lowest(newPlainBBR)*8/1e6)
+	low := lowest(newHachimiCC(nil))
+	t.Logf("hachimi  lowest estimate %.1f Mbit/s", low*8/1e6)
+	if low < 0.6*path.rate {
+		t.Errorf("the estimate fell to %.1f Mbit/s on a 40 Mbit/s path, want at least 24", low*8/1e6)
+	}
+}
+
+// A deep token bucket runs dry after about a second and the path drops from 40
+// to 8 Mbit/s under load: the estimate must follow within seconds.
+func TestHachimiSimSlowdown(t *testing.T) {
+	path := simPath{rate: mbps(40), buffer: mbps(40) * 0.1, oneWay: 47 * time.Millisecond, loss: 0.01, policerRate: mbps(8), policerSize: 5_000_000}
+	var b *bbrSender
+	low := math.Inf(1)
+	path.onAck = func(now time.Duration) {
+		if now > 2*time.Second && now < 6*time.Second {
+			low = min(low, float64(b.bandwidthEstimate())/float64(BytesPerSecond))
+		}
+	}
+	logSim(t, "bbr", runSim(path, 60*time.Second, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+		b = newPlainBBR().(*bbrSender)
+		return b
+	}}), path.policerRate)
+	t.Logf("bbr      lowest estimate from 2 s to 6 s: %.1f Mbit/s", low*8/1e6)
+	low = math.Inf(1)
+	r := runSim(path, 60*time.Second, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+		b = NewSender(simPacketSize, Options{}).(*bbrSender)
+		return b
+	}})
+	logSim(t, "hachimi", r, path.policerRate)
+	t.Logf("hachimi  lowest estimate from 2 s to 6 s: %.1f Mbit/s", low*8/1e6)
+	if low > 1.5*path.policerRate {
+		t.Errorf("the estimate stayed at %.1f Mbit/s on a path cut to 8 Mbit/s, want at most 12", low*8/1e6)
+	}
+	if r.goodput < 0.8*path.policerRate {
+		t.Errorf("goodput %.1f%% of the policer rate, want at least 80%%", r.goodput/path.policerRate*100)
 	}
 }
 
@@ -598,6 +753,21 @@ func TestHachimiKneeCeiling(t *testing.T) {
 	b.evaluateKneeUT()
 	if b.h.ceiling != 0 {
 		t.Fatal("equal loss in both phases is the path's, not a knee")
+	}
+}
+
+func TestBrakeIsBounded(t *testing.T) {
+	estimate := Bandwidth(mbps(40)) * BytesPerSecond
+	for _, c := range []struct{ delivered, want float64 }{
+		{0.05, 0.85}, // one bad round takes at most 15 %
+		{0.95, 0.95},
+	} {
+		b := NewSender(simPacketSize, Options{}).(*bbrSender)
+		b.maxBandwidth.Reset(estimate, 0)
+		b.brakeUT(simEpoch, Bandwidth(c.delivered*float64(estimate)))
+		if got := float64(b.bandwidthEstimate()) / float64(estimate); math.Abs(got-c.want) > 0.001 {
+			t.Errorf("a round that delivered %.2f of the estimate left %.3f, want %.2f", c.delivered, got, c.want)
+		}
 	}
 }
 

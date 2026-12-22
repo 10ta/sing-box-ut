@@ -693,6 +693,14 @@ func (b *bandwidthSampler) OnAppLimited() {
 	b.endOfAppLimitedPhase = b.lastSentPacket
 }
 
+// MarkAppLimitedUT marks one sent packet, so its sample cannot lower the
+// estimate. hachimi: see pipeUnfilledUT.
+func (b *bandwidthSampler) MarkAppLimitedUT(packetNumber congestion.PacketNumber) {
+	if sentPacket := b.connectionStateMap.GetEntry(packetNumber); sentPacket != nil {
+		sentPacket.sendTimeState.isAppLimited = true
+	}
+}
+
 func (b *bandwidthSampler) RemoveObsoletePackets(leastUnacked congestion.PacketNumber) {
 	// A packet can become obsolete when it is removed from QuicUnackedPacketMap's
 	// view of inflight before it is acked or marked as lost. For example, when
