@@ -372,6 +372,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		closeIdle:   &c.closeIdle,
 		watch:       newConnWatch(c.logger, quicConn, sender),
 	}
+	conn.watch.tracePath(rawConn)
 	if c.pathSelection.Enabled {
 		conn.activity = new(pathActivity)
 		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
@@ -404,6 +405,7 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		keepSession: qtls.KeepSessionFromContext(ctx),
 		wait:        streamWait{watch: conn.watch},
 	}
+	clientStream.downloadTrace = conn.watch.beginDownloadTrace()
 	clientStream.startup.init(stream, c.congestion.StreamStartup)
 	clientStream.wait.register(destination)
 	return clientStream, nil
@@ -598,6 +600,7 @@ type clientConn struct {
 	responseRead   bool
 	closeOnce      sync.Once
 	wait           streamWait // stall log (stall.go)
+	downloadTrace  *fecDownloadTrace
 }
 
 func (c *clientConn) NeedHandshake() bool {
@@ -619,6 +622,9 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 	n, err = c.Stream.Read(p)
 	if n > 0 {
 		c.parent.activity.mark()
+		if d := c.downloadTrace; d != nil {
+			d.read.Add(uint64(n))
+		}
 		c.wait.received(c.destination)
 	}
 	return n, qtls.WrapError(err)
@@ -686,6 +692,12 @@ func (c *clientConn) Close() error {
 	// but a past write deadline does; buffered data and the FIN are unaffected.
 	c.Stream.SetWriteDeadline(time.Now())
 	c.closeOnce.Do(func() {
+		if d := c.downloadTrace; d != nil {
+			w := c.parent.watch
+			if line := d.line(w.fecPath.Load(), time.Now()); line != "" {
+				w.logger.Info("trace: ", line)
+			}
+		}
 		c.wait.unregister()
 		c.parent.releaseStream(c.keepSession)
 	})

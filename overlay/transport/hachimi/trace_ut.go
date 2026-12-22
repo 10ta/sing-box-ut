@@ -13,8 +13,8 @@ import (
 // Server sender trace for field diagnosis. With HACHIMI_TRACE=1 in the
 // server's environment, each connection that sent at least traceMinBytes in
 // the last traceInterval logs one line: the QUIC counters for that interval
-// (sent rate, packets, loss, mean packet size) and the sender's state. Off by
-// default; it reads counters that are kept anyway.
+// (sent rate, packets, loss, mean packet size) and the sender's state.
+// With FEC, also check for short transfers at each tick and on close.
 const (
 	traceInterval = 5 * time.Second
 	traceMinBytes = 256 << 10
@@ -30,25 +30,35 @@ func (s *serverSession[U]) startTrace(sender quicCongestion.CongestionControlEx)
 		ticker := time.NewTicker(traceInterval)
 		defer ticker.Stop()
 		last := s.quicConn.ConnectionStats()
+		var cursor fecTraceCursor
 		for {
 			select {
 			case <-s.quicConn.Context().Done():
+				if s.fecConn != nil {
+					remote := s.quicConn.RemoteAddr()
+					if line := cursor.line(s.fecConn, remote, false); line != "" {
+						s.logger.Info("trace: ", remote, ": close; ", line)
+					}
+				}
 				return
 			case <-ticker.C:
 			}
 			stats := s.quicConn.ConnectionStats()
-			// Not once before the loop: the client may move to another path,
-			// and the FEC counters are kept per source address.
+			// A migration changes which peer's FEC counters to sample.
 			remote := s.quicConn.RemoteAddr()
-			if line, ok := traceLine(last, stats, traceInterval); ok {
+			line, regular := traceLine(last, stats, traceInterval)
+			if regular {
 				if state, ok := congestion.StateOf(sender); ok {
 					line += "; sender " + state.String()
 				}
-				if s.fecConn != nil {
-					if stats, ok := s.fecConn.PeerStats(remote); ok {
-						line += "; " + stats.String()
-					}
+			}
+			if extra := cursor.line(s.fecConn, remote, regular); extra != "" {
+				if regular {
+					line += "; "
 				}
+				line += extra
+			}
+			if line != "" {
 				s.logger.Info("trace: ", remote, ": ", line)
 			}
 			last = stats

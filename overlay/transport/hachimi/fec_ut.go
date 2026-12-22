@@ -318,6 +318,9 @@ type fecMemory struct{ down, up atomic.Uint32 }
 type FECStats struct {
 	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations atomic.Uint64
 
+	tx, rx      fecBytes
+	writeErrors atomic.Uint64
+
 	measured  atomic.Uint32 // packed loss of what this end receives
 	told      atomic.Uint32 // packed loss of what it sends, as the peer reported
 	reportDue atomic.Bool
@@ -580,6 +583,9 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	if kind < fecSourceFrame || kind > fecTallyFrame {
 		return nil, nil
 	}
+	if traceEnabled {
+		r.stats.rx.add(frame[0], len(frame)+meowOverhead)
+	}
 	r.fresh = r.fresh || kind != fecTallyFrame
 	body := frame[fecPrefix:]
 	if frame[0]&fecReportFlag != 0 {
@@ -671,7 +677,10 @@ func newFECClientConn(conn net.Conn, password string, memory *fecMemory) *fecCli
 	c := &fecClientConn{Conn: conn, codec: newMeowCodec(password, false), buf: make([]byte, meowMaxDatagram+64)}
 	c.sender = newFECSender(func(frame []byte) error {
 		return c.codec.Encode(frame, func(d []byte) error {
-			_, err := conn.Write(d)
+			n, err := conn.Write(d)
+			if traceEnabled {
+				c.stats.wrote(frame[0], len(d), n, err)
+			}
 			return err
 		})
 	}, &c.stats)
@@ -770,7 +779,10 @@ func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
 		p = &fecPeer{}
 		p.sender = newFECSender(func(frame []byte) error {
 			return c.codec.Encode(frame, func(d []byte) error {
-				_, err := c.PacketConn.WriteTo(d, addr)
+				n, err := c.PacketConn.WriteTo(d, addr)
+				if traceEnabled {
+					p.stats.wrote(frame[0], len(d), n, err)
+				}
 				return err
 			})
 		}, &p.stats)

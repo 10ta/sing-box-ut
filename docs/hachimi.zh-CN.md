@@ -98,6 +98,11 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 **服务端发送跟踪**：服务端环境变量设 `HACHIMI_TRACE=1` 后启动（systemd：`systemctl edit sing-box`，在 `[Service]` 下加 `Environment=HACHIMI_TRACE=1`，再重启）。每 5 秒，过去 5 秒发送不少于 256 KiB 的连接各记一行 `trace: <客户端地址>: sent … Mbit/s, … packets (mean … B), lost … (…%); received … packets; rtt …; cwnd …; sender …`。丢包是发送端测得的下载方向 QUIC 丢包；判丢的包后来确认送达时，`lost in all` 会回落。开启 `fec` 时，`peer` 是客户端在下载路径上的统计，`here` 是服务端在上传路径上的统计，都从该路径建立时累计：到达和丢失的数据报、按长度分档的连续丢包次数（1、2–3、4–7、8–15、16–31、32 及以上）、重建的包，以及最终缺失的包：所在组没有任何修复包到达（`bare`），或修复包不够（`short`）。`peer` 需要客户端版本支持上报。删掉变量并重启即关闭。用 `journalctl -u sing-box | grep trace:` 查找。
 
+**Meow FEC 短下载**：双端均可用 `HACHIMI_TRACE=1`（默认关闭）。`udp_bytes` 按源包/修复包/未保护包/统计帧列出 UDP 负载字节，含 Meow 和随包回报，不含 IP/UDP 头。`tx` 只计完整写出，`rx` 只计收到的已认证帧，重建不重复计入。
+
+- 服务端按当前对端地址累计。除常规日志外，每 5 秒及连接结束时检查：收发源包合计新增至少 32 KiB 或新增写入异常（`write_errors`）才补记。`peer` 可能滞后，`bare`、`short` 在旧组淘汰时才更新。
+- 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
+
 在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
 
 - `TestWireMeter`：每种封装各做 8 MiB 下载、上传和双向传送。统计双向 UDP 负载和包数，含握手，不含 IP/UDP 头。

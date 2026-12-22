@@ -47,6 +47,7 @@ type connWatch struct {
 	logger   logger.Logger
 	quicConn *quic.Conn
 	sender   atomic.Pointer[senderBox]
+	fecPath  atomic.Pointer[fecTracePath]
 
 	start   time.Time                   // monotonic origin for pending writes
 	written atomic.Uint64               // bytes accepted by completed TCP writes
