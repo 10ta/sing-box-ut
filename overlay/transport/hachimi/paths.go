@@ -9,6 +9,7 @@ package hachimi
 // servers answer probes from any address and follow the client.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,12 +56,18 @@ const (
 	pathSummaryEvery    = time.Minute
 	pathTraceFor        = 20 * time.Second
 
-	// The handshake takes whatever route its source port gives. Until the
-	// first switch, for pathFreshFor at most, candidates are probed at this
-	// interval, so that a slow route is left in a second or two; what a
-	// candidate must show to win is the same.
-	pathFreshInterval = 100 * time.Millisecond
-	pathFreshFor      = 3 * time.Second
+	// A new candidate is probed at this interval until it has the samples it
+	// needs to win, so that a slow route is left in a second or two.
+	pathNewInterval = 100 * time.Millisecond
+	pathNewSamples  = pathMinSamples + pathStreak - 1
+	// The server keeps 3 paths besides the one in use and ignores another
+	// until one of them has been silent for 5 s (quic-go: maxPaths,
+	// pathTimeout). So a candidate that takes the place of another gets no
+	// answer at first: that is not loss, for this long at most.
+	pathNewFor = 10 * time.Second
+	// Re-draws in search of a better route; the rest of pathMaxRedraws is
+	// kept for candidates that fail.
+	pathMaxSearch = pathMaxRedraws / 2
 )
 
 type PathSelectionOptions struct {
@@ -345,11 +352,18 @@ type pathCandidate struct {
 	transport *quic.Transport
 	path      *quic.Path
 	samples   pathSamples
-	warm      bool // the first probe of a path is not counted: it may wait for a connection ID
+	warm      bool // answered once; that probe is not counted: it may have waited for a connection ID
 	lastOK    bool
 	probing   bool // a probe is under way: quic-go cannot switch to the path
+	sampled   bool // has a sample evaluate has not seen
+	since     time.Time
 	streak    int
 	label     string
+}
+
+// isNew: still to be measured, at pathNewInterval.
+func (p *pathCandidate) isNew(now time.Time) bool {
+	return len(p.samples.rtt) < pathNewSamples && now.Sub(p.since) < pathNewFor && !p.socket.retired.Load()
 }
 
 func (p *pathCandidate) String() string {
@@ -382,12 +396,13 @@ type pathSelector struct {
 	candidates []*pathCandidate
 	retired    []*pathCandidate
 	results    chan pathProbeResult
-	freshUntil time.Time
+	nextFull   time.Time // the next round for everything but new candidates
+	idle       bool
 
 	lastSent, lastLost uint64
 	lastTraffic        time.Time
 	activity           *pathActivity
-	settle             int
+	settleUntil        time.Time
 	redrawWait         time.Duration
 	redrawAt           time.Time
 	redraws            int
@@ -459,7 +474,7 @@ func (s *pathSelector) run() {
 	now := time.Now()
 	s.lastTraffic = now
 	s.summaryAt = now.Add(pathSummaryEvery)
-	s.freshUntil = now.Add(pathFreshFor)
+	s.nextFull = now.Add(s.options.ProbeInterval)
 	for len(s.candidates) < s.options.Candidates {
 		if err := s.addCandidate(); err != nil {
 			if s.ctx.Err() == nil {
@@ -468,7 +483,7 @@ func (s *pathSelector) run() {
 			return
 		}
 	}
-	timer := time.NewTimer(s.interval(now))
+	timer := time.NewTimer(time.Until(s.nextRound(now)))
 	defer timer.Stop()
 	for {
 		select {
@@ -478,19 +493,20 @@ func (s *pathSelector) run() {
 		}
 		roundStart := time.Now()
 		s.round(roundStart)
-		timer.Reset(max(s.interval(roundStart)-time.Since(roundStart), 0))
+		timer.Reset(max(time.Until(s.nextRound(roundStart)), 0))
 	}
 }
 
-func (s *pathSelector) fresh(now time.Time) bool {
-	return s.switches == 0 && now.Before(s.freshUntil)
+func (s *pathSelector) hasNew(now time.Time) bool {
+	return slices.ContainsFunc(s.candidates, func(candidate *pathCandidate) bool { return candidate.isNew(now) })
 }
 
-func (s *pathSelector) interval(now time.Time) time.Duration {
-	if s.fresh(now) {
-		return min(s.options.ProbeInterval, pathFreshInterval)
+// nextRound is when the round after the one at now begins.
+func (s *pathSelector) nextRound(now time.Time) time.Time {
+	if next := now.Add(pathNewInterval); !s.idle && s.hasNew(now) && next.Before(s.nextFull) {
+		return next
 	}
-	return s.options.ProbeInterval
+	return s.nextFull
 }
 
 func (s *pathSelector) cleanup() {
@@ -539,30 +555,43 @@ func (s *pathSelector) addCandidate() error {
 		transport: transport,
 		path:      path,
 		label:     fmt.Sprintf("#%d %s", s.nextLabel, conn.LocalAddr()),
+		since:     time.Now(),
 	})
 	return nil
 }
 
+// round runs every ProbeInterval for the whole selection, and in between for
+// new candidates alone.
 func (s *pathSelector) round(now time.Time) {
+	full := !now.Before(s.nextFull)
 	stats := s.quicConn.ConnectionStats()
-	if now.Before(s.traceUntil) {
-		s.trace(now, stats)
+	var sent, lost uint64
+	if full {
+		s.nextFull = now.Add(s.options.ProbeInterval)
+		if now.Before(s.traceUntil) {
+			s.trace(now, stats)
+		}
+		sent = saturatingSub(stats.PacketsSent, s.lastSent)
+		lost = saturatingSub(stats.PacketsLost, s.lastLost)
+		s.lastSent, s.lastLost = stats.PacketsSent, stats.PacketsLost
 	}
-	sent := saturatingSub(stats.PacketsSent, s.lastSent)
-	lost := saturatingSub(stats.PacketsLost, s.lastLost)
-	s.lastSent, s.lastLost = stats.PacketsSent, stats.PacketsLost
-	if !s.active(now) {
+	s.idle = !s.active(now)
+	if s.idle {
 		for _, candidate := range s.candidates {
 			candidate.streak = 0
 		}
 		return
 	}
 
-	if stats.LatestRTT > 0 {
+	// A connection that has not switched has only ever had the RTT of the
+	// path it is on: its first samples need not wait for full rounds.
+	if stats.LatestRTT > 0 && (full || s.switches == 0 && s.curSamples.answered() < pathCurrentMin) {
 		s.curSamples.add(stats.LatestRTT)
 	}
-	s.curSent = appendWindow(s.curSent, sent)
-	s.curLost = appendWindow(s.curLost, lost)
+	if full {
+		s.curSent = appendWindow(s.curSent, sent)
+		s.curLost = appendWindow(s.curLost, lost)
+	}
 
 	for len(s.candidates) < s.options.Candidates {
 		if err := s.addCandidate(); err != nil {
@@ -570,14 +599,16 @@ func (s *pathSelector) round(now time.Time) {
 			break
 		}
 	}
-	s.probe(now)
+	s.probe(now, full)
 
-	if s.settle > 0 {
-		s.settle--
-	} else {
+	if !now.Before(s.settleUntil) {
 		s.evaluate()
 	}
 	s.redraw(now)
+	s.search(now)
+	if !full {
+		return
+	}
 	if now.After(s.summaryAt) {
 		s.summaryAt = now.Add(pathSummaryEvery)
 		s.logf(false, "%s", s.describe())
@@ -612,17 +643,18 @@ func (s *pathSelector) trace(now time.Time, stats quic.ConnectionStats) {
 	s.logf(false, "%s", line)
 }
 
-// probe sends one probe to every candidate that has none under way and waits
-// for the answers; on a fresh connection only until the next round, so that a
-// slow route does not hold up the samples of a fast one.
-func (s *pathSelector) probe(now time.Time) {
+// probe sends one probe to every candidate that has none under way, or only
+// to the new ones, and waits for the answers; while there are new ones only
+// until the next round, so that a slow route does not hold up the samples of
+// a fast one.
+func (s *pathSelector) probe(now time.Time, full bool) {
 	pending := 0
 	for _, candidate := range s.candidates {
 		if candidate.probing {
 			pending++
 			continue
 		}
-		if candidate.socket.retired.Load() {
+		if candidate.socket.retired.Load() || !full && !candidate.isNew(now) {
 			continue
 		}
 		candidate.probing = true
@@ -640,8 +672,8 @@ func (s *pathSelector) probe(now time.Time) {
 		}()
 	}
 	var next <-chan time.Time
-	if s.fresh(now) {
-		timer := time.NewTimer(s.interval(now))
+	if s.hasNew(now) {
+		timer := time.NewTimer(pathNewInterval)
 		defer timer.Stop()
 		next = timer.C
 	}
@@ -662,7 +694,8 @@ func (p *pathCandidate) probed(rtt time.Duration, err error) {
 	p.probing = false
 	p.lastOK = err == nil
 	if !p.warm {
-		p.warm = true
+		// The server may not have had room for the path yet.
+		p.warm = err == nil || time.Since(p.since) >= pathNewFor
 		return
 	}
 	if err != nil {
@@ -672,6 +705,7 @@ func (p *pathCandidate) probed(rtt time.Duration, err error) {
 		rtt = 0
 	}
 	p.samples.add(rtt)
+	p.sampled = true
 }
 
 func (s *pathSelector) currentLoss() float64 {
@@ -695,9 +729,10 @@ func (s *pathSelector) evaluate() {
 	var best *pathCandidate
 	var bestEffective time.Duration
 	for _, candidate := range s.candidates {
-		if candidate.probing {
-			continue // judged with its next sample
+		if candidate.probing || !candidate.sampled {
+			continue // judged once per sample
 		}
+		candidate.sampled = false
 		if candidate.socket.retired.Load() || candidate.samples.answered() < pathMinSamples || !candidate.lastOK {
 			candidate.streak = 0
 			continue
@@ -759,7 +794,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	s.curSamples.reset()
 	s.curSent = s.curSent[:0]
 	s.curLost = s.curLost[:0]
-	s.settle = pathSettleRounds
+	s.settleUntil = s.traceAt.Add(pathSettleRounds * s.options.ProbeInterval)
 	s.redrawWait = 0
 	s.redrawAt = time.Time{}
 	s.switches++
@@ -815,14 +850,54 @@ func (s *pathSelector) redraw(now time.Time) {
 	if !worst.socket.retired.Load() && worstScore <= best+max(time.Duration(float64(best)*pathRTTShare), s.options.Margin) {
 		return
 	}
-	_ = worst.path.Close()
-	worst.socket.retire()
-	s.candidates = slices.DeleteFunc(s.candidates, func(candidate *pathCandidate) bool { return candidate == worst })
-	s.retired = append(s.retired, worst)
-	s.redraws++
+	s.replace(worst)
+	s.delayRedraw(now)
+	s.logf(true, "re-drew %s (score %v, best %v), next in %v", worst, worstScore.Round(time.Millisecond), best.Round(time.Millisecond), s.redrawWait)
+}
+
+// search re-draws the candidates that have been measured and do not beat the
+// current path, all but the best of them. The current path and all candidates
+// can be equally slow, which nothing measured here can tell from equally
+// fast; the only way to know is to draw again. Each search is less likely to
+// find something than the one before, so they follow the growing waits of
+// redraw.
+func (s *pathSelector) search(now time.Time) {
+	if now.Before(s.redrawAt) || now.Before(s.settleUntil) || s.redraws >= pathMaxSearch ||
+		s.curSamples.answered() < pathCurrentMin || len(s.candidates) == 0 {
+		return
+	}
+	score := func(candidate *pathCandidate) time.Duration {
+		return pathScore(candidate.samples.median(), candidate.samples.loss())
+	}
+	for _, candidate := range s.candidates {
+		if candidate.probing || candidate.streak > 0 || candidate.samples.answered() < pathMinSamples {
+			return
+		}
+	}
+	ranked := slices.SortedFunc(slices.Values(s.candidates), func(a, b *pathCandidate) int {
+		return cmp.Compare(score(a), score(b))
+	})
+	if len(ranked) > 1 {
+		ranked = ranked[1:]
+	}
+	for _, candidate := range ranked {
+		s.replace(candidate)
+	}
+	s.delayRedraw(now)
+	s.logf(true, "no candidate beats the current path: re-drew %d, next in %v", len(ranked), s.redrawWait)
+}
+
+func (s *pathSelector) delayRedraw(now time.Time) {
 	s.redrawWait = min(max(2*s.redrawWait, pathRedrawFirst), pathRedrawMax)
 	s.redrawAt = now.Add(s.redrawWait)
-	s.logf(true, "re-drew %s (score %v, best %v), next in %v", worst, worstScore.Round(time.Millisecond), best.Round(time.Millisecond), s.redrawWait)
+}
+
+func (s *pathSelector) replace(old *pathCandidate) {
+	_ = old.path.Close()
+	old.socket.retire()
+	s.candidates = slices.DeleteFunc(s.candidates, func(candidate *pathCandidate) bool { return candidate == old })
+	s.retired = append(s.retired, old)
+	s.redraws++
 	if err := s.addCandidate(); err != nil {
 		s.logf(true, "candidate: %v", err)
 	}

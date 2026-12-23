@@ -328,12 +328,16 @@ func TestPathSelectionFresh(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		oneWay []time.Duration // handshake route, then the candidates
-		moves  bool
+		within time.Duration   // 0 = stays
 	}{
-		{"slow handshake route", []time.Duration{115 * ms, 150 * ms, 45 * ms, 100 * ms}, true},
-		{"nothing clearly better", []time.Duration{50 * ms, 45 * ms, 47 * ms, 115 * ms}, false},
+		{"slow handshake route", []time.Duration{115 * ms, 150 * ms, 45 * ms, 100 * ms}, 3 * time.Second},
+		// The server has room for the next candidates only 5 s after the
+		// first ones fell silent.
+		{"first candidates slow too", []time.Duration{115 * ms, 118 * ms, 112 * ms, 120 * ms, 45 * ms}, 15 * time.Second},
+		{"nothing clearly better", []time.Duration{50 * ms, 45 * ms, 47 * ms, 115 * ms}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			server := startService(t, ctx, fecMode)
@@ -364,21 +368,21 @@ func TestPathSelectionFresh(t *testing.T) {
 			defer conn.Close()
 			start := time.Now()
 			echoOnce(t, conn, 1024)
-			if !c.moves {
+			if c.within == 0 {
 				select {
 				case <-switched:
 					t.Fatal("moved to a route that is not clearly better")
-				case <-time.After(5 * time.Second):
+				case <-time.After(12 * time.Second):
 				}
 				return
 			}
 			select {
 			case at := <-switched:
 				t.Logf("left the slow route after %v", at.Sub(start).Round(ms))
-				if at.Sub(start) > 3*time.Second {
-					t.Fatal("want at most 3 s")
+				if at.Sub(start) > c.within {
+					t.Fatalf("want at most %v", c.within)
 				}
-			case <-time.After(20 * time.Second):
+			case <-time.After(25 * time.Second):
 				t.Fatal("no path switch")
 			}
 			echoOnce(t, conn, 1024)
