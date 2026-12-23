@@ -54,7 +54,7 @@ scripts/build.sh work sing-box
 `prepare.sh` assembles the source in `work/` from the sing-box tag in `upstream.ref` and the sing-box-lx commit in `lx.ref`. The version ends in `-ut`:
 
 ```text
-sing-box version 1.15.0-beta.4-ut
+sing-box version 1.15.0-beta.5-ut
 ```
 
 ## 📦 Installation
@@ -100,7 +100,7 @@ Cross-compile or pack a .deb:
 
 ```bash
 env GOOS=windows GOARCH=arm64 scripts/build.sh work sing-box.exe
-scripts/package-deb.sh work sing-box amd64 1.15.0-beta.4-ut sing-box_amd64.deb
+scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut sing-box_amd64.deb
 ```
 
 ## 🔧 Configuration

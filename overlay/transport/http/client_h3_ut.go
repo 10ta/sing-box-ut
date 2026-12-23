@@ -77,22 +77,22 @@ func (c *http3ClientImpl) dialQUICTransportUT(ctx context.Context, rawConn net.C
 // DraftDatagrams and a server that announced only the draft-00 setting, quic-go
 // does not route datagrams to the stream, so they are read off the QUIC
 // connection here.
-func (c *http3ClientImpl) tunnelStreamUT(base *http3RequestDatagramStream, conn *http3Conn) DatagramStream {
+func (c *http3ClientImpl) tunnelStreamUT(base *datagramStream, conn *http3Conn) DatagramStream {
 	settings := conn.Settings()
 	if settings.EnableDatagrams || !c.ut.DraftDatagrams || settings.Other[SettingDatagramDraft00] != 1 || conn.quicConn == nil {
 		return base
 	}
 	base.datagramsEnabled = true
-	return &http3DraftDatagramStream{http3RequestDatagramStream: base, conn: conn.quicConn}
+	return &http3DraftDatagramStream{datagramStream: base, conn: conn.quicConn}
 }
 
 type http3DraftDatagramStream struct {
-	*http3RequestDatagramStream
+	*datagramStream
 	conn *quic.Conn
 }
 
 func (s *http3DraftDatagramStream) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	streamID := uint64(s.stream.StreamID())
+	streamID := uint64(s.StreamID())
 	for {
 		datagram, err := s.conn.ReceiveDatagram(ctx)
 		if err != nil {

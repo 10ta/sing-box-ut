@@ -1,8 +1,8 @@
 diff --git a/daemon/started_service.go b/daemon/started_service.go
-index cc0c3fe..4964175 100644
+index 5deb061..ea466c6 100644
 --- a/daemon/started_service.go
 +++ b/daemon/started_service.go
-@@ -625,6 +625,7 @@ func (s *StartedService) readGroups() *Groups {
+@@ -693,6 +693,7 @@ func (s *StartedService) readGroups() *Groups {
  				item.UrlTestTime = history.Time.Unix()
  				item.UrlTestDelay = int32(history.Delay)
  			}
@@ -10,7 +10,7 @@ index cc0c3fe..4964175 100644
  			g.Items = append(g.Items, &item)
  		}
  		if len(g.Items) == 0 {
-@@ -723,12 +724,23 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
+@@ -792,12 +793,23 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
  	}
  	boxService := s.instance
  	s.serviceAccess.RUnlock()

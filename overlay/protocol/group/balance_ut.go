@@ -62,6 +62,10 @@ type BalanceUT struct {
 }
 
 func NewBalanceUT(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.UTBalanceOutboundOptions) (adapter.Outbound, error) {
+	tags, err := bindMembers(ctx, options.Outbounds)
+	if err != nil {
+		return nil, err
+	}
 	quality, err := newURLTestQualityUT(options.UTQuality)
 	if err != nil {
 		return nil, err
@@ -70,25 +74,15 @@ func NewBalanceUT(ctx context.Context, router adapter.Router, logger log.Context
 		quality, _ = newURLTestQualityUT(&option.UTQualityOptions{})
 	}
 	balance := &BalanceUT{
-		Adapter:     outbound.NewAdapter(C.TypeUTBalance, tag, []string{N.NetworkTCP, N.NetworkUDP}, options.Outbounds),
+		Adapter:     outbound.NewAdapter(C.TypeUTBalance, tag, []string{N.NetworkTCP, N.NetworkUDP}, tags),
 		ctx:         ctx,
 		outbound:    service.FromContext[adapter.OutboundManager](ctx),
 		logger:      logger,
-		tags:        options.Outbounds,
+		tags:        tags,
 		link:        options.URL,
 		interval:    time.Duration(options.Interval),
 		idleTimeout: time.Duration(options.IdleTimeout),
 		quality:     quality,
-	}
-	if len(balance.tags) == 0 {
-		return nil, E.New("missing tags")
-	}
-	tagSet := make(map[string]struct{}, len(balance.tags))
-	for _, tag := range balance.tags {
-		if _, loaded := tagSet[tag]; loaded {
-			return nil, E.New("duplicate tag: ", tag)
-		}
-		tagSet[tag] = struct{}{}
 	}
 	return balance, nil
 }

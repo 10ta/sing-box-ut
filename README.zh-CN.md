@@ -54,7 +54,7 @@ scripts/build.sh work sing-box
 `prepare.sh` 用 `upstream.ref` 里的 sing-box tag 和 `lx.ref` 里的 sing-box-lx 提交，在 `work/` 里拼出源码。版本号以 `-ut` 结尾：
 
 ```text
-sing-box version 1.15.0-beta.4-ut
+sing-box version 1.15.0-beta.5-ut
 ```
 
 ## 📦 安装
@@ -100,7 +100,7 @@ test/interop/run.sh ./sing-box xray-bin/xray
 
 ```bash
 env GOOS=windows GOARCH=arm64 scripts/build.sh work sing-box.exe
-scripts/package-deb.sh work sing-box amd64 1.15.0-beta.4-ut sing-box_amd64.deb
+scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut sing-box_amd64.deb
 ```
 
 ## 🔧 配置

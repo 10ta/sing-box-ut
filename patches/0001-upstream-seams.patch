@@ -74,7 +74,7 @@ index 1f13537..228aef8 100644
  	Multiplex      *OutboundMultiplexOptions `json:"multiplex,omitempty"`
  	Transport      *V2RayTransportOptions    `json:"transport,omitempty"`
 diff --git a/protocol/vless/outbound.go b/protocol/vless/outbound.go
-index b3cbaf0..ddad90c 100644
+index e08fcf4..0fe6130 100644
 --- a/protocol/vless/outbound.go
 +++ b/protocol/vless/outbound.go
 @@ -12,6 +12,7 @@ import (
@@ -85,7 +85,7 @@ index b3cbaf0..ddad90c 100644
  	"github.com/sagernet/sing-box/transport/v2ray"
  	"github.com/sagernet/sing-vmess/packetaddr"
  	"github.com/sagernet/sing-vmess/vless"
-@@ -45,6 +46,9 @@ type Outbound struct {
+@@ -46,6 +47,9 @@ type Outbound struct {
  	transport       adapter.V2RayClientTransport
  	packetAddr      bool
  	xudp            bool
@@ -95,7 +95,7 @@ index b3cbaf0..ddad90c 100644
  }
  
  func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSOutboundOptions) (adapter.Outbound, error) {
-@@ -95,6 +99,18 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
+@@ -96,6 +100,18 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
  			return nil, E.New("unknown packet encoding: ", *options.PacketEncoding)
  		}
  	}
@@ -114,7 +114,7 @@ index b3cbaf0..ddad90c 100644
  	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
  	if err != nil {
  		return nil, err
-@@ -204,6 +220,10 @@ func (h *vlessDialer) DialContext(ctx context.Context, network string, destinati
+@@ -209,6 +225,10 @@ func (h *vlessDialer) DialContext(ctx context.Context, network string, destinati
  	if err != nil {
  		return nil, err
  	}
@@ -125,7 +125,7 @@ index b3cbaf0..ddad90c 100644
  	switch N.NetworkName(network) {
  	case N.NetworkTCP:
  		h.logger.InfoContext(ctx, "outbound connection to ", destination)
-@@ -247,6 +267,10 @@ func (h *vlessDialer) ListenPacket(ctx context.Context, destination M.Socksaddr)
+@@ -252,6 +272,10 @@ func (h *vlessDialer) ListenPacket(ctx context.Context, destination M.Socksaddr)
  		common.Close(conn)
  		return nil, err
  	}

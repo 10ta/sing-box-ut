@@ -1,5 +1,5 @@
 diff --git a/option/masque.go b/option/masque.go
-index 5ff0355..c1405b8 100644
+index fa6d3d7..52d8f68 100644
 --- a/option/masque.go
 +++ b/option/masque.go
 @@ -39,6 +39,9 @@ type _MASQUEClientEndpointOptions struct {
@@ -13,7 +13,7 @@ index 5ff0355..c1405b8 100644
  
  type MASQUEClientEndpointOptions _MASQUEClientEndpointOptions
 diff --git a/protocol/masque/client.go b/protocol/masque/client.go
-index 932dbcb..78ae380 100644
+index bc551a3..346844d 100644
 --- a/protocol/masque/client.go
 +++ b/protocol/masque/client.go
 @@ -77,6 +77,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
@@ -27,7 +27,7 @@ index 932dbcb..78ae380 100644
  	if http2Options.KeepAlivePeriod == 0 {
  		http2Options.KeepAlivePeriod = badoption.Duration(defaultKeepAlivePeriod)
  	}
-@@ -117,6 +121,8 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
+@@ -107,6 +111,8 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
  		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
  		HTTP2Options:               http2Options,
  		HTTP3Options:               options.HTTP3Options,
@@ -37,7 +37,7 @@ index 932dbcb..78ae380 100644
  	if err != nil {
  		return nil, err
 diff --git a/transport/http/client.go b/transport/http/client.go
-index 88868cd..e8e679a 100644
+index 5930ae4..85900e5 100644
 --- a/transport/http/client.go
 +++ b/transport/http/client.go
 @@ -49,6 +49,8 @@ type ClientOptions struct {
@@ -50,7 +50,7 @@ index 88868cd..e8e679a 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index fcbba13..6f45aa3 100644
+index c2cc73e..42c97ec 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
 @@ -26,6 +26,7 @@ import (
@@ -105,15 +105,15 @@ index fcbba13..6f45aa3 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -317,11 +326,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
+@@ -318,11 +327,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}
--	return &http3RequestDatagramStream{
-+	return c.tunnelStreamUT(&http3RequestDatagramStream{ // ut: tunnelStreamUT (draft datagrams)
- 		stream:           stream,
- 		datagramsEnabled: conn.Settings().EnableDatagrams,
- 		onClose:          func() { c.release(conn, keepSession) },
+-	return &datagramStream{
++	return c.tunnelStreamUT(&datagramStream{ // ut: tunnelStreamUT (draft datagrams)
+ 		http3DatagramStream: stream,
+ 		datagramsEnabled:    conn.Settings().EnableDatagrams,
+ 		onClose:             func() { c.release(conn, keepSession) },
 -	}, nil
 +	}, conn), nil
  }

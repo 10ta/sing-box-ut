@@ -13,7 +13,7 @@ index 806b2a7..018df10 100644
  	// ---- session / seq placement (core) -------------------------------------
  
 diff --git a/transport/v2rayxhttp/client.go b/transport/v2rayxhttp/client.go
-index 4b4b9d0..44339a8 100644
+index 381770e..1c0794e 100644
 --- a/transport/v2rayxhttp/client.go
 +++ b/transport/v2rayxhttp/client.go
 @@ -161,6 +161,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
