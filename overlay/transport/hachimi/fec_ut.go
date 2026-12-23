@@ -99,7 +99,7 @@ const (
 	// aside: 64 with 35 take a 2 GHz arm64 core some 3 to 5 ms, which the
 	// connection would spend sending nothing, longer than its pacer makes up
 	// for. fecMaxUnsent bounds the repairs waiting for that.
-	fecInline    = 256
+	fecInline    = 256 // unused in the baseline
 	fecMaxUnsent = 256
 
 	fecReportEvery = 16
@@ -535,7 +535,7 @@ func (s *fecSender) closeLocked() fecJob {
 	s.gen++
 	s.sources = nil
 	s.bytes = 0
-	aside := k*job.repairs > fecInline && s.unsent+job.repairs <= fecMaxUnsent
+	aside := false && s.unsent+job.repairs <= fecMaxUnsent // baseline: code on the send path
 	s.unsent += job.repairs
 	if !aside {
 		return job
