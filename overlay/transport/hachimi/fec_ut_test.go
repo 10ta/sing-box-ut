@@ -211,14 +211,26 @@ func TestMeowFECLoss(t *testing.T) {
 
 // Downloads through a 50 Mbit/s port: what repairs leave to data on a path
 // that loses 17%, and what a short outage does on one that loses 4%, where
-// data alone nearly fills the port. Logs times; run with HACHIMI_METER=1 and
-// without -race.
+// data alone nearly fills the port. "slow" loses 20.7% and codes repairs at the
+// pace of a 2 GHz arm64 server, as in the field when loss is at its worst.
+// Logs times; run with HACHIMI_METER=1 and without -race.
 func TestMeowFECPort(t *testing.T) {
 	if os.Getenv("HACHIMI_METER") != "1" {
 		t.Skip("set HACHIMI_METER=1 for the full-port measurement")
 	}
 	t.Run("lossy", func(t *testing.T) { testMeowFECPort(t, 0.17, 0, 1e6, 10e6, 1e6, 10e6) })
 	t.Run("outage", func(t *testing.T) { testMeowFECPort(t, 0.04, 30*time.Millisecond, 10e6, 1e6, 10e6, 1e6) })
+	t.Run("slow", func(t *testing.T) {
+		fecEncode = func(sources [][]byte, c []byte) []byte {
+			done := time.Now().Add(time.Duration(len(sources)) * 1900 * time.Nanosecond)
+			coded := fec.Encode(sources, c)
+			for time.Now().Before(done) {
+			}
+			return coded
+		}
+		defer func() { fecEncode = fec.Encode }()
+		testMeowFECPort(t, 0.207, 0, 10e6, 1e6, 10e6, 1e6)
+	})
 }
 
 // outage: how long the path drops everything at the start of every eighth
@@ -436,7 +448,7 @@ func TestFECFrames(t *testing.T) {
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(fecQuiet) {
 			a.mu.Lock()
 			mu.Lock()
-			done := len(a.sources) == 0 && written == int(a.seq)
+			done := len(a.sources) == 0 && a.unsent == 0 && written == int(a.seq)
 			mu.Unlock()
 			a.mu.Unlock()
 			if done {
@@ -487,6 +499,80 @@ func TestFECFrames(t *testing.T) {
 	}
 	if bStats.Rebuilt.Load() == 0 || missing > n/20 {
 		t.Fatalf("rebuilt %d, %d protected packets still missing", bStats.Rebuilt.Load(), missing)
+	}
+}
+
+// The packet that fills a generation does not wait for its repairs to be coded,
+// and the repairs all go, numbered in the order they are sent.
+func TestFECCodesAside(t *testing.T) {
+	var stats FECStats
+	stats.told.Store(packLoss(0.2, 512))
+	var mu sync.Mutex
+	var numbers []uint16
+	repairs := make(map[uint32]int)
+	s := newFECSender(func(frame []byte) error {
+		mu.Lock()
+		defer mu.Unlock()
+		numbers = append(numbers, binary.BigEndian.Uint16(frame[1:]))
+		if frame[0] == fecRepairFrame {
+			repairs[binary.BigEndian.Uint32(frame[fecPrefix:])]++
+		}
+		return nil
+	}, &stats)
+	defer s.close()
+	start := make(chan struct{})
+	s.encode = func(sources [][]byte, c []byte) []byte {
+		<-start
+		return fec.Encode(sources, c)
+	}
+	s.mu.Lock()
+	s.timer.Stop()
+	s.mu.Unlock()
+	sent := make(chan error, 1)
+	go func() {
+		for range 3 * fecMaxSources {
+			if err := s.send(make([]byte, 1000)); err != nil {
+				sent <- err
+				return
+			}
+		}
+		sent <- nil
+	}()
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("sending waits for repairs to be coded")
+	}
+	close(start)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		done := s.unsent == 0 && !s.coding && len(s.sources) == 0
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("repairs still to be sent after 10 s")
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	total := 0
+	for _, n := range repairs {
+		total += n
+	}
+	if total < 3*16 || len(numbers) != 3*fecMaxSources+total {
+		t.Fatalf("%d frames with %d repairs for %d sources", len(numbers), total, 3*fecMaxSources)
+	}
+	seen := make(map[uint16]bool)
+	for _, n := range numbers {
+		if seen[n] || int(n) >= len(numbers) {
+			t.Fatalf("number %d twice or out of range", n)
+		}
+		seen[n] = true
 	}
 }
 
