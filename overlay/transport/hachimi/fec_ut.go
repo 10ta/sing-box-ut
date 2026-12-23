@@ -42,6 +42,9 @@ package hachimi
 //     own numbers, generations and loss: the client has a fecClientConn per
 //     socket, the server a fecPeer per source address.
 //
+// The repairs of a large generation are coded on a goroutine of their own
+// (runJobs), so that the connection goes on sending meanwhile.
+//
 // Repairs count towards max_mbps: they go at once, and data then waits until
 // they are paid for (congestion.RateLimiter.Repair).
 //
@@ -91,6 +94,13 @@ const (
 	fecCertain      = 0.999
 	fecSmall        = 512
 	fecMaxLoss      = 0.8
+
+	// A generation with more sources times repairs than fecInline is coded
+	// aside: 64 with 35 take a 2 GHz arm64 core some 3 to 5 ms, which the
+	// connection would spend sending nothing, longer than its pacer makes up
+	// for. fecMaxUnsent bounds the repairs waiting for that.
+	fecInline    = 256
+	fecMaxUnsent = 256
 
 	fecReportEvery = 16
 	// How often, at most, a receiver tells its peer its counters.
@@ -357,8 +367,9 @@ func (s *FECStats) String() string {
 // fecSender numbers one peer's frames and groups its packets into
 // generations.
 type fecSender struct {
-	write func(frame []byte) error // encrypts and sends one frame
-	stats *FECStats
+	write  func(frame []byte) error // encrypts and sends one frame
+	encode func(sources [][]byte, c []byte) []byte
+	stats  *FECStats
 
 	mu      sync.Mutex
 	seq     uint16
@@ -367,10 +378,25 @@ type fecSender struct {
 	bytes   int
 	timer   *time.Timer
 	closed  bool
+
+	jobs   []fecJob // for the coding goroutine, which runs while coding is set
+	coding bool
+	unsent int // repairs of closed generations that have no number yet
 }
 
+// fecJob is a closed generation whose repairs are still to be made.
+type fecJob struct {
+	gen     uint32
+	sources [][]byte
+	repairs int
+}
+
+// fecEncode is what new senders code with; a test replaces it to be as slow as
+// a small server.
+var fecEncode = fec.Encode
+
 func newFECSender(write func([]byte) error, stats *FECStats) *fecSender {
-	s := &fecSender{write: write, stats: stats}
+	s := &fecSender{write: write, encode: fecEncode, stats: stats}
 	s.timer = time.AfterFunc(time.Hour, s.flush)
 	s.timer.Stop()
 	return s
@@ -397,7 +423,7 @@ func (s *fecSender) send(p []byte) error {
 		binary.BigEndian.PutUint32(frame[fecPrefix:], s.stats.measured.Load())
 	}
 	copy(frame[header:], p)
-	var repairs [][]byte
+	var job fecJob
 	s.mu.Lock()
 	binary.BigEndian.PutUint16(frame[1:], s.seq)
 	s.seq++
@@ -407,7 +433,7 @@ func (s *fecSender) send(p []byte) error {
 		s.sources = append(s.sources, frame[header:])
 		s.bytes += len(p)
 		if len(s.sources) >= fecMaxSources {
-			repairs = s.closeLocked()
+			job = s.closeLocked()
 		} else if !s.closed {
 			s.timer.Reset(fecQuiet)
 		}
@@ -419,7 +445,7 @@ func (s *fecSender) send(p []byte) error {
 		s.stats.PlainSent.Add(1)
 	}
 	err := s.write(frame)
-	s.sendRepairs(repairs)
+	s.sendRepairs(job)
 	return err
 }
 
@@ -435,16 +461,48 @@ func (s *fecSender) sendTally(t *fecTally) {
 
 func (s *fecSender) flush() {
 	s.mu.Lock()
-	repairs := s.closeLocked()
+	job := s.closeLocked()
 	s.mu.Unlock()
-	s.sendRepairs(repairs)
+	s.sendRepairs(job)
 }
 
-func (s *fecSender) sendRepairs(repairs [][]byte) {
-	for _, r := range repairs {
-		if s.write(r) == nil {
+// sendRepairs makes the repairs of one generation and sends each as it is
+// ready. They are numbered only then: a number that waited while the next
+// generation's sources went out would count as lost.
+func (s *fecSender) sendRepairs(job fecJob) {
+	k := len(job.sources)
+	for seed := range job.repairs {
+		coded := s.encode(job.sources, fec.Coefficients(job.gen, uint16(seed), k))
+		frame := make([]byte, fecPrefix+fecRepairBody+len(coded))
+		frame[0] = fecRepairFrame
+		binary.BigEndian.PutUint32(frame[fecPrefix:], job.gen)
+		frame[fecPrefix+4] = byte(k)
+		binary.BigEndian.PutUint16(frame[fecPrefix+5:], uint16(seed))
+		copy(frame[fecPrefix+fecRepairBody:], coded)
+		s.mu.Lock()
+		binary.BigEndian.PutUint16(frame[1:], s.seq)
+		s.seq++
+		s.unsent--
+		s.mu.Unlock()
+		if s.write(frame) == nil {
 			s.stats.RepairsSent.Add(1)
 		}
+	}
+}
+
+// runJobs codes the generations set aside, oldest first, until none is left.
+func (s *fecSender) runJobs() {
+	for {
+		s.mu.Lock()
+		if len(s.jobs) == 0 {
+			s.jobs, s.coding = nil, false
+			s.mu.Unlock()
+			return
+		}
+		job := s.jobs[0]
+		s.jobs = s.jobs[1:]
+		s.mu.Unlock()
+		s.sendRepairs(job)
 	}
 }
 
@@ -460,35 +518,34 @@ func (s *fecSender) loss() uint32 {
 	return 0
 }
 
-// closeLocked ends the open generation and returns its repairs.
-func (s *fecSender) closeLocked() [][]byte {
+// closeLocked ends the open generation. The repairs of a large one are left
+// to the coding goroutine, unless too many wait there already; those of any
+// other are returned, for the caller to send once it has let go of the lock.
+func (s *fecSender) closeLocked() fecJob {
 	k := len(s.sources)
 	if k == 0 {
-		return nil
+		return fecJob{}
 	}
 	target := fecSure
 	if s.bytes <= fecSmall {
 		target = fecCertain
 	}
-	n := fec.RepairsFor(k, sizedLoss(s.loss()), target)
-	repairs := make([][]byte, 0, n)
-	for seed := 0; seed < n; seed++ {
-		coded := fec.Encode(s.sources, fec.Coefficients(s.gen, uint16(seed), k))
-		frame := make([]byte, fecPrefix+fecRepairBody+len(coded))
-		frame[0] = fecRepairFrame
-		binary.BigEndian.PutUint16(frame[1:], s.seq)
-		s.seq++
-		binary.BigEndian.PutUint32(frame[fecPrefix:], s.gen)
-		frame[fecPrefix+4] = byte(k)
-		binary.BigEndian.PutUint16(frame[fecPrefix+5:], uint16(seed))
-		copy(frame[fecPrefix+fecRepairBody:], coded)
-		repairs = append(repairs, frame)
-	}
+	job := fecJob{gen: s.gen, sources: s.sources, repairs: fec.RepairsFor(k, sizedLoss(s.loss()), target)}
 	s.stats.Generations.Add(1)
 	s.gen++
 	s.sources = nil
 	s.bytes = 0
-	return repairs
+	aside := k*job.repairs > fecInline && s.unsent+job.repairs <= fecMaxUnsent
+	s.unsent += job.repairs
+	if !aside {
+		return job
+	}
+	s.jobs = append(s.jobs, job)
+	if !s.coding {
+		s.coding = true
+		go s.runJobs()
+	}
+	return fecJob{}
 }
 
 func (s *fecSender) close() {
