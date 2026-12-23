@@ -375,6 +375,7 @@ type fecSender struct {
 	seq     uint16
 	gen     uint32
 	sources [][]byte
+	opened  time.Time // when the open generation got its first source
 	bytes   int
 	timer   *time.Timer
 	closed  bool
@@ -390,6 +391,15 @@ type fecJob struct {
 	sources [][]byte
 	repairs int
 }
+
+// fecLargest and fecAim: a generation that is full within fecFill goes on to
+// fecLargest sources, and is made whole with probability fecAim.
+var (
+	fecLargest = 128
+	fecAim     = fecSure
+)
+
+const fecFill = 50 * time.Millisecond
 
 // fecEncode is what new senders code with; a test replaces it to be as slow as
 // a small server.
@@ -430,9 +440,12 @@ func (s *fecSender) send(p []byte) error {
 	if protect {
 		binary.BigEndian.PutUint32(frame[body:], s.gen)
 		frame[body+4] = byte(len(s.sources))
+		if len(s.sources) == 0 {
+			s.opened = time.Now()
+		}
 		s.sources = append(s.sources, frame[header:])
 		s.bytes += len(p)
-		if len(s.sources) >= fecMaxSources {
+		if n := len(s.sources); n >= fecLargest || n >= fecMaxSources && time.Since(s.opened) >= fecFill {
 			job = s.closeLocked()
 		} else if !s.closed {
 			s.timer.Reset(fecQuiet)
@@ -526,7 +539,7 @@ func (s *fecSender) closeLocked() fecJob {
 	if k == 0 {
 		return fecJob{}
 	}
-	target := fecSure
+	target := fecAim
 	if s.bytes <= fecSmall {
 		target = fecCertain
 	}

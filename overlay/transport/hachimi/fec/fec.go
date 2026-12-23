@@ -275,22 +275,25 @@ func (d *Decoder) solve() (map[int][]byte, error) {
 	return rebuilt, nil
 }
 
-// MaxRepairs caps the repairs of one generation.
+// MaxRepairs caps the repairs of a generation of at most as many sources; a
+// larger one gets at most as many repairs as it has sources.
 const MaxRepairs = 64
 
 // RepairsFor returns the fewest repairs r for which a generation of k sources
 // sent with r repairs over a path losing each datagram independently with
 // probability loss is whole with probability at least target: at most r of
-// the k+r datagrams lost. Capped at MaxRepairs.
+// the k+r datagrams lost. Capped at
+// MaxRepairs, or k when that is more.
 func RepairsFor(k int, loss, target float64) int {
 	if k <= 0 || loss <= 0 {
 		return 0
 	}
+	most := max(MaxRepairs, k)
 	loss = min(loss, 0.8)
 	if math.Pow(1-loss, float64(k)) >= target {
 		return 0
 	}
-	for r := 1; r <= MaxRepairs; r++ {
+	for r := 1; r <= most; r++ {
 		n := k + r
 		// P(X <= r) for X ~ Binomial(n, loss), summed term by term.
 		term := math.Pow(1-loss, float64(n)) // P(X = 0)
@@ -303,5 +306,5 @@ func RepairsFor(k int, loss, target float64) int {
 			return r
 		}
 	}
-	return MaxRepairs
+	return most
 }
