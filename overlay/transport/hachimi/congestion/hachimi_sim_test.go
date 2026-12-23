@@ -30,6 +30,13 @@ type simPath struct {
 	ackEvery    time.Duration
 	jitter      time.Duration // extra delay, a new value up to this every simJitterEvery
 
+	// The path becomes longer by shift at shiftAt; with shiftEvery it goes
+	// back and forth from then on.
+	shift, shiftAt, shiftEvery time.Duration
+	// The bottleneck turns to laterRate at laterAt; 0 = never.
+	laterRate float64
+	laterAt   time.Duration
+
 	// Bulk until bulkUntil, then burstBytes every burstEvery; 0 = bulk only.
 	bulkUntil  time.Duration
 	burstEvery time.Duration
@@ -229,6 +236,9 @@ func (s *simulator) trySend(index int) {
 func (s *simulator) forward(flow int, pn congestion.PacketNumber) {
 	counted := s.now >= s.warmup
 	late := s.now >= s.lateFrom
+	if s.path.laterRate > 0 && s.now >= s.path.laterAt {
+		s.path.rate = s.path.laterRate
+	}
 	if counted {
 		s.sent++
 	}
@@ -276,7 +286,12 @@ func (s *simulator) extraDelay() time.Duration {
 		s.jitterNow = time.Duration(s.jitterRandom.Float64() * float64(s.path.jitter))
 		s.jitterUntil = s.now + simJitterEvery
 	}
-	return s.jitterNow
+	extra := s.jitterNow
+	if since := s.now - s.path.shiftAt; s.path.shift > 0 && since >= 0 &&
+		(s.path.shiftEvery == 0 || since/s.path.shiftEvery%2 == 0) {
+		extra += s.path.shift
+	}
+	return extra
 }
 
 // resend puts lost data back in front of a sender of short responses.
@@ -618,6 +633,107 @@ func TestHachimiSimSlowdown(t *testing.T) {
 	}
 }
 
+// brakeVariant is hachimi with the brake as given; the last sender it made is
+// in *last.
+func brakeVariant(limiter func() *RateLimiter, brake, check bool, last **bbrSender) func() congestion.CongestionControlEx {
+	return func() congestion.CongestionControlEx {
+		options := Options{}
+		if limiter != nil {
+			options.Limiter = limiter()
+		}
+		b := NewSender(simPacketSize, options).(*bbrSender)
+		b.h.p.brake, b.h.p.brakeCheck = brake, check
+		*last = b
+		return b
+	}
+}
+
+// The path becomes longer while the sender stays under its cap, so no queue is
+// its own: the brake must leave it the rate it has without a brake.
+func TestHachimiSimLongerPath(t *testing.T) {
+	capped := func() *RateLimiter { return NewRateLimiter(uint64(mbps(50))) }
+	base := simPath{rate: mbps(100), buffer: mbps(100) * 0.05, oneWay: 49 * time.Millisecond, loss: 0.03, shift: 17 * time.Millisecond, shiftAt: 5 * time.Second}
+	swinging := base
+	swinging.shiftEvery = 3 * time.Second
+	narrow := base // no cap: the bottleneck is the path's, as for an upload
+	narrow.rate, narrow.buffer = mbps(45), mbps(45)*0.05
+	for _, c := range []struct {
+		name  string
+		path  simPath
+		cap   func() *RateLimiter
+		least float64 // of the goodput without a brake
+	}{
+		{"stays longer", base, capped, 0.97},
+		{"back and forth", swinging, capped, 0.95},
+		{"no cap", narrow, nil, 0.95},
+	} {
+		var last *bbrSender
+		run := func(name string, brake, check bool) simResult {
+			r := runSim(c.path, 60*time.Second, []func() congestion.CongestionControlEx{brakeVariant(c.cap, brake, check, &last)})
+			logSim(t, c.name+", "+name, r, min(c.path.rate, mbps(50)))
+			t.Logf("  brakes %d, longer paths %d", last.h.brakes, last.h.longerPaths)
+			return r
+		}
+		free := run("no brake", false, false)
+		run("old brake", true, false)
+		r := run("hachimi", true, true)
+		if r.goodput < c.least*free.goodput {
+			t.Errorf("%s: %.1f%% of the goodput without a brake, want at least %.0f%%", c.name, r.goodput/free.goodput*100, c.least*100)
+		}
+	}
+}
+
+// Where the queue is the sender's own, the check must not cost anything: no
+// more delay and no less goodput than the brake without it.
+func TestHachimiSimOwnQueue(t *testing.T) {
+	aggregated := simPath{rate: mbps(40), buffer: mbps(40) * 1, oneWay: 49 * time.Millisecond, ackEvery: 20 * time.Millisecond}
+	short := aggregated
+	short.oneWay = 10 * time.Millisecond
+	longer := aggregated
+	longer.shift, longer.shiftAt = 17*time.Millisecond, 5*time.Second
+	swinging := longer
+	swinging.shiftEvery = 3 * time.Second
+	slower := aggregated
+	slower.laterRate, slower.laterAt = mbps(20), 10*time.Second
+	slightly := aggregated
+	slightly.laterRate, slightly.laterAt = mbps(34), 10*time.Second
+	jitter := simPath{rate: mbps(40), buffer: mbps(40) * 0.2, oneWay: 47 * time.Millisecond, loss: 0.01, jitter: 45 * time.Millisecond}
+	for _, c := range []struct {
+		name  string
+		path  simPath
+		flows int
+	}{
+		{"deep buffer", aggregated, 1},
+		{"short path", short, 1},
+		{"path grows longer", longer, 1},
+		{"path back and forth", swinging, 1},
+		{"rate halves", slower, 1},
+		{"rate falls by 15 %", slightly, 1},
+		{"jitter", jitter, 1},
+		{"four flows", aggregated, 4},
+	} {
+		run := func(name string, check bool) simResult {
+			var last *bbrSender
+			var flows []func() congestion.CongestionControlEx
+			for range c.flows {
+				flows = append(flows, brakeVariant(nil, true, check, &last))
+			}
+			r := runSim(c.path, 60*time.Second, flows)
+			logSim(t, c.name+", "+name, r, c.path.rate)
+			t.Logf("  last flow: brakes %d, longer paths %d", last.h.brakes, last.h.longerPaths)
+			return r
+		}
+		old := run("old brake", false)
+		r := run("hachimi", true)
+		if r.queueP90 > old.queueP90+5*time.Millisecond || r.queueP50 > old.queueP50+5*time.Millisecond {
+			t.Errorf("%s: queue p50 %v p90 %v, %v and %v without the check", c.name, r.queueP50, r.queueP90, old.queueP50, old.queueP90)
+		}
+		if r.goodput < 0.98*old.goodput {
+			t.Errorf("%s: %.1f%% of the goodput without the check", c.name, r.goodput/old.goodput*100)
+		}
+	}
+}
+
 // Two connections share one max_rate of 10 Mbit/s on a 100 Mbit/s path.
 func TestHachimiSimMaxRate(t *testing.T) {
 	path := simPath{rate: mbps(100), buffer: mbps(100) * 0.1, oneWay: 20 * time.Millisecond}
@@ -799,6 +915,57 @@ func TestBrakeIsBounded(t *testing.T) {
 		b.brakeUT(simEpoch, Bandwidth(c.delivered*float64(estimate)))
 		if got := float64(b.bandwidthEstimate()) / float64(estimate); math.Abs(got-c.want) > 0.001 {
 			t.Errorf("a round that delivered %.2f of the estimate left %.3f, want %.2f", c.delivered, got, c.want)
+		}
+	}
+}
+
+// The verdict of a check, round by round.
+func TestBrakeCheck(t *testing.T) {
+	ms := time.Millisecond
+	estimate := Bandwidth(mbps(40)) * BytesPerSecond
+	start := func(roundRtt time.Duration, delivered float64) (*bbrSender, bool) {
+		b := NewSender(simPacketSize, Options{}).(*bbrSender)
+		b.mode, b.minRtt, b.minRttTimestamp = bbrModeProbeBw, 98*ms, simEpoch
+		b.maxBandwidth.Reset(estimate, 0)
+		b.h.roundMinRtt = roundRtt
+		return b, b.startCheckUT(simEpoch, Bandwidth(delivered*float64(estimate)))
+	}
+	if _, ok := start(130*ms, 0.95); ok {
+		t.Error("past queue_target the brake must act without a check")
+	}
+	if _, ok := start(115*ms, 0.75); ok {
+		t.Error("a round at 0.75 cannot drain when only 0.75 is delivered")
+	}
+	for _, c := range []struct {
+		name  string
+		after time.Duration
+		ours  bool
+	}{
+		{"the RTT stays", 114 * ms, false},
+		{"the RTT falls", 100 * ms, true},
+	} {
+		b, ok := start(115*ms, 0.95)
+		if !ok {
+			t.Fatal("no check")
+		}
+		if b.bandwidthEstimate() != estimate || b.pacingGain >= 1 {
+			t.Fatal("a check drains and leaves the estimate alone")
+		}
+		b.advanceCheckUT(simEpoch)
+		b.h.roundMinRtt = c.after
+		b.advanceCheckUT(simEpoch)
+		if lowered := b.bandwidthEstimate() < estimate; lowered != c.ours {
+			t.Errorf("%s: estimate lowered %v, want %v", c.name, lowered, c.ours)
+		}
+		want := b.h.p.brakeThreshold(98 * ms)
+		if !c.ours {
+			want = b.h.p.brakeThreshold(114 * ms) // still under 98 + 30
+		}
+		if got := b.brakeLimitUT(simEpoch.Add(time.Second)); got != want {
+			t.Errorf("%s: the brake acts above %v, want %v", c.name, got, want)
+		}
+		if got := b.brakeLimitUT(simEpoch.Add(minRttExpiry)); got != 108*ms {
+			t.Errorf("%s: after min_rtt expired the brake acts above %v, want 108ms", c.name, got)
 		}
 	}
 }

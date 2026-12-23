@@ -25,6 +25,8 @@ type State struct {
 	SentPackets  uint64
 	AckedPackets uint64
 	LostPackets  uint64
+	Brakes       uint64 // times the delay brake lowered the estimate
+	LongerPaths  uint64 // times it found the path longer instead
 }
 
 const statePublishEvery = 100 * time.Millisecond
@@ -33,9 +35,9 @@ var modeNames = [...]string{bbrModeStartup: "startup", bbrModeDrain: "drain", bb
 
 func (s State) String() string {
 	mbps := func(b Bandwidth) float64 { return float64(b) / 1e6 }
-	return fmt.Sprintf("%s bw %.1f pacing %.1f ceiling %.1f Mbit/s, min_rtt %v, cwnd %d KiB, in flight %d KiB, backoff %d, packets sent %d acked %d lost %d, %v ago",
+	return fmt.Sprintf("%s bw %.1f pacing %.1f ceiling %.1f Mbit/s, min_rtt %v, cwnd %d KiB, in flight %d KiB, backoff %d, packets sent %d acked %d lost %d, brakes %d longer paths %d, %v ago",
 		s.Mode, mbps(s.Bandwidth), mbps(s.PacingRate), mbps(s.Ceiling), s.MinRTT.Round(time.Millisecond),
-		s.Window/1024, s.InFlight/1024, s.Backoff, s.SentPackets, s.AckedPackets, s.LostPackets,
+		s.Window/1024, s.InFlight/1024, s.Backoff, s.SentPackets, s.AckedPackets, s.LostPackets, s.Brakes, s.LongerPaths,
 		time.Since(s.At).Round(time.Millisecond))
 }
 
@@ -75,5 +77,7 @@ func (b *bbrSender) publishStateUT(now monotime.Time) {
 		SentPackets:  b.h.sentPackets,
 		AckedPackets: b.h.ackedPackets,
 		LostPackets:  b.h.lostPackets,
+		Brakes:       b.h.brakes,
+		LongerPaths:  b.h.longerPaths,
 	})
 }

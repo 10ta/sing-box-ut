@@ -12,6 +12,11 @@ package congestion
 //     to the rate the round delivered, by at most 15 % at a time, the queue
 //     is drained, and probing backs off. RTT also varies without a queue of
 //     ours, so one brake must stay cheap.
+//     The path itself can also become longer and stay so. An RTT within
+//     queue_target of min_rtt is therefore checked first: one round is paced
+//     at 0.75, and only if the RTT falls with it is the queue ours and the
+//     estimate lowered. Otherwise the brake counts from the longer RTT until
+//     min_rtt expires, still never above min_rtt + queue_target.
 //  3. Loss compensation: pacing = gain × bw / (1 − p), with p the loss rate
 //     of packets sent in the drain phase (0.75 × bw, below capacity, so their
 //     loss is the path's, not ours). p is capped at 0.25: then even the drain
@@ -86,6 +91,7 @@ type params struct {
 	kneeMinExtraLoss float64
 	kneeMaxBackoff   int
 	brake            bool
+	brakeCheck       bool // tell a longer path from a queue first; tests turn it off
 	lossCompensation bool
 	knee             bool
 }
@@ -109,6 +115,7 @@ func (o Options) params() params {
 		kneeMinExtraLoss: pick(t.KneeMinExtraLoss, defaultKneeMinExtraLoss),
 		kneeMaxBackoff:   pick(t.KneeMaxBackoff, defaultKneeMaxBackoff),
 		brake:            !t.DisableBrake,
+		brakeCheck:       true,
 		lossCompensation: !t.DisableLossCompensation,
 		knee:             !t.DisableKnee,
 	}
@@ -165,6 +172,8 @@ const (
 	defaultBrakeMaxBackoff  = 4
 	brakeRounds             = 2    // rounds in a row above the threshold
 	brakeMinShare           = 0.85 // of the estimate, left by one brake
+	brakeCheckRounds        = 2    // the draining round, and the one its RTT samples arrive in
+	brakeCheckMinFall       = 0.05 // of the RTT: less than this cannot be told from noise
 	defaultKneeMaxBackoff   = 64
 	defaultKneeMinExtraLoss = 0.05
 	defaultLossMaxRate      = 0.25
@@ -250,6 +259,19 @@ type hachimiState struct {
 	roundStartAcked congestion.ByteCount
 	roundAppLimited bool
 	queuedRounds    int // eligible rounds in a row above the threshold
+
+	// A check of whether the queue is ours (checkRounds > 0): the smallest
+	// RTT and the delivery rate of the round that started it, and the fall of
+	// the RTT to expect if it is.
+	checkRounds int
+	checkRtt    time.Duration
+	checkRate   Bandwidth
+	checkFall   time.Duration
+	// The path's RTT as the last check found it, held for minRttExpiry.
+	pathRtt      time.Duration
+	pathRttUntil monotime.Time
+	brakes       uint64
+	longerPaths  uint64
 
 	// The sender filled the pipe and has not stayed far below its window for
 	// a min_rtt since (lowSince: when it fell there), see pipeUnfilledUT.
@@ -467,12 +489,17 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	eligible := h.p.brake && cruise && h.prevRoundCruise && !h.roundStart.IsZero() && !h.roundAppLimited &&
 		b.minRtt > 0 && delivered >= 4*b.maxDatagramSize && elapsed > 0
 	h.prevRoundCruise = cruise
-	if eligible && h.roundMinRtt > h.p.brakeThreshold(b.minRtt) {
+	switch {
+	case h.checkRounds > 0:
+		b.advanceCheckUT(now)
+	case eligible && h.roundMinRtt > b.brakeLimitUT(now):
 		h.queuedRounds++
 		if rate := BandwidthFromDelta(delivered, elapsed); h.queuedRounds >= brakeRounds && rate < b.bandwidthEstimate() {
-			b.brakeUT(now, rate)
+			if !b.startCheckUT(now, rate) {
+				b.brakeUT(now, rate)
+			}
 		}
-	} else {
+	default:
 		h.queuedRounds = 0
 	}
 	h.roundMinGain = b.pacingGain
@@ -483,13 +510,79 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	h.roundAppLimited = false
 }
 
-// brakeUT lowers the estimate to what a round delivered, below it.
+// brakeLimitUT is the RTT above which the brake acts now: from min_rtt, or
+// from the longer RTT a check found, but at most queue_target over min_rtt.
+func (b *bbrSender) brakeLimitUT(now monotime.Time) time.Duration {
+	limit := b.h.p.brakeThreshold(b.minRtt)
+	if b.h.pathRtt > b.minRtt && now.Before(b.h.pathRttUntil) {
+		limit = max(limit, min(b.h.p.brakeThreshold(b.h.pathRtt), b.minRtt+b.h.p.queueTarget))
+	}
+	return limit
+}
+
+// startCheckUT drains one round without touching the estimate, to see whether
+// the RTT falls. It refuses when the answer would not matter (the RTT is past
+// queue_target) or would not show: a queue of ours shrinks in a round at
+// 0.75 × estimate by the share of what is delivered that then stays unsent.
+func (b *bbrSender) startCheckUT(now monotime.Time, delivered Bandwidth) bool {
+	h := &b.h
+	if !h.p.brakeCheck || delivered == 0 || h.roundMinRtt > b.minRtt+h.p.queueTarget {
+		return false
+	}
+	share := 1 - pacingGain[1]*float64(b.bandwidthEstimate())/float64(delivered)
+	if share < brakeCheckMinFall {
+		return false
+	}
+	h.checkRounds = brakeCheckRounds
+	h.checkRtt = h.roundMinRtt
+	h.checkRate = delivered
+	h.checkFall = min(h.roundMinRtt-b.minRtt, time.Duration(share*float64(h.roundMinRtt)))
+	h.queuedRounds = 0
+	b.drainUT(now)
+	return true
+}
+
+func (b *bbrSender) advanceCheckUT(now monotime.Time) {
+	h := &b.h
+	h.checkRounds--
+	if b.mode != bbrModeProbeBw || h.roundMinRtt == 0 {
+		h.checkRounds = 0 // PROBE_RTT measures the path itself
+		return
+	}
+	if h.checkRounds > 0 {
+		return
+	}
+	if h.checkRtt-h.roundMinRtt < h.checkFall/2 {
+		h.longerPaths++
+		h.pathRtt = h.roundMinRtt
+		h.pathRttUntil = now.Add(minRttExpiry)
+		return
+	}
+	h.pathRtt = 0
+	b.lowerEstimateUT(h.checkRate)
+	if h.roundMinRtt > b.brakeLimitUT(now) {
+		b.drainUT(now)
+	}
+}
+
+// brakeUT lowers the estimate and drains the queue.
 func (b *bbrSender) brakeUT(now monotime.Time, delivered Bandwidth) {
-	least := Bandwidth(brakeMinShare * float64(b.bandwidthEstimate()))
-	b.maxBandwidth.Reset(max(delivered, least), b.roundTripCount)
+	b.lowerEstimateUT(delivered)
+	b.drainUT(now)
+}
+
+// lowerEstimateUT lowers the estimate to what a round delivered, below it.
+func (b *bbrSender) lowerEstimateUT(delivered Bandwidth) {
+	estimate := b.bandwidthEstimate()
+	least := Bandwidth(brakeMinShare * float64(estimate))
+	b.maxBandwidth.Reset(min(max(delivered, least), estimate), b.roundTripCount)
+	b.h.brakes++
 	b.h.queuedRounds = 0
 	b.h.increaseBackoff(b.h.p.brakeMaxBackoff)
-	// Drain the queue now: the 0.75 phase, then cruise.
+}
+
+// drainUT starts the 0.75 phase, which cruise follows.
+func (b *bbrSender) drainUT(now monotime.Time) {
 	b.cycleCurrentOffset = 1
 	b.lastCycleStart = now
 	b.pacingGain = pacingGain[1]
