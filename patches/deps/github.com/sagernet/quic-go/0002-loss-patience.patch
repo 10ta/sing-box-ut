@@ -1,0 +1,65 @@
+diff --git a/internal/ackhandler/sent_packet_handler.go b/internal/ackhandler/sent_packet_handler.go
+index f1ffe30..db022fd 100644
+--- a/internal/ackhandler/sent_packet_handler.go
++++ b/internal/ackhandler/sent_packet_handler.go
+@@ -229,6 +229,21 @@ func (cc *injectedCongestionControl) reports(pn protocol.PacketNumber, p *packet
+ 	return cc != nil && pn >= cc.firstPacketNumber && !p.isPathProbePacket
+ }
+ 
++// ut: lossPatience is what an injected controller asks for on behalf of an FEC
++// layer below QUIC, which may still rebuild a packet of at least size bytes:
++// how long after it was sent such a packet counts as lost, in eighths of an
++// RTT on top of one. 0 asks for nothing.
++func (cc *injectedCongestionControl) lossPatience() (eighths uint8, size protocol.ByteCount) {
++	if cc == nil {
++		return 0, 0
++	}
++	if p, ok := cc.CongestionControl.(interface{ LossPatience() (uint8, int) }); ok {
++		eighths, minSize := p.LossPatience()
++		return eighths, protocol.ByteCount(minSize)
++	}
++	return 0, 0
++}
++
+ // notifyLeastUnacked ends a congestion event the way quiche does, with
+ // sampler_.RemoveObsoletePackets(unacked_packets_->GetLeastUnacked()), which is the
+ // number after the largest sent packet once nothing is outstanding.
+@@ -1034,6 +1049,15 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 	// Packets sent before this time are deemed lost.
+ 	lostSendTime := now.Add(-lossDelay)
+ 
++	// ut: see lossPatience
++	patientDelay, patientSize := lossDelay, protocol.ByteCount(0)
++	if space == protocol.PacketNumberSpaceAppData {
++		var eighths uint8
++		if eighths, patientSize = cc.lossPatience(); eighths > timeThresholdEighths {
++			patientDelay = max(h.rttStats.LatestRTT(), h.rttStats.SmoothedRTT()) * time.Duration(8+int(eighths)) / 8
++		}
++	}
++
+ 	priorInFlight := h.bytesInFlight
+ 	for pn, p := range h.hist.Packets() {
+ 		if pn > pnSpace.largestAcked {
+@@ -1056,6 +1080,11 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 				distance -= countPacketNumbers(h.handshakePNs.Handshake, pn, pnSpace.largestAcked)
+ 			}
+ 		}
++		// ut: see lossPatience
++		lossDelay, lostSendTime, usePacketThreshold := lossDelay, lostSendTime, usePacketThreshold
++		if patientDelay > lossDelay && p.Length >= patientSize && !p.isPathProbePacket {
++			lossDelay, lostSendTime, usePacketThreshold = patientDelay, now.Add(-patientDelay), false
++		}
+ 		var packetLost bool
+ 		if !p.SendTime.After(lostSendTime) {
+ 			packetLost = true
+@@ -1099,6 +1128,10 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 			}
+ 			pnSpace.lossTime = lossTime
+ 		}
++		// ut: a later packet may be due before an earlier one that is waited for
++		if t := p.SendTime.Add(lossDelay); !packetLost && t.Before(pnSpace.lossTime) {
++			pnSpace.lossTime = t
++		}
+ 		if packetLost {
+ 			if p.Outstanding() && space == protocol.PacketNumberSpaceAppData {
+ 				h.lostPackets.Add(pn, p.SendTime, p.Length)

@@ -87,7 +87,7 @@ func testFECTraceUDP(t *testing.T, inbound, outbound bool) {
 		if side.enabled {
 			up.source = 200 + meowOverhead + fecPrefix + fecSourceBody + fecReportSize
 			down.plain = 40 + meowOverhead + fecPrefix
-			down.tally = uint64(meowOverhead + fecPrefix + len(new(fecTally).append(nil)))
+			down.tally = uint64(meowOverhead + fecPrefix + len(new(fecTally).append(nil)) + 4) // features
 			// The client sends a tally on receiving the plain response. The
 			// server hasn't read it yet, so only the client counts it here.
 			if side.name == "outbound" {

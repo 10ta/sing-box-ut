@@ -12,7 +12,10 @@ package hachimi
 //	source (0x01): generation u32 | index u8 | QUIC packet
 //	repair (0x02): generation u32 | k u8 | seed u16 | coded symbol
 //	plain  (0x03): QUIC packet, in no generation
-//	tally  (0x04): the receiver's counters (fecTally), for the peer's trace
+//	tally  (0x04): the receiver's counters (fecTally), for the peer's trace |
+//	               features u32 (fecAnswers)
+//	short  (0x05): highest sequence seen u16 | generations it cannot complete:
+//	               generation u32, sources u8, repairs u8 (fec_deficit_ut.go)
 //
 // Type bit 0x80 says a report follows the sequence: the loss the sender of
 // the frame measures on what it receives (share u16 of 65535, packets u16).
@@ -33,8 +36,9 @@ package hachimi
 //     measurement, as the loss of one generation strays from the average.
 //     tsubasa supplies a full stripe only to an even chance, because it
 //     repairs a shortfall itself and its rate control ignores random loss;
-//     here a generation that falls short waits a round trip for QUIC to
-//     retransmit, and 1 MB is some 13 generations, each of which can stall it.
+//     here a generation that falls short waits a round trip, and 1 MB is
+//     some 13 generations, each of which can stall it. Bulk data gets less
+//     ahead when the peer reports shortfalls (fec_deficit_ut.go).
 //   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
 //     frames are encrypted, so size is the only sign of an acknowledgment-
 //     only packet: acknowledgments repeat and are not worth repairs.
@@ -77,6 +81,7 @@ const (
 	fecRepairFrame = 0x02
 	fecPlainFrame  = 0x03
 	fecTallyFrame  = 0x04
+	fecShortFrame  = 0x05
 	fecReportFlag  = 0x80
 
 	fecPrefix     = 1 + 2 // type, sequence
@@ -331,13 +336,14 @@ type fecMemory struct{ down, up atomic.Uint32 }
 type FECStats struct {
 	trace bool // immutable for the lifetime of this path
 
-	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations atomic.Uint64
+	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations, ToppedUp atomic.Uint64
 
 	tx, rx      fecBytes
 	writeErrors atomic.Uint64
 
 	measured  atomic.Uint32 // packed loss of what this end receives
 	told      atomic.Uint32 // packed loss of what it sends, as the peer reported
+	answers   atomic.Bool   // the peer reports short generations, and tops up
 	reportDue atomic.Bool
 
 	received atomic.Pointer[fecTally] // of what this end receives
@@ -358,6 +364,9 @@ func (s *FECStats) String() string {
 	}
 	if t := s.received.Load(); t != nil {
 		line += "; here " + t.String()
+	}
+	if n := s.ToppedUp.Load(); n > 0 {
+		line += "; topped up " + u(n)
 	}
 	return line
 }
@@ -382,13 +391,21 @@ type fecSender struct {
 	jobs   []fecJob // for the coding goroutine, which runs while coding is set
 	coding bool
 	unsent int // repairs of closed generations that have no number yet
+
+	// For top-ups, see fec_deficit_ut.go.
+	kept       []*fecKept // the latest generations, without gaps
+	run        int        // bytes sent without a pause
+	lastSource time.Time
+	tail       bool // the timer is to call tailLocked
 }
 
 // fecJob is a closed generation whose repairs are still to be made.
 type fecJob struct {
 	gen     uint32
 	sources [][]byte
+	seed    int // of the first repair
 	repairs int
+	kept    *fecKept // nil if it is not kept
 }
 
 // fecEncode is what new senders code with; a test replaces it to be as slow as
@@ -432,6 +449,7 @@ func (s *fecSender) send(p []byte) error {
 		frame[body+4] = byte(len(s.sources))
 		s.sources = append(s.sources, frame[header:])
 		s.bytes += len(p)
+		s.sourceLocked(time.Now(), len(p))
 		if len(s.sources) >= fecMaxSources {
 			job = s.closeLocked()
 		} else if !s.closed {
@@ -452,6 +470,7 @@ func (s *fecSender) send(p []byte) error {
 // sendTally tells the peer this end's counters.
 func (s *fecSender) sendTally(t *fecTally) {
 	frame := t.append(append(make([]byte, 0, 64), fecTallyFrame, 0, 0))
+	frame = binary.BigEndian.AppendUint32(frame, fecFeatures)
 	s.mu.Lock()
 	binary.BigEndian.PutUint16(frame[1:], s.seq)
 	s.seq++
@@ -461,7 +480,19 @@ func (s *fecSender) sendTally(t *fecTally) {
 
 func (s *fecSender) flush() {
 	s.mu.Lock()
-	job := s.closeLocked()
+	var job fecJob
+	switch {
+	case s.closed:
+	case s.tail && len(s.sources) == 0:
+		s.tail = false
+		s.tailLocked(time.Now())
+	default:
+		job = s.closeLocked()
+		if s.tailDueLocked(time.Now()) {
+			s.tail = true
+			s.timer.Reset(fecTailQuiet - fecQuiet)
+		}
+	}
 	s.mu.Unlock()
 	s.sendRepairs(job)
 }
@@ -471,7 +502,11 @@ func (s *fecSender) flush() {
 // generation's sources went out would count as lost.
 func (s *fecSender) sendRepairs(job fecJob) {
 	k := len(job.sources)
-	for seed := range job.repairs {
+	for i := range job.repairs {
+		seed := job.seed + i
+		if i == job.repairs-1 {
+			seed |= fecLastRepair
+		}
 		coded := s.encode(job.sources, fec.Coefficients(job.gen, uint16(seed), k))
 		frame := make([]byte, fecPrefix+fecRepairBody+len(coded))
 		frame[0] = fecRepairFrame
@@ -481,6 +516,10 @@ func (s *fecSender) sendRepairs(job fecJob) {
 		copy(frame[fecPrefix+fecRepairBody:], coded)
 		s.mu.Lock()
 		binary.BigEndian.PutUint16(frame[1:], s.seq)
+		if g := job.kept; g != nil {
+			g.last = s.seq
+			g.unsent--
+		}
 		s.seq++
 		s.unsent--
 		s.mu.Unlock()
@@ -530,7 +569,14 @@ func (s *fecSender) closeLocked() fecJob {
 	if s.bytes <= fecSmall {
 		target = fecCertain
 	}
-	job := fecJob{gen: s.gen, sources: s.sources, repairs: fec.RepairsFor(k, sizedLoss(s.loss()), target)}
+	loss, now := sizedLoss(s.loss()), time.Now()
+	ahead := s.aheadLocked(k, now)
+	if ahead {
+		loss, _ = unpackLoss(s.loss())
+		target = fecAhead
+	}
+	job := fecJob{gen: s.gen, sources: s.sources, repairs: fec.RepairsFor(k, loss, target)}
+	job.kept = s.keepLocked(job, now, ahead)
 	s.stats.Generations.Add(1)
 	s.gen++
 	s.sources = nil
@@ -540,12 +586,17 @@ func (s *fecSender) closeLocked() fecJob {
 	if !aside {
 		return job
 	}
+	s.asideLocked(job)
+	return fecJob{}
+}
+
+// asideLocked leaves a job to the coding goroutine.
+func (s *fecSender) asideLocked(job fecJob) {
 	s.jobs = append(s.jobs, job)
 	if !s.coding {
 		s.coding = true
 		go s.runJobs()
 	}
-	return fecJob{}
 }
 
 func (s *fecSender) close() {
@@ -565,12 +616,21 @@ type fecReceiver struct {
 	arrivals fecArrivals
 	tallied  time.Time // when the last tally was due
 	fresh    bool      // anything but a tally arrived since
-	gens     map[uint32]*fec.Decoder
+	gens     map[uint32]*fecGeneration
 	order    []uint32
+
+	// For top-ups, see fec_deficit_ut.go.
+	tallies   int       // sent so far
+	frames    uint64    // received so far
+	newest    uint32    // the latest generation seen
+	ended     bool      // a batch of repairs ended since the last report
+	scanned   time.Time // when shortReport last looked
+	asked     []fecHeld // of the peer's last report, for serve
+	askedHigh uint16
 }
 
 func newFECReceiver(stats *FECStats, memory *fecMemory) *fecReceiver {
-	r := &fecReceiver{stats: stats, memory: memory, gens: make(map[uint32]*fec.Decoder)}
+	r := &fecReceiver{stats: stats, memory: memory, gens: make(map[uint32]*fecGeneration)}
 	if memory != nil {
 		if v := memory.down.Load(); v != 0 {
 			share, _ := unpackLoss(v)
@@ -586,18 +646,24 @@ func newFECReceiver(stats *FECStats, memory *fecMemory) *fecReceiver {
 	return r
 }
 
-func (r *fecReceiver) decoder(gen uint32) *fec.Decoder {
+func (r *fecReceiver) decoder(gen uint32) *fecGeneration {
 	d, ok := r.gens[gen]
 	if ok {
+		d.last = r.frames
 		return d
 	}
-	if len(r.order) > 0 && gen+fecKeepGenerations < r.order[len(r.order)-1] {
+	keep := fecKeepGenerations
+	if r.deficits() {
+		keep = fecKeepDeficit
+	}
+	if len(r.order) > 0 && uint64(gen)+uint64(keep) < uint64(r.order[len(r.order)-1]) {
 		return nil // too old
 	}
-	d = fec.NewDecoder()
+	d = &fecGeneration{Decoder: fec.NewDecoder(), last: r.frames}
 	r.gens[gen] = d
 	r.order = append(r.order, gen)
-	if len(r.order) > fecKeepGenerations {
+	r.newest = max(r.newest, gen)
+	for len(r.order) > keep {
 		r.retire(r.gens[r.order[0]])
 		delete(r.gens, r.order[0])
 		r.order = r.order[1:]
@@ -606,7 +672,7 @@ func (r *fecReceiver) decoder(gen uint32) *fec.Decoder {
 }
 
 // retire counts what a generation still lacks when it is given up.
-func (r *fecReceiver) retire(d *fec.Decoder) {
+func (r *fecReceiver) retire(d *fecGeneration) {
 	n, closed := d.Missing()
 	if n <= 0 {
 		return
@@ -623,10 +689,15 @@ func (r *fecReceiver) retire(d *fec.Decoder) {
 // dueTally returns the counters when it is time to tell the peer. A tally
 // does not call for one back: idle ends would keep answering each other.
 func (r *fecReceiver) dueTally(now time.Time) *fecTally {
-	if !r.fresh || now.Sub(r.tallied) < fecTallyEvery {
+	every := fecTallyEvery
+	if r.tallies < fecGreets && !r.stats.answers.Load() {
+		every = fecGreetEvery
+	}
+	if !r.fresh || now.Sub(r.tallied) < every {
 		return nil
 	}
 	r.tallied, r.fresh = now, false
+	r.tallies++
 	t := r.arrivals.tally
 	t.rebuilt = uint32(r.stats.Rebuilt.Load())
 	r.stats.received.Store(&t)
@@ -641,13 +712,14 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 		return nil, nil
 	}
 	kind := frame[0] &^ fecReportFlag
-	if kind < fecSourceFrame || kind > fecTallyFrame {
+	if kind < fecSourceFrame || kind > fecShortFrame {
 		return nil, nil
 	}
 	if r.stats.trace {
 		r.stats.rx.add(frame[0], len(frame)+meowOverhead)
 	}
-	r.fresh = r.fresh || kind != fecTallyFrame
+	r.fresh = r.fresh || kind < fecTallyFrame
+	r.frames++
 	body := frame[fecPrefix:]
 	if frame[0]&fecReportFlag != 0 {
 		if len(body) < fecReportSize {
@@ -673,7 +745,13 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	case fecTallyFrame:
 		if t := new(fecTally); t.parse(body) {
 			r.stats.peer.Store(t)
+			if more := body[4*len(t.fields()):]; len(more) >= 4 && binary.BigEndian.Uint32(more)&fecAnswers != 0 {
+				r.stats.answers.Store(true)
+			}
 		}
+		return nil, nil
+	case fecShortFrame:
+		r.readShort(body)
 		return nil, nil
 	case fecPlainFrame:
 		if len(body) == 0 {
@@ -689,6 +767,7 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 		if d := r.decoder(binary.BigEndian.Uint32(body)); d != nil && !d.Done() {
 			got, _ := d.AddSource(int(body[4]), packet)
 			rebuilt = r.collect(got)
+			d.release()
 		}
 		return packet, rebuilt
 	default:
@@ -702,8 +781,13 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 		if d == nil || d.Done() || k == 0 {
 			return nil, nil
 		}
+		seed := binary.BigEndian.Uint16(body[5:])
 		coded := append([]byte(nil), body[fecRepairBody:]...)
-		got, _ := d.AddRepair(k, fec.Coefficients(gen, binary.BigEndian.Uint16(body[5:]), k), coded)
+		got, _ := d.AddRepair(k, fec.Coefficients(gen, seed, k), coded)
+		if seed&fecLastRepair != 0 {
+			d.ended, r.ended = true, true
+		}
+		d.release()
 		return nil, r.collect(got)
 	}
 }
@@ -772,9 +856,7 @@ func (c *fecClientConn) Read(b []byte) (int, error) {
 			continue
 		}
 		packet, rebuilt := c.recv.receive(plain)
-		if t := c.recv.dueTally(time.Now()); t != nil {
-			c.sender.sendTally(t)
-		}
+		c.recv.serve(c.sender, time.Now())
 		c.queue = append(c.queue, rebuilt...)
 		if packet != nil {
 			return copy(b, packet), nil
@@ -897,9 +979,7 @@ func (c *fecServerConn) ReadFrom(b []byte) (int, net.Addr, error) {
 		}
 		peer := c.peer(addr)
 		packet, rebuilt := peer.recv.receive(plain)
-		if t := peer.recv.dueTally(time.Now()); t != nil {
-			peer.sender.sendTally(t)
-		}
+		peer.recv.serve(peer.sender, time.Now())
 		for _, r := range rebuilt {
 			c.queue = append(c.queue, fecPending{r, addr})
 		}

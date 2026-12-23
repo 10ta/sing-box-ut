@@ -365,6 +365,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
 	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()), c.geckoPassword != "")
+	cc.LossPatience = fecLossPatience(rawConn)
 	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
 	conn := &clientQUICConnection{

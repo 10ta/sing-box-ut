@@ -152,6 +152,15 @@ func (d *Decoder) Missing() (n int, closed bool) {
 	return last + 1 - len(d.sources), false
 }
 
+// Held counts the sources and repairs a generation not yet complete holds.
+func (d *Decoder) Held() (sources, repairs int) { return len(d.sources), len(d.repairs) }
+
+// Release drops the packets of a complete generation, which stays Done.
+func (d *Decoder) Release() {
+	d.k = 0
+	d.sources, d.repairs = nil, nil
+}
+
 // AddSource records a received source and returns the sources it lets the
 // decoder rebuild with the repairs already held. The decoder keeps the slice.
 func (d *Decoder) AddSource(i int, b []byte) (map[int][]byte, error) {

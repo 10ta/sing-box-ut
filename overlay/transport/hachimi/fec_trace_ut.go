@@ -9,11 +9,16 @@ import (
 
 // UDP payload bytes, including Meow and piggybacked reports. Each socket
 // (server: each peer address) has its own totals. Never count rebuilt data
-// as a second arrival. Source, repair, plain and tally are wire types 1..4.
+// as a second arrival. Source, repair, plain and tally are wire types 1..4;
+// reports on short generations count as tallies.
 type fecBytes [fecTallyFrame + 1]atomic.Uint64
 
 func (b *fecBytes) add(tag byte, n int) {
-	if kind := tag &^ fecReportFlag; kind >= fecSourceFrame && kind <= fecTallyFrame {
+	kind := tag &^ fecReportFlag
+	if kind == fecShortFrame {
+		kind = fecTallyFrame
+	}
+	if kind >= fecSourceFrame && kind <= fecTallyFrame {
 		b[kind].Add(uint64(n))
 	}
 }

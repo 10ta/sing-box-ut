@@ -57,6 +57,12 @@ type Options struct {
 	// QueueTarget is the most queue the delay brake tolerates; 0 = 30 ms.
 	QueueTarget time.Duration
 	Tuning      Tuning
+
+	// LossPatience is how long QUIC waits for a packet of at least size
+	// bytes before it takes it for lost: a round trip and so many eighths of
+	// one. nil or 0 eighths leaves that to QUIC. An FEC layer below that is
+	// still going to rebuild the packet asks for it.
+	LossPatience func() (eighths uint8, size int)
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -146,6 +152,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	}
 	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
 	b.h.enabled = true
+	b.h.lossPatience = options.LossPatience
 	b.h.limiter = options.Limiter
 	if options.Limiter != nil {
 		b.h.share = &limiterShare{}
@@ -217,6 +224,7 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
+	lossPatience     func() (uint8, int)
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter
@@ -255,6 +263,14 @@ type hachimiState struct {
 	// a min_rtt since (lowSince: when it fell there), see pipeUnfilledUT.
 	pipeFilled bool
 	lowSince   monotime.Time
+}
+
+// LossPatience is read by quic-go's loss detection (patches/deps).
+func (b *bbrSender) LossPatience() (eighths uint8, size int) {
+	if b.h.lossPatience == nil {
+		return 0, 0
+	}
+	return b.h.lossPatience()
 }
 
 func (h *hachimiState) phaseSlot(pn congestion.PacketNumber) *sendPhase {

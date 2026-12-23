@@ -209,28 +209,32 @@ func TestMeowFECLoss(t *testing.T) {
 	}
 }
 
-// Downloads through a 50 Mbit/s port: what repairs leave to data on a path
-// that loses 17%, and what a short outage does on one that loses 4%, where
-// data alone nearly fills the port. "slow" loses 20.7% and codes repairs at the
-// pace of a 2 GHz arm64 server, as in the field when loss is at its worst.
-// Logs times; run with HACHIMI_METER=1 and without -race.
+// Downloads through a 50 Mbit/s port, with repairs coded at the pace of a 2 GHz
+// arm64 server, against a peer without top-ups ("old") and with them: on paths
+// that lose 20.7% and 17%, as in the evening, and 4% with short outages, as by
+// day, where data alone nearly fills the port. Logs times; run with
+// HACHIMI_METER=1 and without -race.
 func TestMeowFECPort(t *testing.T) {
 	if os.Getenv("HACHIMI_METER") != "1" {
 		t.Skip("set HACHIMI_METER=1 for the full-port measurement")
 	}
-	t.Run("lossy", func(t *testing.T) { testMeowFECPort(t, 0.17, 0, 1e6, 10e6, 1e6, 10e6) })
-	t.Run("outage", func(t *testing.T) { testMeowFECPort(t, 0.04, 30*time.Millisecond, 10e6, 1e6, 10e6, 1e6) })
-	t.Run("slow", func(t *testing.T) {
-		fecEncode = func(sources [][]byte, c []byte) []byte {
-			done := time.Now().Add(time.Duration(len(sources)) * 1900 * time.Nanosecond)
-			coded := fec.Encode(sources, c)
-			for time.Now().Before(done) {
-			}
-			return coded
+	fecEncode = func(sources [][]byte, c []byte) []byte {
+		done := time.Now().Add(time.Duration(len(sources)) * 1900 * time.Nanosecond)
+		coded := fec.Encode(sources, c)
+		for time.Now().Before(done) {
 		}
-		defer func() { fecEncode = fec.Encode }()
-		testMeowFECPort(t, 0.207, 0, 10e6, 1e6, 10e6, 1e6)
-	})
+		return coded
+	}
+	defer func() { fecEncode, fecFeatures = fec.Encode, fecAnswers }()
+	for _, v := range []struct {
+		name     string
+		features uint32
+	}{{"old", 0}, {"new", fecAnswers}} {
+		fecFeatures = v.features
+		t.Run(v.name+"/20.7%", func(t *testing.T) { testMeowFECPort(t, 0.207, 0, 10e6, 1e6, 10e6, 1e6) })
+		t.Run(v.name+"/17%", func(t *testing.T) { testMeowFECPort(t, 0.17, 0, 10e6, 10e6) })
+		t.Run(v.name+"/4%", func(t *testing.T) { testMeowFECPort(t, 0.04, 30*time.Millisecond, 10e6, 1e6) })
+	}
 }
 
 // outage: how long the path drops everything at the start of every eighth
@@ -306,9 +310,37 @@ func testMeowFECPort(t *testing.T, loss float64, outage time.Duration, sizes ...
 		link.mu.Lock()
 		over := 100 * float64(link.full-full) / float64(link.sent-sent)
 		link.mu.Unlock()
-		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, %d of %d waited, port dropped %.1f%%, repairs %.0f%% of sources, %v",
-			size, median, float64(size)*8/1e6/(median-delay).Seconds(), waited, rounds, over, share, times)
+		t.Logf("%s %gM: median %v worst %v, net %.1f Mbit/s, %d/%d waited, port dropped %.1f%%, repairs %.0f%%",
+			t.Name()[len("TestMeowFECPort/"):], float64(size)/1e6, median, sorted[rounds-1], float64(size)*8/1e6/(median-delay).Seconds(), waited, rounds, over, share)
 	}
+	// Small requests beside a download: what waiting for repairs costs them.
+	stop, bulk := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(bulk)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if _, err := fecDownload(ctx, client, 10e6); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	time.Sleep(500 * time.Millisecond)
+	var small []time.Duration
+	for range 100 {
+		elapsed, err := fecDownload(ctx, client, 2000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		small = append(small, elapsed.Round(time.Millisecond))
+	}
+	close(stop)
+	<-bulk
+	slices.Sort(small)
+	t.Logf("small beside 10M: median %v p90 %v p98 %v", small[50], small[90], small[98])
 	link.mu.Lock()
 	t.Logf("port sent %d, dropped %d at the port and %d on the path", link.sent, link.full, link.lost)
 	link.mu.Unlock()
