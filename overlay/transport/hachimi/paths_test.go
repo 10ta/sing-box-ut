@@ -320,6 +320,79 @@ func TestPathSelectionSwitches(t *testing.T) {
 	}
 }
 
+// With the default interval of 1 s, a fresh connection on a slow route must
+// not wait ten rounds for a better one, and must stay where it is when no
+// route is clearly better.
+func TestPathSelectionFresh(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct {
+		name   string
+		oneWay []time.Duration // handshake route, then the candidates
+		moves  bool
+	}{
+		{"slow handshake route", []time.Duration{115 * ms, 150 * ms, 45 * ms, 100 * ms}, true},
+		{"nothing clearly better", []time.Duration{50 * ms, 45 * ms, 47 * ms, 115 * ms}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			server := startService(t, ctx, fecMode)
+			relay := startRouteRelay(t, server, func(index int) time.Duration {
+				return c.oneWay[min(index, len(c.oneWay)-1)]
+			}, nil)
+			client, err := NewClient(ClientOptions{
+				Context:       ctx,
+				Dialer:        N.SystemDialer,
+				Logger:        newTestLogger(t),
+				ServerAddress: relay,
+				MeowPassword:  fecMode.meow,
+				MeowFEC:       true,
+				Password:      testPassword,
+				TLSConfig:     clientTLS(t, ctx),
+				PathSelection: PathSelectionOptions{Enabled: true},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.CloseWithError(io.EOF)
+			switched := make(chan time.Time, 16)
+			client.onPathSwitch = func() { switched <- time.Now() }
+			conn, err := client.DialConn(ctx, M.ParseSocksaddr("echo.test:80"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			start := time.Now()
+			echoOnce(t, conn, 1024)
+			if !c.moves {
+				select {
+				case <-switched:
+					t.Fatal("moved to a route that is not clearly better")
+				case <-time.After(5 * time.Second):
+				}
+				return
+			}
+			select {
+			case at := <-switched:
+				t.Logf("left the slow route after %v", at.Sub(start).Round(ms))
+				if at.Sub(start) > 3*time.Second {
+					t.Fatal("want at most 3 s")
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("no path switch")
+			}
+			echoOnce(t, conn, 1024)
+			if rtt := echoOnce(t, conn, 1024); rtt > 180*ms {
+				t.Fatalf("echo after the switch took %v, want the fast route (90 ms)", rtt)
+			}
+			time.Sleep(3 * time.Second)
+			if n := len(switched); n != 0 {
+				t.Fatalf("%d more switches on the best route", n)
+			}
+		})
+	}
+}
+
 func TestPathSelectionOptions(t *testing.T) {
 	options := PathSelectionOptions{Enabled: true}
 	if err := options.normalize(false); err != nil {
