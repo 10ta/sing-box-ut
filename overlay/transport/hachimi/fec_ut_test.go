@@ -31,6 +31,7 @@ type lossyConn struct {
 	rand   *rand.Rand
 	free   time.Time // when the port has sent all it holds
 	full   int       // dropped by the port
+	dark   time.Time // until when the path drops everything
 	sent   int
 	lost   int
 	queue  chan lossyDatagram
@@ -69,7 +70,7 @@ func (c *lossyConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	c.sent++
 	out := time.Now()
 	if c.rate > 0 {
-		const buffer = 40 * time.Millisecond
+		const buffer = 20 * time.Millisecond
 		if c.free.After(out) {
 			if c.free.Sub(out) > buffer {
 				c.full++
@@ -82,6 +83,7 @@ func (c *lossyConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		c.free = out
 	}
 	drop := c.rand.Float64() < c.loss
+	drop = drop || time.Now().Before(c.dark)
 	if drop {
 		c.lost++
 	}
@@ -207,19 +209,28 @@ func TestMeowFECLoss(t *testing.T) {
 	}
 }
 
-// Downloads through a 50 Mbit/s port and a path that loses 17%: what repairs
-// leave to data. Logs times; run with HACHIMI_METER=1 and without -race.
+// Downloads through a 50 Mbit/s port: what repairs leave to data on a path
+// that loses 17%, and what a short outage does on one that loses 4%, where
+// data alone nearly fills the port. Logs times; run with HACHIMI_METER=1 and
+// without -race.
 func TestMeowFECPort(t *testing.T) {
 	if os.Getenv("HACHIMI_METER") != "1" {
 		t.Skip("set HACHIMI_METER=1 for the full-port measurement")
 	}
+	t.Run("lossy", func(t *testing.T) { testMeowFECPort(t, 0.17, 0, 1e6, 10e6, 1e6, 10e6) })
+	t.Run("outage", func(t *testing.T) { testMeowFECPort(t, 0.04, 30*time.Millisecond, 10e6, 1e6, 10e6, 1e6) })
+}
+
+// outage: how long the path drops everything at the start of every eighth
+// download of 1 MB.
+func testMeowFECPort(t *testing.T, loss float64, outage time.Duration, sizes ...int) {
 	const delay = 100 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	mode := testObfsMode{name: "meow", meow: "meow-password", fec: true}
 	var link *lossyConn
 	server := startMeterService(t, ctx, mode, sizeHandler{}, func(conn net.PacketConn) net.PacketConn {
-		link = newLossyConn(conn, 0.17, delay, 1)
+		link = newLossyConn(conn, loss, delay, 1)
 		link.rate = 50e6 / 8
 		return link
 	}, "127.0.0.1:0", 50, false)
@@ -238,7 +249,7 @@ func TestMeowFECPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseWithError(io.EOF)
-	for _, size := range []int{1e6, 10e6, 1e6, 10e6} {
+	for _, size := range sizes {
 		var stats *FECStats
 		if conn := client.fecConn.Load(); conn != nil {
 			stats = &conn.stats
@@ -252,7 +263,15 @@ func TestMeowFECPort(t *testing.T) {
 		if size < 10e6 {
 			rounds = 24 // an extra round trip is rare: count more of them
 		}
-		for range rounds {
+		link.mu.Lock()
+		full, sent := link.full, link.sent
+		link.mu.Unlock()
+		for i := range rounds {
+			if size < 10e6 && i%8 == 2 {
+				link.mu.Lock()
+				link.dark = time.Now().Add(outage)
+				link.mu.Unlock()
+			}
 			elapsed, err := fecDownload(ctx, client, size)
 			if err != nil {
 				t.Fatalf("%d bytes: %v", size, err)
@@ -272,8 +291,11 @@ func TestMeowFECPort(t *testing.T) {
 				waited++
 			}
 		}
-		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, %d of %d waited, repairs %.0f%% of sources, %v",
-			size, median, float64(size)*8/1e6/(median-delay).Seconds(), waited, rounds, share, times)
+		link.mu.Lock()
+		over := 100 * float64(link.full-full) / float64(link.sent-sent)
+		link.mu.Unlock()
+		t.Logf("port %8d bytes: median %v, net %.1f Mbit/s, %d of %d waited, port dropped %.1f%%, repairs %.0f%% of sources, %v",
+			size, median, float64(size)*8/1e6/(median-delay).Seconds(), waited, rounds, over, share, times)
 	}
 	link.mu.Lock()
 	t.Logf("port sent %d, dropped %d at the port and %d on the path", link.sent, link.full, link.lost)
