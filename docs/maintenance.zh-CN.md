@@ -8,9 +8,11 @@
 
 1. 在 `main` 之上试更新的 sing-box tag。
 2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
-3. 最新的 release 缺 APK、Windows 客户端或 macOS 包时，补编缺的那个。发布构建不含 macOS：发布后马上单独运行这一步，把 macOS 包附上；GitHub 没有空闲的 macOS 机器时，每天重试。
+3. 最新的 release 缺 APK、Windows 客户端或 macOS 包时，补编缺的那个。发布构建不含 macOS：发布后马上单独运行这一步，把 macOS 包附上；GitHub 没有空闲的 macOS 机器时，每天重试。没编成的客户端也这样重试。
 
 试验的变化只有在单元测试、Linux 和 Windows 构建、Xray 互通测试全部通过后，才会成为 `main` 上的提交并发布。失败的不会动 `main` 和已发布的版本，会发一条 Telegram 消息，并开一个标签为 `auto-update` 的 issue，写明试了什么、哪些 job 失败、相关的日志行。sing-box 的更新失败不会挡住 sing-box-lx 的更新，反之亦然。
+
+发布不等 APK：它的构建时间约是其余部分的两倍，所以同时开编，编好后自动附到已发布的 release，并另发一条 Telegram 消息，通常晚几分钟。在那之前 `releases/latest/download/sing-box_android_arm64.apk` 返回 404；应用里的检查更新仍以带 APK 的最新 release 为准，不受影响。
 
 | Release | 对应的构建 |
 |---|---|

@@ -24,13 +24,20 @@
 #
 # Jobs: resolve, test, binaries (Linux .deb/.tar.gz, Windows .zip), interop
 # (against Xray), android (APK), windows-client-source + windows-client (SFW
-# installer), promote, release, report (a GitHub issue with the failure
-# details), notify (Telegram).
-# Core checks = test + binaries + interop. Android and the Windows client never
-# block a release; the daily update backfills them. A release build leaves macOS
-# out: GitHub often has no macOS runner free, gives the job up after 15 minutes
-# and fails the run (continue-on-error does not cover that). update.yml builds
-# the macOS packages right after the release, and daily while they are missing.
+# installer), macos, dashboard, promote, release, attach-android and
+# attach-macos, report (a GitHub issue with the failure details), notify and
+# notify-late (Telegram).
+# Core checks = test + binaries + interop. No client blocks a release; the
+# update workflow backfills what is missing.
+# Android takes twice as long as everything else, so the release does not wait
+# for it: it builds alongside, and attach-android adds the APK to the published
+# release. The app's update check passes over a release without an APK, so
+# phones are offered the previous one until then. A candidate's macOS packages
+# are attached the same way. A release build leaves macOS out: GitHub often has
+# no macOS runner free, gives the job up after 15 minutes and fails the run
+# (continue-on-error does not cover that). update.yml builds the macOS packages
+# right after the run, and daily while they are missing.
+# Artifacts named dist-* are what the release waits for, late-* what is attached.
 name: build
 
 on:
@@ -573,7 +580,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-android-arm64
+          name: late-android-arm64
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -811,7 +818,7 @@ jobs:
         run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-darwin-${{ matrix.arch }}
+          name: late-darwin-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -915,22 +922,23 @@ jobs:
 
   release:
     name: Publish release
-    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote]
-    # Android, the Windows client, macOS and the dashboard may fail without blocking the other artifacts.
+    needs: [resolve, test, binaries, interop, windows-client, dashboard, promote]
+    # The Windows client and the dashboard may fail without blocking the other
+    # artifacts. Android and macOS are not waited for: attach-android, attach-macos.
     if: >-
       always() && needs.resolve.outputs.publish == 'true' && (
         (needs.resolve.outputs.mode == 'release'
           && needs.test.result == 'success' && needs.binaries.result == 'success' && needs.interop.result == 'success')
         || (needs.resolve.outputs.mode == 'candidate' && needs.promote.outputs.promoted == 'true')
-        || (needs.resolve.outputs.mode == 'backfill'
-          && (needs.android.result == 'success' || needs.windows-client.result == 'success'
-            || needs.macos.outputs.amd64 == 'true' || needs.macos.outputs.arm64 == 'true'))
+        || (needs.resolve.outputs.mode == 'backfill' && needs.windows-client.result == 'success')
       )
     runs-on: ubuntu-latest
     permissions:
       contents: write
       issues: write
     steps:
+      # This workflow's own commit: a backfilled release can be older than the script.
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
@@ -946,25 +954,12 @@ jobs:
           LX_REF: ${{ needs.resolve.outputs.lx_ref }}
           SUBJECT: ${{ needs.resolve.outputs.subject }}
           BODY: ${{ needs.resolve.outputs.body }}
-          ANDROID: ${{ needs.android.result }}
-          WINDOWS_CLIENT: ${{ needs.windows-client.result }}
           DASHBOARD: ${{ needs.dashboard.result }}
         run: |
           set -euo pipefail
           ls -la dist
-          macos=
-          for arch in amd64 arm64; do
-            [ ! -f "dist/sing-box_darwin_$arch.tar.gz" ] || macos+=" $arch"
-          done
           if [ "$MODE" = backfill ]; then
-            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-            added=
-            [ "$ANDROID" != success ] || added+=$'\n'"- Android APK"
-            [ "$WINDOWS_CLIENT" != success ] || added+=$'\n'"- Windows client (SFW)"
-            [ -z "$macos" ] || added+=$'\n'"- macOS:$macos"
-            notes=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --notes "$notes"$'\n\n'"**Added later by the daily update:**$added"
+            scripts/attach-clients.sh attach "$TAG" dist/*
             exit 0
           fi
           {
@@ -973,24 +968,7 @@ jobs:
             echo "**Change:** $SUBJECT"
             if [ -n "$BODY" ]; then echo; echo '```text'; printf '%s\n' "$BODY"; echo '```'; fi
             echo
-            if [ "$ANDROID" = success ]; then
-              echo "Android APK: included."
-            else
-              echo "Android APK: not built in this run (usually the Android client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
-            fi
-            echo
-            if [ "$WINDOWS_CLIENT" = success ]; then
-              echo "Windows client (SFW, \`SFW_*.exe\`): upstream's native client (sing-box-for-windows), its core is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
-            else
-              echo "Windows client (SFW): not built in this run (usually the Windows client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
-            fi
-            echo
-            if [ -n "$macos" ]; then
-              echo "macOS (\`sing-box_darwin_*.tar.gz\`): included for$macos. Unpack, right-click \`安装.command\` → Open: a service that starts at boot and updates its config and itself. Runs on macOS 12 and later; the naive outbound needs macOS 13."
-            fi
-            if [ "$macos" != " amd64 arm64" ]; then
-              echo "macOS packages not included yet are built separately and attached here; when GitHub has no macOS runner free, the daily update tries again."
-            fi
+            ls dist | scripts/attach-clients.sh notes
             echo
             if [ "$DASHBOARD" = success ]; then
               echo "Dashboard (\`sing-box-dashboard.zip\`): included, and published to the \`dashboard-pages\` branch that \`services[].dashboard.download_url\` can point to."
@@ -1066,6 +1044,57 @@ jobs:
             gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "main builds again: released as $TAG from ${TARGET:0:7}."
           done
 
+  attach-android:
+    name: Attach the APK
+    needs: [resolve, android, release]
+    if: >-
+      always() && needs.android.result == 'success'
+      && (needs.release.result == 'success' || needs.resolve.outputs.mode == 'backfill')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One at a time: both attach jobs rewrite the release notes.
+    concurrency:
+      group: attach-${{ needs.resolve.outputs.release_tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: late-android-*
+          path: dist
+          merge-multiple: true
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: scripts/attach-clients.sh attach "$TAG" dist/*
+
+  attach-macos:
+    name: Attach the macOS packages
+    needs: [resolve, macos, release]
+    if: >-
+      always() && (needs.macos.outputs.amd64 == 'true' || needs.macos.outputs.arm64 == 'true')
+      && (needs.release.result == 'success' || needs.resolve.outputs.mode == 'backfill')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: attach-${{ needs.resolve.outputs.release_tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: late-darwin-*
+          path: dist
+          merge-multiple: true
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: scripts/attach-clients.sh attach "$TAG" dist/*
+
   report:
     name: Report the failure
     needs: [resolve, test, binaries, interop, promote]
@@ -1098,45 +1127,46 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: scripts/report-issue.sh
 
+  # The release, or why there is none: does not wait for the late packages.
   notify:
     name: Notify
-    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote, release, report]
-    # A backfill only reports when it attached something; everything else always reports.
-    if: >-
-      always() && (
-        needs.resolve.outputs.mode != 'backfill'
-        || ((needs.android.result == 'success' || needs.windows-client.result == 'success'
-            || needs.macos.outputs.amd64 == 'true' || needs.macos.outputs.arm64 == 'true')
-          && needs.release.result == 'success')
-      )
+    needs: [resolve, test, binaries, interop, windows-client, dashboard, promote, release, report]
+    if: always() && needs.resolve.outputs.mode != 'backfill' && needs.resolve.outputs.mode != 'test'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Telegram
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          MODE: ${{ needs.resolve.outputs.mode }}
-          PROMOTED: ${{ needs.promote.outputs.promoted }}
-          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
-          LX_REF: ${{ needs.resolve.outputs.lx_ref }}
-          SUBJECT: ${{ needs.resolve.outputs.subject }}
-          ISSUE_URL: ${{ needs.report.outputs.issue_url }}
           EVENT: ${{ github.event_name }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          R_TEST: ${{ needs.test.result }}
-          R_BINARIES: ${{ needs.binaries.result }}
-          R_INTEROP: ${{ needs.interop.result }}
-          R_ANDROID: ${{ needs.android.result }}
-          R_WINDOWS_CLIENT: ${{ needs.windows-client.result }}
-          R_MACOS: ${{ needs.macos.result }}
-          MACOS_WANTED: ${{ join(fromJSON(needs.resolve.outputs.macos || '[]'), ' ') }}
-          MACOS_BUILT: ${{ needs.macos.outputs.amd64 == 'true' && 'amd64' || '' }} ${{ needs.macos.outputs.arm64 == 'true' && 'arm64' || '' }}
-          R_DASHBOARD: ${{ needs.dashboard.result }}
-          R_PROMOTE: ${{ needs.promote.result }}
-          R_RELEASE: ${{ needs.release.result }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/notify-telegram.sh
+
+  # A test run as a whole; after a release, the packages attached to it or
+  # that failed; a backfill only when it attached something.
+  notify-late:
+    name: Notify (late packages)
+    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote, release, attach-android, attach-macos]
+    if: >-
+      always() && (
+        needs.resolve.outputs.mode == 'test'
+        || (needs.resolve.outputs.mode == 'backfill'
+          && (needs.release.result == 'success' || needs.attach-android.result == 'success' || needs.attach-macos.result == 'success'))
+        || (needs.resolve.outputs.mode != 'backfill' && needs.release.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Telegram
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          LATE: "1"
+          EVENT: ${{ github.event_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEEDS: ${{ toJSON(needs) }}
         run: scripts/notify-telegram.sh

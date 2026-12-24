@@ -11,7 +11,8 @@ on:
   # release mode): it cannot close a failed update's issue. Once that build
   # passes, retry the failed update now instead of at the next daily run
   # (only when a "自动更新失败：" issue is open; see the Gate step). Otherwise
-  # build what the new release lacks: always macOS, which build.yml leaves out.
+  # build what the new release lacks: always macOS, which build.yml leaves out,
+  # and a client whose build failed, which fails the run but not the release.
   workflow_run:
     workflows: [build]
     types: [completed]
@@ -34,7 +35,8 @@ env:
 jobs:
   plan:
     name: Plan
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # Not after a cancelled build: a newer push replaced it and comes here itself.
+    if: github.event_name != 'workflow_run' || contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}
@@ -55,8 +57,14 @@ jobs:
         if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
+          if [ "$CONCLUSION" != success ]; then
+            echo "open=0" >> "$GITHUB_OUTPUT"
+            echo "the build of main failed: only completing the newest release"
+            exit 0
+          fi
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update --state open --limit 100 \
             --json title --jq '[.[] | select(.title | startswith("自动更新失败："))] | length')
           echo "open=$open" >> "$GITHUB_OUTPUT"

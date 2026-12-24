@@ -8,9 +8,11 @@ Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.r
 
 1. Tries a newer sing-box tag on top of `main`.
 2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
-3. Builds the APK, the Windows client and the macOS packages the newest release lacks. A release build leaves macOS out; this step runs right after it to attach those packages, and again every day while GitHub has no macOS runner free.
+3. Builds the APK, the Windows client and the macOS packages the newest release lacks. A release build leaves macOS out; this step runs right after it to attach those packages, and again every day while GitHub has no macOS runner free. A client whose build failed is retried the same way.
 
 A tried change becomes a commit on `main` and a release only when the unit tests, the Linux and Windows builds and the Xray interop test pass. A failed one leaves `main` and the releases untouched, sends a Telegram message, and opens an issue labelled `auto-update` with what was tried, the failed jobs and their relevant log lines. A failed sing-box update does not hold back a sing-box-lx update, and the other way round.
+
+A release does not wait for the APK, whose build takes about twice as long as everything else: it builds alongside and is attached to the published release a few minutes later, with a second Telegram message. Until then `releases/latest/download/sing-box_android_arm64.apk` answers 404, while the app's update check stays on the newest release that has an APK.
 
 | Release | Built for |
 |---|---|
