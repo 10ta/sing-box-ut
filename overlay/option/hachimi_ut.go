@@ -43,6 +43,17 @@ type HachimiOutboundOptions struct {
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 	DisableChromeParrot    bool                           `json:"disable_chrome_parrot,omitempty"`
 	PathSelection          *HachimiPathSelection          `json:"path_selection,omitempty"`
+	Download               *HachimiDownloadOptions        `json:"download,omitempty"`
+}
+
+// HachimiDownloadOptions gives the download a connection of its own, as the
+// download object of the XHTTP transport does; the outbound's own server and
+// dial options are then those of the upload. Everything not set here is the
+// same for both. The server needs one process for both ports.
+type HachimiDownloadOptions struct {
+	Server     string `json:"server,omitempty"` // default: that of the upload
+	ServerPort uint16 `json:"server_port,omitempty"`
+	Mambo      bool   `json:"mambo,omitempty"` // not taken over from the upload
 }
 
 // HachimiPathSelection keeps candidate sockets (new source ports) open,

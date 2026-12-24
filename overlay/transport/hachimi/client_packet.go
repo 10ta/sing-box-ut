@@ -29,9 +29,13 @@ func (c *Client) handleMessage(conn *clientQUICConnection, data []byte) error {
 }
 
 func (c *clientQUICConnection) handleUDPMessage(message *udpMessage) {
-	c.access.RLock()
-	udpConn, loaded := c.udpConnMap[message.sessionID]
-	c.access.RUnlock()
+	sessions := c
+	if upload := c.upload.Load(); upload != nil {
+		sessions = upload // split_ut.go: the pair's sessions are there
+	}
+	sessions.access.RLock()
+	udpConn, loaded := sessions.udpConnMap[message.sessionID]
+	sessions.access.RUnlock()
 	if !loaded {
 		message.releaseMessage()
 		return

@@ -56,9 +56,27 @@ Client (`outbounds`):
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
+  // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
+
+## Upload and download apart
+
+With `download` the client uses two connections, as the XHTTP transport does with its `download` object: the outbound's own server and dial options are those of the upload, `download` says where the other one goes. Either may run over plain UDP or over [`mambo`](mambo.md), in any combination, also the same for both.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `server` | that of the outbound | address of the server for the download |
+| `server_port` | required | its port |
+| `mambo` | `false` | not taken over from the outbound |
+
+Everything else (password, `obfs`, `tls`, `max_mbps`, `path_selection`, the other dial options) is set on the outbound and used for both. The server needs no setting, only an inbound for each port with the same user and `obfs`, in one process. A port that Mimic guards is for `mambo` alone, so a combination of the two takes two inbounds.
+
+- Each is a complete connection with its own handshake, congestion control, FEC and path selection. The acknowledgments of a download travel on the download connection: with plain UDP there, a little UDP still goes up.
+- Both open at the same time, and a random ID known only inside the encryption joins them on the server. If either cannot open, or ends, so does the other. Nothing falls back to one connection.
+- Both ends need a version with this option. An older server is reported as `the server does not support download on a connection of its own`; the outbound then fails.
+- Not together with `server_ports`.
 
 ## Path selection
 

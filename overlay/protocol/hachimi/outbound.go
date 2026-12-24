@@ -70,6 +70,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	var download *hachimi.DownloadOptions
+	if options.Download != nil {
+		download, err = downloadOptions(ctx, options)
+		if err != nil {
+			return nil, E.Cause(err, "download")
+		}
+	}
 	networkList := options.Network.Build()
 	client, err := hachimi.NewClient(hachimi.ClientOptions{
 		Context:         ctx,
@@ -98,6 +105,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		ChromeParrot:  !options.DisableChromeParrot,
 		Congestion:    congestionSettings,
 		PathSelection: pathSelectionOptions(options.PathSelection),
+		Download:      download,
 	})
 	if err != nil {
 		return nil, err
@@ -154,6 +162,30 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return h.client.CloseWithError(os.ErrClosed)
 	})
 	return nil
+}
+
+// downloadOptions is the outbound's own server and dialer with what the
+// download object changes.
+func downloadOptions(ctx context.Context, options option.HachimiOutboundOptions) (*hachimi.DownloadOptions, error) {
+	if options.Download.ServerPort == 0 {
+		return nil, E.New("missing server_port")
+	}
+	server := options.ServerOptions
+	server.ServerPort = options.Download.ServerPort
+	if options.Download.Server != "" {
+		server.Server = options.Download.Server
+	}
+	dialerOptions := options.DialerOptions
+	dialerOptions.Mambo = options.Download.Mambo
+	downloadDialer, err := dialer.NewWithOptions(dialer.Options{
+		Context:        ctx,
+		Options:        dialerOptions,
+		RemoteIsDomain: server.ServerIsDomain(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &hachimi.DownloadOptions{Dialer: downloadDialer, ServerAddress: server.Build()}, nil
 }
 
 func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSelectionOptions {

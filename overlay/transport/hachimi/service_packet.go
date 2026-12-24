@@ -35,12 +35,20 @@ func (s *serverSession[U]) handleMessage(data []byte) error {
 }
 
 func (s *serverSession[U]) handleUDPMessage(message *udpMessage) {
+	replyConn := s.quicConn
+	if s.split != nil {
+		replyConn = s.split.replyConn(s.splitDirection)
+		if replyConn == nil {
+			message.releaseMessage()
+			return
+		}
+	}
 	sessionID := message.sessionID
 	s.udpAccess.RLock()
 	udpConn, loaded := s.udpConnMap[sessionID]
 	s.udpAccess.RUnlock()
 	if !loaded || common.Done(udpConn.ctx) {
-		udpConn = newUDPPacketConn(auth.ContextWithUser(s.ctx, s.authUser), s.quicConn, func() {
+		udpConn = newUDPPacketConn(auth.ContextWithUser(s.ctx, s.authUser), replyConn, func() {
 			s.udpAccess.Lock()
 			delete(s.udpConnMap, sessionID)
 			s.udpAccess.Unlock()

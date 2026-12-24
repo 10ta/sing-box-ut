@@ -179,6 +179,7 @@ func (w *connWatch) activity(t time.Time) string {
 // streamWait is one stream's wait for an answer to its last write.
 type streamWait struct {
 	watch    *connWatch
+	replies  *connWatch   // of the download connection, if separate (split_ut.go)
 	writing  atomic.Int64 // nanoseconds since watch.start + 1; zero outside Write
 	reported int64        // last reported start; guarded by watch.access
 
@@ -186,6 +187,14 @@ type streamWait struct {
 	since     time.Time // last write while not answered; zero: not waiting
 	requestAt time.Time
 	replyAt   time.Time // server reply; zero until it came
+}
+
+// answers is the connection that brings the answers.
+func (s *streamWait) answers() *connWatch {
+	if s.replies != nil {
+		return s.replies
+	}
+	return s.watch
 }
 
 func (s *streamWait) register(destination M.Socksaddr) {
@@ -260,8 +269,8 @@ func (s *streamWait) replied(destination M.Socksaddr, ok bool, message string) {
 	if !ok {
 		result = "refused: " + message
 	}
-	s.watch.logger.Info("stall: stream to ", destination, ": server reply after ", wait.Round(100*time.Millisecond),
-		" (", result, "); ", s.watch.activity(requestAt))
+	s.answers().logger.Info("stall: stream to ", destination, ": server reply after ", wait.Round(100*time.Millisecond),
+		" (", result, "); ", s.answers().activity(requestAt))
 }
 
 // received: data arrived, which answers the last write.
@@ -280,8 +289,8 @@ func (s *streamWait) received(destination M.Socksaddr) {
 	if wait < streamSlowAfter {
 		return
 	}
-	s.watch.logger.Info("stall: stream to ", destination, ": data ", wait.Round(100*time.Millisecond),
-		" after its last write", s.replyNote(since, replyAt, requestAt), "; ", s.watch.activity(since))
+	s.answers().logger.Info("stall: stream to ", destination, ": data ", wait.Round(100*time.Millisecond),
+		" after its last write", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
 }
 
 func (s *streamWait) closed(destination M.Socksaddr) {
@@ -299,8 +308,8 @@ func (s *streamWait) closed(destination M.Socksaddr) {
 	if wait < streamSlowAfter {
 		return
 	}
-	s.watch.logger.Info("stall: stream to ", destination, ": closed ", wait.Round(100*time.Millisecond),
-		" after its last write without data", s.replyNote(since, replyAt, requestAt), "; ", s.watch.activity(since))
+	s.answers().logger.Info("stall: stream to ", destination, ": closed ", wait.Round(100*time.Millisecond),
+		" after its last write without data", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
 }
 
 func (s *streamWait) replyNote(since, replyAt, requestAt time.Time) string {

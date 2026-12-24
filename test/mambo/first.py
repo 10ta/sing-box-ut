@@ -3,7 +3,8 @@
 usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--mimic mimic]
 
 Clients that have just started ask for one TCP echo through Hachimi with Meow
-and FEC, with "mambo" and over plain UDP; the time until the answer counts. The
+and FEC, with "mambo", over plain UDP and with one of them for each direction;
+the time until the answer counts. The
 router adds a round trip of 140 ms and loses 3% of what goes up and 25% of what
 comes down. --old measures another build, client and server, in the same run.
 """
@@ -46,12 +47,13 @@ def configs(directory):
             'outbounds': [{'type': 'direct', 'tag': 'direct'}],
         }
 
-    def client(port, mambo, socks):
+    def client(port, mambo, socks, download=None):
         return {
             'log': {'level': 'debug', 'timestamp': True},
             'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': socks}],
             'outbounds': [{
                 'type': 'hachimi', 'tag': 'out', 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
+                **({'download': download} if download else {}),
                 'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
                 'path_selection': {'enabled': True, 'candidates': 3},
                 'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert, 'handshake_timeout': '5s'},
@@ -92,6 +94,9 @@ def scenario(lab, options):
             json.dump(server((port, port + 1)), f)
         lab.start(f'server-{name}', [binary, '--disable-color', 'run', '-c', path], S, 'sing-box started')
         variants += [(f'{name} mambo', binary, port, True), (f'{name} udp', binary, port + 1, False)]
+        if name == 'new':
+            variants += [('mambo+udp', binary, port, True, {'server_port': port + 1}),
+                         ('udp+mambo', binary, port + 1, False, {'server_port': port, 'mambo': True})]
         port += 2
     Target()
     for device, loss in (('mbrs', UP), ('mbrc', DOWN)):
@@ -99,11 +104,11 @@ def scenario(lab, options):
 
     times, opened, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
 
-    def work(n, variant, binary, port, mambo):
+    def work(n, variant, binary, port, mambo, download=None):
         socks = 1100 + n
         path = os.path.join(lab.dir, f'client-{n}.json')
         with open(path, 'w') as f:
-            json.dump(client(port, mambo, socks), f)
+            json.dump(client(port, mambo, socks, download), f)
         for i in range(ROUNDS):
             try:
                 process = lab.start(f'client-{n}', [binary, '--disable-color', 'run', '-c', path], C, 'sing-box started')
@@ -131,6 +136,10 @@ def scenario(lab, options):
     for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
         p90 = percentile(times[variant], .9)
         check(p90 < bound, f'{variant}: one in ten waits {p90:.2f} s or more, the bound is {bound} s')
+    single = max(percentile(times[variant], .9) for variant in ('new mambo', 'new udp'))
+    for variant in ('mambo+udp', 'udp+mambo'):
+        p90 = percentile(times[variant], .9)
+        check(p90 < 1.2 * single, f'{variant}: one in ten waits {p90:.2f} s or more, with one connection {single:.2f} s')
 
 
 def main():

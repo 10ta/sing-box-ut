@@ -1,13 +1,14 @@
 """Hachimi with the dial option "mambo": Meow, FEC and path selection together.
 
-usage: sudo python3 test/mambo/e2e.py SING_BOX [--mimic mimic] [--carrier mambo|mimic|udp]
+usage: sudo python3 test/mambo/e2e.py SING_BOX [--mimic mimic] [--carrier mambo|mimic|udp] [--split]
 
 A sing-box client and server in the namespaces of lab.py. The router delays
 the first connection it sees by 60 ms each way and later ones by 5 ms, so the
 path of the handshake is slow and every other one fast. A TCP stream and a UDP
 session opened before the switch must go on over it, whole. --carrier mimic
 runs the original on the client instead, udp nothing at all: the same numbers
-to compare with.
+to compare with. --split gives the download a connection of its own over the
+other carrier; then both have a slow first path and both must leave it.
 """
 import argparse
 import hashlib
@@ -32,11 +33,14 @@ LOSS = 2
 
 def delays():
     """Mark connections in the router: 1 for the first, 2 for the others."""
+    rules = '\n'.join(
+        f'ct state new ct mark 0 meta l4proto {{ tcp, udp }} th dport {port} ct mark set numgen inc mod 1000000 offset 1'
+        for port in (PORT, PORT + 1))
     run('nft', '-f', '-', ns=R, input=f'''
         table inet lab {{
             chain forward {{
                 type filter hook forward priority 0;
-                ct state new ct mark 0 meta l4proto {{ tcp, udp }} th dport {PORT} ct mark set numgen inc mod 1000000 offset 1
+                {rules}
                 ct state invalid counter
                 ct mark 1 meta mark set 1
                 ct mark > 1 meta mark set 2
@@ -55,7 +59,7 @@ def delays():
                     'handle', mark, 'fw', 'flowid', f'1:{mark}', ns=R)
 
 
-def configure(directory, carrier):
+def configure(directory, carrier, split=False):
     key, cert = os.path.join(directory, 'key.pem'), os.path.join(directory, 'cert.pem')
     run('openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
         '-subj', '/CN=mambo.test', '-addext', 'subjectAltName=DNS:mambo.test', '-keyout', key, '-out', cert)
@@ -64,10 +68,10 @@ def configure(directory, carrier):
     server = {
         'log': {'level': 'info', 'timestamp': True},
         'inbounds': [{
-            'type': 'hachimi', 'tag': 'hachimi-in', 'hachimi_trace': True, 'listen': SERVER[4], 'listen_port': PORT,
+            'type': 'hachimi', 'tag': f'hachimi-in-{port}', 'hachimi_trace': True, 'listen': SERVER[4], 'listen_port': port,
             'users': [{'name': 'test', 'password': password}], 'obfs': obfs,
             'tls': {'enabled': True, 'certificate_path': cert, 'key_path': key},
-        }],
+        } for port in (PORT, PORT + 1)],
         'outbounds': [{'type': 'direct', 'tag': 'direct'}],
     }
     client = {
@@ -76,6 +80,7 @@ def configure(directory, carrier):
         'outbounds': [{
             'type': 'hachimi', 'tag': 'hachimi-out', 'hachimi_trace': True,
             'server': SERVER[4], 'server_port': PORT, **({'mambo': True} if carrier == 'mambo' else {}),
+            **({'download': {'server_port': PORT + 1, 'mambo': carrier == 'udp'}} if split else {}),
             'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
             'path_selection': {'enabled': True, 'candidates': 3},
             'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert},
@@ -262,12 +267,12 @@ def bulk(download, size):
 
 
 def scenario(lab, options):
-    if options.carrier != 'udp':
-        lab.original('server')
+    if options.carrier != 'udp' or options.split:
+        lab.original('server', PORT if options.carrier != 'udp' else PORT + 1)
     if options.carrier == 'mimic':
         lab.original('client')
     delays()
-    server_config, client_config = configure(lab.dir, options.carrier)
+    server_config, client_config = configure(lab.dir, options.carrier, options.split)
     environment = {'QUIC_GO_DISABLE_GSO': '1'} if options.carrier == 'mimic' else {}
     server = lab.start('server', [options.sing_box, '--disable-color', 'run', '-c', server_config], S, 'sing-box started',
                        {'QUIC_GO_DISABLE_GSO': '1'})
@@ -290,7 +295,8 @@ def scenario(lab, options):
     for thread in loads:
         thread.start()
     try:
-        wait('a path switch', lambda: errors or 'switched to' in client.log(), 60)
+        switches = [r'\]: path selection: switched to'] + [r'download: path selection: switched to'] * options.split
+        wait('a path switch', lambda: errors or all(re.search(s, client.log()) for s in switches), 60)
     finally:
         switched.set()
     for thread in loads:
@@ -316,10 +322,13 @@ def scenario(lab, options):
     check(any(quiet_udp(10**9 + i) for i in range(5)), 'the UDP session after a pause')
 
     log, server_log = client.log(), server.log()
-    outer = {p[1] for p in packets if p[2][1] == PORT and p[1][1] != PORT}
-    protocols = {p[0] for p in packets if PORT in (p[1][1], p[2][1])}
-    check(protocols == ({17} if options.carrier == 'udp' else {6}), f'protocols on the wire: {protocols}')
-    check(len(outer) >= 4, f'the handshake and 3 candidates need 4 outer endpoints: {outer}')
+    outer = set()
+    for port, protocol in ((PORT, 17 if options.carrier == 'udp' else 6), (PORT + 1, 6 if options.carrier == 'udp' else 17))[:1 + options.split]:
+        ends = {p[1] for p in packets if p[2][1] == port and p[1][1] != port}
+        protocols = {p[0] for p in packets if port in (p[1][1], p[2][1])}
+        check(protocols == {protocol}, f'protocols on the wire: {protocols}')
+        check(len(ends) >= 4, f'the handshake and 3 candidates need 4 outer endpoints: {ends}')
+        outer |= ends
     # A new QUIC connection would mean a new socket there, and the end of the TCP session.
     check(len(target.udp_sources) == 1, f'the target saw the UDP session from {target.udp_sources}')
     check(tcp.gap < 3, f'the TCP session stood still for {tcp.gap:.1f} s')
@@ -328,7 +337,7 @@ def scenario(lab, options):
     settled = percentile(tcp.times[before_quiet:], 0.5)
     check(settled < (SLOW * 2) / 1000, f'after the switch the median echo still takes {settled * 1000:.0f} ms')
 
-    print(f'carrier {options.carrier}, {LOSS}% loss each way, paths of {2 * SLOW} and {2 * FAST} ms')
+    print(f'carrier {options.carrier}{" up, the other down" if options.split else ""}, {LOSS}% loss each way, paths of {2 * SLOW} and {2 * FAST} ms')
     for line in re.findall(r'.*switched to.*', log):
         print('  ' + line.strip())
     print(f'  outer endpoints {len(outer)}; TCP echo {len(tcp.times)}, longest gap {tcp.gap * 1000:.0f} ms; '
@@ -356,6 +365,7 @@ def main():
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--mimic', default='mimic')
     parser.add_argument('--carrier', choices=('mambo', 'mimic', 'udp'), default='mambo')
+    parser.add_argument('--split', action='store_true')
     parser.add_argument('--rounds', type=int, default=3)
     options = parser.parse_args()
     with Lab(options.mimic) as lab:

@@ -196,6 +196,10 @@ type serverSession[U comparable] struct {
 	authUser      U
 	udpAccess     sync.RWMutex
 	udpConnMap    map[uint32]*udpPacketConn
+
+	// One connection of a pair (split_ut.go); nil: both directions here.
+	split          *serverSplit
+	splitDirection string
 }
 
 func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +219,9 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.authUser = user
+		if header := r.Header.Get(protocol.HeaderSplit); header != "" {
+			s.joinSplit(request.Auth, header, w.Header())
+		}
 		s.authenticated = true
 		// hachimi: always our own controller; a client's Rx (Brutal) is ignored.
 		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()))
@@ -247,7 +254,11 @@ func (s *serverSession[U]) dispatchStream(frameType http3.FrameType, stream *qui
 	if !s.authenticated || err != nil {
 		return false, nil
 	}
-	if frameType != protocol.FrameTypeTCPRequest {
+	expected, handle := http3.FrameType(protocol.FrameTypeTCPRequest), s.handleStream
+	if s.splitDirection == splitDownload {
+		expected, handle = protocol.FrameTypeDownloadRequest, s.handleDownloadStream
+	}
+	if frameType != expected {
 		return false, nil
 	}
 	_, err = quicvarint.Read(quicvarint.NewReader(stream))
@@ -256,7 +267,7 @@ func (s *serverSession[U]) dispatchStream(frameType http3.FrameType, stream *qui
 		return true, nil
 	}
 	go func() {
-		hErr := s.handleStream(stream)
+		hErr := handle(stream)
 		if hErr != nil {
 			stream.CancelRead(0)
 			stream.Close()
@@ -275,8 +286,21 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 	if len(destination.Fqdn) > 255 {
 		return E.New("fqdn too long")
 	}
-	conn := &serverConn{Stream: stream}
-	conn.startup.init(stream, s.congestion.StreamStartup)
+	var conn net.Conn
+	if s.split != nil {
+		stream.Close() // the response goes the other way
+		download, err := s.split.fetch(uint64(stream.StreamID()))
+		if err != nil {
+			return err
+		}
+		pair := &splitServerConn{serverConn: serverConn{Stream: download}, upload: stream}
+		pair.startup.init(download, s.congestion.StreamStartup)
+		conn = pair
+	} else {
+		single := &serverConn{Stream: stream}
+		single.startup.init(stream, s.congestion.StreamStartup)
+		conn = single
+	}
 	s.handler.NewConnectionEx(auth.ContextWithUser(s.ctx, s.authUser), conn, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), destination, nil)
 	return nil
 }

@@ -49,6 +49,8 @@ type ClientOptions struct {
 	Congestion congestion.Options
 	// hachimi: measured path selection (paths.go); off unless Enabled.
 	PathSelection PathSelectionOptions
+	// hachimi: a second connection for the download (split_ut.go); nil: one for both.
+	Download *DownloadOptions
 }
 
 type Client struct {
@@ -71,7 +73,8 @@ type Client struct {
 	udpDisabled     bool
 	congestion      congestion.Options
 	pathSelection   PathSelectionOptions
-	onPathSwitch    func() // tests
+	onPathSwitch    func()  // tests
+	download        *Client // opens the download connections (split_ut.go)
 
 	connAccess sync.Mutex
 	conn       *clientQUICConnection
@@ -80,6 +83,14 @@ type Client struct {
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
+	var download *Client
+	if options.Download != nil {
+		var err error
+		download, err = newDownloadClient(options)
+		if err != nil {
+			return nil, err
+		}
+	}
 	quicConfig := &quic.Config{
 		DisablePathMTUDiscovery:        !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
 		EnableDatagrams:                !options.UDPDisabled,
@@ -149,6 +160,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		udpDisabled:     options.UDPDisabled,
 		congestion:      options.Congestion,
 		pathSelection:   options.PathSelection,
+		download:        download,
 	}, nil
 }
 
@@ -209,7 +221,15 @@ func (c *Client) offerWithStream(ctx context.Context) (*clientQUICConnection, er
 }
 
 func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
-	conn, err := c.offerNew(offerCtx)
+	var (
+		conn *clientQUICConnection
+		err  error
+	)
+	if c.download != nil {
+		conn, err = c.offerPair(offerCtx)
+	} else {
+		conn, err = c.offerNew(offerCtx, "")
+	}
 	pending.cancel(nil)
 
 	discardErr := err
@@ -249,7 +269,8 @@ func (c *Client) packetCodec() quic.PacketCodec {
 	return nil
 }
 
-func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
+// offerNew opens one connection; split is its header (split_ut.go) or empty.
+func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnection, error) {
 	dialCtx := ctx
 	hopCtx := c.ctx
 	if hopCtx == nil {
@@ -292,12 +313,12 @@ func (c *Client) offerNew(ctx context.Context) (*clientQUICConnection, error) {
 		rawConn = fecConn
 	}
 	codec := c.packetCodec()
-	return c.authenticateAndWrap(ctx, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
+	return c.authenticateAndWrap(ctx, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
 		return qtls.CreateTransport(rawConn, quicConnPtr, c.tlsConfig, c.quicConfig, codec)
 	})
 }
 
-func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {
+func (c *Client) authenticateAndWrap(ctx context.Context, split string, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {
 	var quicConn *quic.Conn
 	http3Transport, err := createTransport(&quicConn)
 	if err != nil {
@@ -314,6 +335,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		Header: make(http.Header),
 	}
 	protocol.AuthRequestToHeader(request.Header, protocol.AuthRequest{Auth: c.password}) // hachimi: Rx 0 (no Brutal)
+	if split != "" {
+		request.Header.Set(protocol.HeaderSplit, split)
+	}
 	handshakeTimeout := c.tlsConfig.HandshakeTimeout()
 	if handshakeTimeout <= 0 {
 		handshakeTimeout = defaultHandshakeTimeout
@@ -335,6 +359,11 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 		}
 		rawConn.Close()
 		return nil, E.New("authentication failed, status code: ", response.StatusCode)
+	}
+	if split != "" && response.Header.Get(protocol.HeaderSplit) == "" {
+		quicConn.CloseWithError(0, "")
+		rawConn.Close()
+		return nil, E.New("the server does not support download on a connection of its own")
 	}
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
@@ -376,14 +405,27 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		conn.releaseStream(false)
 		return nil, err
 	}
+	receive, receiver := stream, conn
+	if conn.download != nil {
+		receiver = conn.download
+		receive, err = receiver.quicConn.OpenStream()
+		if err != nil {
+			stream.CancelRead(0)
+			stream.CancelWrite(0)
+			conn.releaseStream(false)
+			return nil, err
+		}
+	}
 	clientStream := &clientConn{
 		Stream:      stream,
 		parent:      conn,
+		receive:     receive,
+		receiver:    receiver,
 		destination: destination,
 		keepSession: qtls.KeepSessionFromContext(ctx),
-		wait:        streamWait{watch: conn.watch},
+		wait:        streamWait{watch: conn.watch, replies: receiver.watch},
 	}
-	clientStream.downloadTrace = conn.watch.beginDownloadTrace()
+	clientStream.downloadTrace = receiver.watch.beginDownloadTrace()
 	clientStream.startup.init(stream, c.congestion.StreamStartup)
 	clientStream.wait.register(destination)
 	return clientStream, nil
@@ -488,6 +530,11 @@ type clientQUICConnection struct {
 	pathAddr     atomic.Pointer[pathLocalAddr]
 	activity     *pathActivity
 	watch        *connWatch // stall log (stall.go); nil without a logger
+
+	// Of a pair (split_ut.go): the upload connection has download, the
+	// download connection has upload.
+	download *clientQUICConnection
+	upload   atomic.Pointer[clientQUICConnection]
 }
 
 func (c *clientQUICConnection) active() bool {
@@ -501,7 +548,7 @@ func (c *clientQUICConnection) active() bool {
 		return false
 	default:
 	}
-	return true
+	return c.download == nil || c.download.active()
 }
 
 func (c *clientQUICConnection) acquireStream() bool {
@@ -570,15 +617,19 @@ func (c *clientQUICConnection) closeTransport() {
 type clientConn struct {
 	*quic.Stream
 	parent         *clientQUICConnection
+	receive        *quic.Stream          // Stream, or that of the download connection
+	receiver       *clientQUICConnection // parent, or the download connection
 	destination    M.Socksaddr
 	keepSession    bool
 	writeAccess    sync.Mutex
 	startup        streamStartup
 	requestWritten atomic.Bool
-	responseRead   bool
-	closeOnce      sync.Once
-	wait           streamWait // stall log (stall.go)
-	downloadTrace  *fecDownloadTrace
+	// guarded by writeAccess
+	downloadRequested bool
+	responseRead      bool
+	closeOnce         sync.Once
+	wait              streamWait // stall log (stall.go)
+	downloadTrace     *fecDownloadTrace
 }
 
 func (c *clientConn) NeedHandshake() bool {
@@ -587,7 +638,7 @@ func (c *clientConn) NeedHandshake() bool {
 
 func (c *clientConn) Read(p []byte) (n int, err error) {
 	if !c.responseRead {
-		status, errorMessage, err := protocol.ReadTCPResponse(c.Stream)
+		status, errorMessage, err := protocol.ReadTCPResponse(c.receive)
 		if err != nil {
 			return 0, qtls.WrapError(err)
 		}
@@ -597,9 +648,9 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 		}
 		c.responseRead = true
 	}
-	n, err = c.Stream.Read(p)
+	n, err = c.receive.Read(p)
 	if n > 0 {
-		c.parent.activity.mark()
+		c.receiver.activity.mark()
 		if d := c.downloadTrace; d != nil {
 			d.read.Add(uint64(n))
 		}
@@ -618,6 +669,9 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 		defer func() { c.wait.endWrite(c.destination, n, len(p), err) }()
 	}
 	if !c.requestWritten.Load() {
+		if err = c.requestDownload(); err != nil {
+			return 0, qtls.WrapError(err)
+		}
 		buffer := protocol.WriteTCPRequest(c.destination.String(), p)
 		defer buffer.Release()
 		_, err = c.writeStream(buffer.Bytes())
@@ -669,9 +723,13 @@ func (c *clientConn) Close() error {
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,
 	// but a past write deadline does; buffered data and the FIN are unaffected.
 	c.Stream.SetWriteDeadline(time.Now())
+	if c.receive != c.Stream {
+		c.receive.CancelRead(0)
+		c.receive.Close()
+	}
 	c.closeOnce.Do(func() {
 		if d := c.downloadTrace; d != nil {
-			w := c.parent.watch
+			w := c.receiver.watch
 			if line := d.line(w.fecPath.Load(), time.Now()); line != "" {
 				w.logger.Info("trace: ", line)
 			}

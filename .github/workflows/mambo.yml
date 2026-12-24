@@ -12,6 +12,9 @@ on:
       - overlay/common/tlsspoof/**
       - overlay/common/windivert/**
       - overlay/experimental/libbox/**
+      - overlay/option/hachimi_ut.go
+      - overlay/protocol/hachimi/**
+      - overlay/transport/hachimi/**
       - patches/0009-mambo.patch
       - test/mambo/**
       - upstream.ref
@@ -99,6 +102,11 @@ jobs:
 
   interop:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [carrier, split]
+    name: ${{ matrix.part == 'carrier' && 'interop' || 'split' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -128,24 +136,40 @@ jobs:
       - name: Against the original
         env:
           REPORT: 1
+        if: matrix.part == 'carrier'
         run: sudo timeout -s INT -k 30 300 python3 test/mambo/interop.py dist/sing-box --vectors dist/vectors.json --libbox dist/libbox.test
       - name: Hachimi over mambo
         env:
           REPORT: 1
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'carrier' }}
         run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box
       - name: The same over the original client
         env:
           REPORT: 1
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'carrier' }}
         run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --carrier mimic
       - name: The first connection on a path with loss
         env:
           REPORT: 1
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'split' }}
         run: sudo timeout -s INT -k 30 300 python3 test/mambo/first.py dist/sing-box
+      - name: Upload and download apart, every combination
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'split' }}
+        run: sudo timeout -s INT -k 30 500 python3 test/mambo/split.py dist/sing-box
+      - name: Path selection, mambo up and UDP down
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'split' }}
+        run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --split
+      - name: Path selection, UDP up and mambo down
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'split' }}
+        run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --split --carrier udp
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'carrier' }}
         with:
           name: mimic-vectors
           path: dist/vectors.json

@@ -56,9 +56,27 @@
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
+  // "download": { "server_port": 8443, "mambo": false }, // 下载单独用一条连接
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
+
+## 上下行分离
+
+设置 `download` 后，客户端用两条连接，和 XHTTP 的 `download` 一样：出站自己的服务器和拨号选项用于上传，`download` 指定下载走哪里。两条都可以走普通 UDP 或 [`mambo`](mambo.zh-CN.md)，任意组合，也可以相同。
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `server` | 与出站相同 | 下载用的服务器地址 |
+| `server_port` | 必填 | 下载用的端口 |
+| `mambo` | `false` | 不沿用出站的设置 |
+
+其余设置（密码、`obfs`、`tls`、`max_mbps`、`path_selection` 和其他拨号选项）都写在出站上，两条共用。服务端不用加设置，只要两个端口各有一个入站，用户和 `obfs` 相同，并在同一个进程里。Mimic 接管的端口只能给 `mambo` 用，所以两种混搭需要两个入站。
+
+- 每条都是完整的连接，各自握手，各有拥塞控制、FEC 和选路。下载的确认包走下载那条连接：下载用普通 UDP 时，仍有少量 UDP 上行。
+- 两条同时建立，服务端按一个只在加密层内出现的随机 ID 配对。任何一条建不起来或断开，另一条也随之结束，不会退回单条连接。
+- 两端都要用支持此选项的版本。服务端太旧时报 `the server does not support download on a connection of its own`，出站不可用。
+- 不能与 `server_ports` 同用。
 
 ## 实测选路
 
