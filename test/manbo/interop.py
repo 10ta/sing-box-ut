@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import random
+import re
 import signal
 import socket
 import sys
@@ -133,14 +134,33 @@ def case_echo(lab, options):
     return f'{total} sizes'
 
 
-def overflows():
-    """datagrams the client's kernel dropped because a UDP socket was full"""
+def drops():
+    """what the kernels say they dropped, by place"""
     names, values = (line.split() for line in run('cat', '/proc/net/snmp', ns=C).splitlines() if line.startswith('Udp:'))
-    return int(values[names.index('RcvbufErrors')])
+    count = {'full UDP sockets': int(values[names.index('RcvbufErrors')]),
+             "manbo's packet socket": sum(map(int, re.findall(r',d(\d+)\)', run('ss', '-Ha0m', ns=C))))}
+    for ns in (C, R, S):
+        for device in json.loads(run('ip', '-j', '-s', 'link', 'show', ns=ns)):
+            count[device['ifname']] = device['stats64']['tx']['dropped']
+    return count
+
+
+def check_losses(lost, sent, before, process):
+    """A burst can overflow the queues of the test network, which are short: a
+    veth device with GRO holds 256 packets. The kernel counts those. manbo
+    itself loses nothing."""
+    if not lost:
+        return
+    now = drops()
+    places = {name: now[name] - before[name] for name in now if now[name] != before[name]}
+    print(f'     {lost} of {sent} datagrams lost; the kernels dropped {places}')
+    elsewhere = sum(n for name, n in places.items() if name != "manbo's packet socket")
+    check(lost <= elsewhere, f'{lost} of {sent} datagrams lost, the kernels dropped {places}\n{process.log()}')
+    check(lost <= sent // 4, f'{lost} of {sent} datagrams lost: too many to tell anything')
 
 
 def case_paths(lab, options):
-    """four sources at the same time: four endpoints for the server, no mixing, no loss"""
+    """four sources at the same time: four endpoints for the server, no mixing, none lost by manbo"""
     server = Echo(4)
     process = manbo(lab, options)
     sockets = [client_socket((LOOPBACK[4], ENTRY), 4) for _ in range(4)]
@@ -150,7 +170,7 @@ def case_paths(lab, options):
     # What is on its way at once has to fit the default receive buffer of the
     # relay's inbound: 208 KiB, of which each datagram takes 2304 bytes.
     count, window = 5000, 16
-    before = overflows()
+    before = drops()
     received = [set() for _ in sockets]
     for s in sockets:
         s.settimeout(2)
@@ -167,9 +187,7 @@ def case_paths(lab, options):
                 check(int(path) == i, f'path {i} received a datagram of path {int(path)}')
                 check(int(n) not in received[i], f'path {i}: datagram {int(n)} twice')
                 received[i].add(int(n))
-    lost = [count - len(r) for r in received]
-    check(not any(lost), f'datagrams lost on the four paths: {lost}, '
-          f'{overflows() - before} of them before manbo, in a full UDP socket\n{process.log()}')
+    check_losses(sum(count - len(r) for r in received), 4 * count, before, process)
     check(len(server.sources) == 4, f'the server saw {len(server.sources)} sources')
     for s in sockets:
         s.close()
@@ -194,7 +212,8 @@ def case_merged(lab, options):
         check(echo(s, b'open'), 'no answer')
         s.settimeout(1)
         total = 0
-        for size in (1300, 777, 13, 12, 11):
+        for size in (1300, 777, 13, 12, 11) * 5:
+            before = drops()
             s.send(b'burst 500 %d' % size)
             got = []
             try:
@@ -204,7 +223,8 @@ def case_merged(lab, options):
                 pass
             want = {numbered(n, size) for n in range(500)}
             check(not set(got) - want, f'{len(set(got) - want)} datagrams of {size} bytes came back changed')
-            check(len(got) == 500 and len(set(got)) == 500, f'{len(set(got))} of 500 datagrams of {size} bytes\n{process.log()}')
+            check(len(got) == len(set(got)), f'{len(got) - len(set(got))} datagrams of {size} bytes came twice')
+            check_losses(500 - len(got), 500, before, process)
             total += len(got)
         s.close()
         process.stop()
