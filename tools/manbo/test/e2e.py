@@ -19,6 +19,7 @@ import struct
 import sys
 import threading
 import time
+import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lab import C, PORT, R, S, SERVER, Capture, Lab, check, enter, run, wait  # noqa: E402
@@ -269,13 +270,13 @@ def scenario(lab, options):
     delays()
     server_config, client_config = configure(lab.dir, options.carrier)
     environment = {'QUIC_GO_DISABLE_GSO': '1'} if options.carrier == 'mimic' else {}
-    server = lab.start('server', [options.sing_box, 'run', '-c', server_config], S, 'sing-box started',
+    server = lab.start('server', [options.sing_box, '--disable-color', 'run', '-c', server_config], S, 'sing-box started',
                        {'QUIC_GO_DISABLE_GSO': '1'})
     carrier = None
     if options.carrier == 'manbo':
         carrier = lab.start('manbo', [options.manbo, 'run', '-v', '-listen', f'127.0.0.1:{ENTRY}',
                                       '-remote', f'{SERVER[4]}:{PORT}'], C, 'ready:')
-    client = lab.start('client', [options.sing_box, 'run', '-c', client_config], C, 'sing-box started', environment)
+    client = lab.start('client', [options.sing_box, '--disable-color', 'run', '-c', client_config], C, 'sing-box started', environment)
     target = Target()
 
     capture = Capture()
@@ -366,9 +367,10 @@ def main():
     with Lab(options.mimic) as lab:
         try:
             scenario(lab, options)
-        except BaseException as error:
+        except BaseException:
             lab.dump()
-            print(f'FAIL: {type(error).__name__}: {error}')
+            print('FAIL')
+            traceback.print_exc(file=sys.stdout)
             return 1
     print('PASS')
     return 0

@@ -48,6 +48,8 @@ jobs:
       - run: go test -count=1 ./...
       - run: go test -count=1 -race ./...
       - name: Fuzz and benchmarks
+        env:
+          REPORT: 1
         if: runner.os == 'Linux'
         run: |
           go test -run '^$' -fuzz '^FuzzReceive$' -fuzztime 30s ./internal/mimic
@@ -120,13 +122,19 @@ jobs:
       - name: Documentation and examples
         run: python3 test/check-docs.py dist/sing-box
       - name: manbo against the original
+        env:
+          REPORT: 1
         run: sudo python3 test/interop.py dist/manbo_linux_amd64 --vectors dist/vectors.json
       - name: Vectors of the original
         run: MANBO_VECTORS="$PWD/dist/vectors.json" go test -count=1 -v -run '^TestOriginalVectors$' ./internal/mimic
       - name: Hachimi over manbo
+        env:
+          REPORT: 1
         if: ${{ !cancelled() }}
         run: sudo python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box
       - name: The same over the original client
+        env:
+          REPORT: 1
         if: ${{ !cancelled() }}
         run: sudo python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box --carrier mimic
       - uses: actions/upload-artifact@v4
