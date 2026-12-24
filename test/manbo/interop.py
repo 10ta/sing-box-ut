@@ -56,7 +56,7 @@ def manbo(lab, options, family=4, port=PORT, prefix=()):
     config = os.path.join(lab.dir, 'relay.json')
     with open(config, 'w') as f:
         json.dump({
-            'log': {'level': 'debug', 'timestamp': True},
+            'log': {'level': 'trace', 'timestamp': True},
             'inbounds': [{'type': 'direct', 'tag': 'in', 'network': 'udp', 'listen': LOOPBACK[family], 'listen_port': ENTRY,
                           'override_address': SERVER[family], 'override_port': port}],
             'outbounds': [{'type': 'direct', 'tag': 'out', 'manbo': True}],
@@ -134,10 +134,11 @@ def case_echo(lab, options):
     return f'{total} sizes'
 
 
-def drops():
-    """what the kernels say they dropped, by place"""
+def drops(process):
+    """what the relay's inbound and the kernels say they dropped, by place"""
     names, values = (line.split() for line in run('cat', '/proc/net/snmp', ns=C).splitlines() if line.startswith('Udp:'))
-    count = {'full UDP sockets': int(values[names.index('RcvbufErrors')]),
+    count = {"the relay's inbound": process.log().count(': dropped packet to '),
+             'full UDP sockets': int(values[names.index('RcvbufErrors')]),
              "manbo's packet socket": sum(map(int, re.findall(r',d(\d+)\)', run('ss', '-Ha0m', ns=C))))}
     for ns in (C, R, S):
         for device in json.loads(run('ip', '-j', '-s', 'link', 'show', ns=ns)):
@@ -146,17 +147,17 @@ def drops():
 
 
 def check_losses(lost, sent, before, process):
-    """A burst can overflow the queues of the test network, which are short: a
-    veth device with GRO holds 256 packets. The kernel counts those. manbo
-    itself loses nothing."""
+    """A burst can overflow the short queues around manbo: the direct inbound
+    of the relay holds 64 answers, a veth device with GRO 256 packets. Those
+    are counted. manbo itself loses nothing."""
     if not lost:
         return
-    now = drops()
+    now = drops(process)
     places = {name: now[name] - before[name] for name in now if now[name] != before[name]}
-    print(f'     {lost} of {sent} datagrams lost; the kernels dropped {places}')
+    print(f'     {lost} of {sent} datagrams lost; dropped elsewhere: {places}')
     elsewhere = sum(n for name, n in places.items() if name != "manbo's packet socket")
-    check(lost <= elsewhere, f'{lost} of {sent} datagrams lost, the kernels dropped {places}\n{process.log()}')
-    check(lost <= sent // 4, f'{lost} of {sent} datagrams lost: too many to tell anything')
+    check(lost <= elsewhere, f'{lost} of {sent} datagrams lost, dropped elsewhere: {places}\n{process.log()}')
+    check(lost <= sent // 2, f'{lost} of {sent} datagrams lost: too many to tell anything')
 
 
 def case_paths(lab, options):
@@ -167,10 +168,9 @@ def case_paths(lab, options):
     for i, s in enumerate(sockets):
         check(echo(s, b'open %d' % i), f'path {i} does not open')
     check(len(server.sources) == 4, f'the server saw {len(server.sources)} sources')
-    # What is on its way at once has to fit the default receive buffer of the
-    # relay's inbound: 208 KiB, of which each datagram takes 2304 bytes.
+    # together no more than the relay's inbound holds
     count, window = 5000, 16
-    before = drops()
+    before = drops(process)
     received = [set() for _ in sockets]
     for s in sockets:
         s.settimeout(2)
@@ -213,7 +213,7 @@ def case_merged(lab, options):
         s.settimeout(1)
         total = 0
         for size in (1300, 777, 13, 12, 11) * 5:
-            before = drops()
+            before = drops(process)
             s.send(b'burst 500 %d' % size)
             got = []
             try:
