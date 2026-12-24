@@ -334,13 +334,15 @@ def main():
             try:
                 print(f'ok   {name}: {CASES[name].__doc__}. {CASES[name](lab, options)}', flush=True)
             except (Failure, OSError, ValueError) as error:
-                failed.append(name)
+                failed.append(f'{name}: {type(error).__name__}: {str(error)[:600]}')
                 print(f'FAIL {name}: {type(error).__name__}: {error}', flush=True)
                 lab.dump()
+            for server in list(Echo.running):
+                server.close()
             for process in lab.processes[running:]:
                 if process is not lab.server:
                     process.stop(signal.SIGKILL)
-    print('FAILED: ' + ', '.join(failed) if failed else 'PASS')
+    print('FAILED:\n' + '\n'.join(failed) if failed else 'PASS')
     return bool(failed)
 
 

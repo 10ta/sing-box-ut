@@ -175,11 +175,14 @@ class Echo:
     """A UDP server that returns each datagram reversed and notes its source.
     To "burst <n> <size>" it returns n numbered datagrams instead."""
 
+    running = []
+
     def __init__(self, family, port=PORT):
         with enter(S):
             self.socket = socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
             self.socket.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 16 << 20)
             self.socket.bind((SERVER[family], port))
+        self.running.append(self)
         self.sources = {}
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
@@ -201,6 +204,7 @@ class Echo:
                 self.socket.sendto(data[::-1], source)
 
     def close(self):
+        self.running.remove(self)
         with enter(S):
             s = socket.socket(self.socket.family, socket.SOCK_DGRAM)
             s.sendto(b'stop', self.socket.getsockname())
