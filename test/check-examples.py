@@ -27,6 +27,7 @@ EXAMPLES = [
     "examples/sing-box-warp.jsonc",
     "examples/sing-box-groups.jsonc",
     "examples/sing-box-hachimi.jsonc",
+    "examples/sing-box-manbo.jsonc",
 ]
 PLACEHOLDERS = {
     "<UUID>": "6d0f1a52-3c0e-4f0e-9b1f-5a8f4f0c7d11",
@@ -36,7 +37,7 @@ PLACEHOLDERS = {
     "<WARP_PUBLIC_KEY>": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgJBU1bUD3K2eIJv7IBTRzEic91cazAPswEl2uvv/yAemdWFwrrTOj/"
     "jpX9qFEcjb4h2lh9qcvcNEaYwsC3gb2g==",
 }
-DOCS = ["docs/xhttp", "docs/warp", "docs/groups", "docs/hachimi"]
+DOCS = ["docs/xhttp", "docs/warp", "docs/groups", "docs/hachimi", "docs/manbo"]
 LANGUAGES = ["", ".zh-CN"]
 
 

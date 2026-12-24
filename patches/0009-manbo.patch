@@ -1,0 +1,74 @@
+diff --git a/common/dialer/dialer.go b/common/dialer/dialer.go
+index dd77a91..69b82e1 100644
+--- a/common/dialer/dialer.go
++++ b/common/dialer/dialer.go
+@@ -44,6 +44,10 @@ func NewWithOptions(options Options) (N.Dialer, error) {
+ 		err    error
+ 	)
+ 	hasDetour := dialOptions.Detour.Tag != "" || options.DefaultOutbound
++	// ut: manbo sends packets of its own, which no other outbound can carry
++	if hasDetour && dialOptions.Manbo {
++		return nil, E.New("`manbo` is conflict with `detour`")
++	}
+ 	if hasDetour {
+ 		outboundManager := service.FromContext[adapter.OutboundManager](options.Context)
+ 		if outboundManager == nil {
+@@ -62,6 +66,10 @@ func NewWithOptions(options Options) (N.Dialer, error) {
+ 		if err != nil {
+ 			return nil, err
+ 		}
++		// ut: below the resolver, above the choice of the interface
++		if dialOptions.Manbo {
++			dialer = newManboDialer(options.Context, dialer.(*DefaultDialer))
++		}
+ 	}
+ 	if options.RemoteIsDomain && (!hasDetour || options.ResolverOnDetour || dialOptions.DomainResolver != nil && dialOptions.DomainResolver.Server != "") {
+ 		var (
+diff --git a/option/outbound.go b/option/outbound.go
+index 037220c..8444fa3 100644
+--- a/option/outbound.go
++++ b/option/outbound.go
+@@ -82,6 +82,9 @@ type DialerOptionsWrapper interface {
+ type DialerOptions struct {
+ 	Detour OutboundReference `json:"detour,omitzero"`
+ 	AbstractDialerOptions
++
++	// ut: carry UDP to a server that runs Mimic as TCP segments
++	Manbo bool `json:"manbo,omitempty"`
+ }
+ 
+ type AbstractDialerOptions struct {
+diff --git a/protocol/tailscale/environment.go b/protocol/tailscale/environment.go
+index 7cd8ae1..0b1899c 100644
+--- a/protocol/tailscale/environment.go
++++ b/protocol/tailscale/environment.go
+@@ -40,6 +40,10 @@ func newEnvironment(ctx context.Context, logger logger.ContextLogger, derpDialer
+ 	udpDialer := directDialer
+ 	var udpDetour N.Dialer
+ 	if wireGuardOptions != nil {
++		// ut: Tailscale's peers are many and run no Mimic
++		if wireGuardOptions.Manbo {
++			return tailscale.Environment{}, E.New("`manbo` is not supported by Tailscale")
++		}
+ 		if wireGuardOptions.Detour.Tag == "" {
+ 			udpDialer, err = dialer.NewDefault(ctx, *wireGuardOptions)
+ 		} else {
+diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
+index 644d5bc..97e99cc 100644
+--- a/protocol/wireguard/endpoint.go
++++ b/protocol/wireguard/endpoint.go
+@@ -123,6 +123,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
+ 			return nil, err
+ 		}
+ 	}
++	// ut: a listener of its own would send plain UDP; without one the packets
++	// go through outboundDialer, as with a detour
++	if options.Manbo {
++		if options.ListenPort != 0 {
++			return nil, E.New("`listen_port` is conflict with `manbo`")
++		}
++		ep.udpDialer = nil
++	}
+ 	if options.PrivateKey == "" {
+ 		return nil, E.New("missing private key")
+ 	}
