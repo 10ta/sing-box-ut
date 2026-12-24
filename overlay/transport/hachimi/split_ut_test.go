@@ -12,8 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/hachimi/congestion"
+	"github.com/sagernet/sing-quic/hysteria2"
 	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -195,6 +200,107 @@ func TestSplitHalfUnreachable(t *testing.T) {
 	_, err = client.DialConn(ctx, M.ParseSocksaddr("echo.test:80"))
 	if err == nil || !strings.Contains(err.Error(), splitDownload) {
 		t.Fatal("dial: ", err)
+	}
+}
+
+// startOldService starts a server that knows nothing of the split: that of
+// Hysteria 2, which ignores the header as a hachimi server without it does.
+func startOldService(t *testing.T, ctx context.Context) M.Socksaddr {
+	t.Helper()
+	logger := log.NewNOPFactory().Logger()
+	certificate, key := testCertificate(t)
+	serverTLS, err := tls.NewServer(ctx, logger, option.InboundTLSOptions{
+		Enabled:     true,
+		ServerName:  "hachimi.test",
+		Certificate: badoption.Listable[string]{certificate},
+		Key:         badoption.Listable[string]{key},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = serverTLS.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverTLS.Close() })
+	service, err := hysteria2.NewService[int](hysteria2.ServiceOptions{
+		Context:    ctx,
+		Logger:     logger,
+		TLSConfig:  serverTLS,
+		UDPTimeout: time.Minute,
+		Handler:    echoHandler{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.UpdateUsers([]int{0}, []string{testPassword})
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = service.Start(packetConn); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		service.Close()
+		packetConn.Close()
+	})
+	return M.SocksaddrFromNet(packetConn.LocalAddr())
+}
+
+// A server without the split is named as the reason, at once, for TCP and
+// UDP; the client does not fall back to one connection.
+func TestSplitOldServer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old := startOldService(t, ctx)
+
+	// The server works for a client that does not split.
+	single, err := NewClient(ClientOptions{
+		Context:       ctx,
+		Dialer:        N.SystemDialer,
+		Logger:        newTestLogger(t),
+		ServerAddress: old,
+		Password:      testPassword,
+		TLSConfig:     clientTLS(t, ctx),
+		Congestion:    congestion.Options{Limiter: congestion.NewRateLimiter(100_000_000 / 8)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer single.CloseWithError(io.EOF)
+	checkEcho(t, ctx, single)
+
+	current := startTestService(t, ctx, testObfsMode{}, echoHandler{}, nil)
+	for _, test := range []struct {
+		name             string
+		upload, download M.Socksaddr
+	}{
+		{"both", old, old},
+		{"upload", old, current},
+		{"download", current, old},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := newSplitClient(t, ctx, testObfsMode{}, test.upload, test.download)
+			refused := func(network string, err error) {
+				t.Helper()
+				if err == nil || !strings.Contains(err.Error(), "the server does not support download") {
+					t.Fatal(network, ": ", err)
+				}
+			}
+			start := time.Now()
+			_, err := client.DialConn(ctx, M.ParseSocksaddr("echo.test:80"))
+			refused("tcp", err)
+			_, err = client.ListenPacket(ctx)
+			refused("udp", err)
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Fatal("refused only after ", elapsed)
+			}
+			client.connAccess.Lock()
+			defer client.connAccess.Unlock()
+			if client.conn != nil {
+				t.Fatal("a connection remains")
+			}
+		})
 	}
 }
 
