@@ -16,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lab import C, CLIENT, PORT, S, SERVER, SO_RCVBUFFORCE, Capture, Echo, Failure, Lab, check, enter, host, run, wait  # noqa: E402
+from lab import C, CLIENT, PORT, S, SERVER, SO_RCVBUFFORCE, Capture, Echo, Failure, Lab, check, enter, host, numbered, run, wait  # noqa: E402
 
 ENTRY = 27129
 LOOPBACK = {4: '127.0.0.1', 6: '::1'}
@@ -165,38 +165,38 @@ def case_paths(lab, options):
 def case_merged(lab, options):
     """the client's kernel merges segments (GRO); datagrams keep their bounds"""
     server = Echo(4)
+    # One way only: segments merge if their acknowledgment is the same. The
+    # timeout makes the kernel wait for more to merge.
+    delay = '/sys/class/net/mbc/gro_flush_timeout'
     run('ethtool', '-K', 'mbc', 'gro', 'on', ns=C)
+    run('tee', delay, ns=C, input='2000000')
     try:
         process = manbo(lab, options)
         s = client_socket((LOOPBACK[4], ENTRY), 4)
         check(echo(s, b'open'), 'no answer')
-        s.settimeout(0.5)
-        want, got = {content(1300, n) for n in range(4000)}, set()
-        for i, data in enumerate(want):
-            s.send(data)
-            if i % 64 == 63:
-                time.sleep(0.002)
-                s.setblocking(False)
-                try:
-                    while True:
-                        got.add(s.recv(65535)[::-1])
-                except BlockingIOError:
-                    pass
-                s.settimeout(0.5)
-        try:
-            while len(got) < len(want):
-                got.add(s.recv(65535)[::-1])
-        except TimeoutError:
-            pass
+        s.settimeout(1)
+        total = 0
+        for size in (1300, 777, 13, 12, 11):
+            s.send(b'burst 500 %d' % size)
+            got = []
+            try:
+                while len(got) < 500:
+                    got.append(s.recv(65535))
+            except TimeoutError:
+                pass
+            want = {numbered(n, size) for n in range(500)}
+            check(not set(got) - want, f'{len(set(got) - want)} datagrams of {size} bytes came back changed')
+            check(len(got) == 500 and len(set(got)) == 500, f'{len(set(got))} of 500 datagrams of {size} bytes\n{process.log()}')
+            total += len(got)
         s.close()
         process.stop()
     finally:
+        run('tee', delay, ns=C, input='0')
         run('ethtool', '-K', 'mbc', 'gro', 'off', ns=C)
         server.close()
-    check(not got - want, f'{len(got - want)} datagrams came back changed')
-    check(len(got) >= len(want) * 0.99, f'only {len(got)} of {len(want)} came back\n{process.log()}')
     split = int(process.log().rsplit('split ', 1)[1].split()[0])
-    return f'{len(got)} datagrams, {split} cut out of merged segments' + ('' if split else ' (the kernel merged none: not tested)')
+    check(split > 0, 'the kernel merged none: not tested')
+    return f'{total} datagrams, {split} cut out of merged segments'
 
 
 def snapshot(ns):

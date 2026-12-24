@@ -127,6 +127,15 @@ jobs:
         run: sudo python3 test/interop.py dist/manbo_linux_amd64 --vectors dist/vectors.json
       - name: Vectors of the original
         run: MANBO_VECTORS="$PWD/dist/vectors.json" go test -count=1 -v -run '^TestOriginalVectors$' ./internal/mimic
+      - name: Small vectors
+        env:
+          REPORT: 1
+        run: |
+          python3 - <<'PY'
+          import base64, json, lzma
+          v = [x for x in json.load(open('dist/vectors.json')) if len(x['datagram']) <= 94]
+          print(base64.b64encode(lzma.compress(json.dumps(v).encode(), preset=9)).decode())
+          PY
       - name: Hachimi over manbo
         env:
           REPORT: 1

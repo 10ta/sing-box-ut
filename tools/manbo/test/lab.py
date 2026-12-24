@@ -4,6 +4,7 @@ Nothing leaves them: they have no route to the host or the Internet. The
 router can capture and delay. The server runs the original Mimic.
 """
 import os
+import random
 import shutil
 import signal
 import socket
@@ -166,8 +167,13 @@ class Lab:
                     print(f'--- {name}', *f.read().splitlines()[-40:], sep='\n')
 
 
+def numbered(n, size):
+    return random.Random(n).randbytes(size)
+
+
 class Echo:
-    """A UDP server that returns each datagram reversed and notes its source."""
+    """A UDP server that returns each datagram reversed and notes its source.
+    To "burst <n> <size>" it returns n numbered datagrams instead."""
 
     def __init__(self, family, port=PORT):
         with enter(S):
@@ -187,7 +193,12 @@ class Echo:
             if data == b'stop':
                 return
             self.sources[source[:2]] = self.sources.get(source[:2], 0) + 1
-            self.socket.sendto(data[::-1], source)
+            if data.startswith(b'burst '):
+                count, size = map(int, data.split()[1:])
+                for n in range(count):
+                    self.socket.sendto(numbered(n, size), source)
+            else:
+                self.socket.sendto(data[::-1], source)
 
     def close(self):
         with enter(S):

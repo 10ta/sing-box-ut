@@ -114,8 +114,9 @@ def socks(command, port=TARGET):
 
 
 class Target:
-    """On the server: "D<bytes>\\n" downloads, "U\\n" returns the hash of what
-    follows, "E\\n" echoes. UDP is echoed."""
+    """On the server: "D<bytes>\\n" downloads, "U<bytes>\\n" returns the
+    hash of that many bytes (Hachimi has no half-closed streams), "E\\n" echoes.
+    UDP is echoed."""
 
     def __init__(self):
         with enter(S):
@@ -141,9 +142,10 @@ class Target:
                         s.sendall(block[:left])
                         left -= len(block)
                 elif line.startswith(b'U'):
-                    digest = hashlib.sha256()
-                    while data := f.read1(65536):
+                    digest, left = hashlib.sha256(), int(line[1:])
+                    while left > 0 and (data := f.read1(min(left, 65536))):
                         digest.update(data)
+                        left -= len(data)
                     s.sendall(digest.digest())
                 else:
                     while data := f.read1(65536):
@@ -251,12 +253,11 @@ def bulk(download, size):
             count += len(data)
         check(count == size and got.digest() == want.digest(), f'the download is wrong ({count} of {size} bytes)')
     else:
-        s.sendall(b'U\n')
+        s.sendall(b'U%d\n' % size)
         left = size
         while left > 0:
             s.sendall(block[:left])
             left -= len(block)
-        s.shutdown(socket.SHUT_WR)
         check(receive(s, 32) == want.digest(), 'the upload is wrong')
     s.close()
     return size * 8 / 1e6 / (time.monotonic() - start)
