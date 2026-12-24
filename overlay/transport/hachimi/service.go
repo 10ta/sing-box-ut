@@ -28,21 +28,18 @@ import (
 )
 
 type ServiceOptions struct {
-	Context            context.Context
-	Logger             logger.Logger
-	Trace              bool // every diagnostic log of this service
-	MeowPassword       string
-	MeowAdaptiveMTU    bool
-	MeowFEC            bool
-	GeckoPassword      string
-	GeckoMinPacketSize int
-	GeckoMaxPacketSize int
-	TLSConfig          aTLS.ServerConfig
-	QUICOptions        qtls.QUICOptions
-	UDPDisabled        bool
-	UDPTimeout         time.Duration
-	Handler            ServerHandler
-	MasqueradeHandler  http.Handler
+	Context           context.Context
+	Logger            logger.Logger
+	Trace             bool // every diagnostic log of this service
+	MeowPassword      string
+	MeowAdaptiveMTU   bool
+	MeowFEC           bool
+	TLSConfig         aTLS.ServerConfig
+	QUICOptions       qtls.QUICOptions
+	UDPDisabled       bool
+	UDPTimeout        time.Duration
+	Handler           ServerHandler
+	MasqueradeHandler http.Handler
 	// hachimi: the congestion controller of every connection the service accepts.
 	Congestion congestion.Options
 }
@@ -53,25 +50,22 @@ type ServerHandler interface {
 }
 
 type Service[U comparable] struct {
-	ctx                context.Context
-	logger             logger.Logger
-	trace              bool
-	meowPassword       string
-	meowAdaptiveMTU    bool
-	meowFEC            bool
-	fecConn            *fecServerConn
-	geckoPassword      string
-	geckoMinPacketSize int
-	geckoMaxPacketSize int
-	tlsConfig          aTLS.ServerConfig
-	quicConfig         *quic.Config
-	userMap            map[string]U
-	udpDisabled        bool
-	udpTimeout         time.Duration
-	handler            ServerHandler
-	masqueradeHandler  http.Handler
-	quicListener       io.Closer
-	congestion         congestion.Options
+	ctx               context.Context
+	logger            logger.Logger
+	trace             bool
+	meowPassword      string
+	meowAdaptiveMTU   bool
+	meowFEC           bool
+	fecConn           *fecServerConn
+	tlsConfig         aTLS.ServerConfig
+	quicConfig        *quic.Config
+	userMap           map[string]U
+	udpDisabled       bool
+	udpTimeout        time.Duration
+	handler           ServerHandler
+	masqueradeHandler http.Handler
+	quicListener      io.Closer
+	congestion        congestion.Options
 }
 
 func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
@@ -100,43 +94,26 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
 	if options.MeowPassword != "" {
-		if options.GeckoPassword != "" {
-			return nil, E.New("meow and gecko cannot be combined")
-		}
 		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
 		if options.MeowFEC {
 			configureMeowFEC(quicConfig, &options.Congestion)
 		}
 	}
-	if options.GeckoPassword != "" {
-		if options.GeckoMinPacketSize == 0 {
-			options.GeckoMinPacketSize = geckoDefaultMinPacketSize
-		}
-		if options.GeckoMaxPacketSize == 0 {
-			options.GeckoMaxPacketSize = geckoDefaultMaxPacketSize
-		}
-		if options.GeckoMinPacketSize <= 0 || options.GeckoMinPacketSize > options.GeckoMaxPacketSize || options.GeckoMaxPacketSize > geckoMaxOnWireSize {
-			return nil, E.New("gecko: invalid packet size range")
-		}
-	}
 	return &Service[U]{
-		ctx:                options.Context,
-		logger:             options.Logger,
-		trace:              options.Trace,
-		meowPassword:       options.MeowPassword,
-		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
-		meowFEC:            options.MeowFEC,
-		geckoPassword:      options.GeckoPassword,
-		geckoMinPacketSize: options.GeckoMinPacketSize,
-		geckoMaxPacketSize: options.GeckoMaxPacketSize,
-		tlsConfig:          options.TLSConfig,
-		quicConfig:         quicConfig,
-		userMap:            make(map[string]U),
-		udpDisabled:        options.UDPDisabled,
-		udpTimeout:         options.UDPTimeout,
-		handler:            options.Handler,
-		masqueradeHandler:  options.MasqueradeHandler,
-		congestion:         options.Congestion,
+		ctx:               options.Context,
+		logger:            options.Logger,
+		trace:             options.Trace,
+		meowPassword:      options.MeowPassword,
+		meowAdaptiveMTU:   options.MeowAdaptiveMTU,
+		meowFEC:           options.MeowFEC,
+		tlsConfig:         options.TLSConfig,
+		quicConfig:        quicConfig,
+		userMap:           make(map[string]U),
+		udpDisabled:       options.UDPDisabled,
+		udpTimeout:        options.UDPTimeout,
+		handler:           options.Handler,
+		masqueradeHandler: options.MasqueradeHandler,
+		congestion:        options.Congestion,
 	}, nil
 }
 
@@ -161,8 +138,6 @@ func (s *Service[U]) Start(conn net.PacketConn) error {
 		options.DisableVersionNegotiationPackets = true
 	} else if s.meowPassword != "" {
 		options.PacketCodec = meowTransportCodec(s.meowPassword, true, s.meowAdaptiveMTU)
-	} else if s.geckoPassword != "" {
-		options.PacketCodec = NewGeckoCodec([]byte(s.geckoPassword), s.geckoMinPacketSize, s.geckoMaxPacketSize)
 	}
 	options.DisableVersionNegotiationPackets = options.DisableVersionNegotiationPackets || options.PacketCodec != nil
 	options.StatelessReset = options.PacketCodec == nil && !s.meowFEC
@@ -242,7 +217,7 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authUser = user
 		s.authenticated = true
 		// hachimi: always our own controller; a client's Rx (Brutal) is ignored.
-		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()), s.geckoPassword != "")
+		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()))
 		sender := congestion.NewSender(s.quicConn.InitialPacketSize(), cc)
 		s.quicConn.SetCongestionControl(sender)
 		s.startTrace(sender)

@@ -244,7 +244,6 @@ func TestPathSelectionSwitches(t *testing.T) {
 				Logger:          logger,
 				Trace:           true,
 				ServerAddress:   relay,
-				GeckoPassword:   mode.gecko,
 				MeowPassword:    mode.meow,
 				MeowAdaptiveMTU: mode.adaptive,
 				MeowFEC:         mode.fec,

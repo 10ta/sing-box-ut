@@ -29,25 +29,22 @@ import (
 const defaultHandshakeTimeout = 15 * time.Second
 
 type ClientOptions struct {
-	Context            context.Context
-	Dialer             N.Dialer
-	Logger             logger.Logger
-	Trace              bool // every diagnostic log of this client
-	ServerAddress      M.Socksaddr
-	ServerPorts        []string
-	HopInterval        time.Duration
-	HopIntervalMax     time.Duration
-	MeowPassword       string
-	MeowAdaptiveMTU    bool
-	MeowFEC            bool
-	GeckoPassword      string
-	GeckoMinPacketSize int
-	GeckoMaxPacketSize int
-	Password           string
-	TLSConfig          aTLS.Config
-	QUICOptions        qtls.QUICOptions
-	UDPDisabled        bool
-	ChromeParrot       bool
+	Context         context.Context
+	Dialer          N.Dialer
+	Logger          logger.Logger
+	Trace           bool // every diagnostic log of this client
+	ServerAddress   M.Socksaddr
+	ServerPorts     []string
+	HopInterval     time.Duration
+	HopIntervalMax  time.Duration
+	MeowPassword    string
+	MeowAdaptiveMTU bool
+	MeowFEC         bool
+	Password        string
+	TLSConfig       aTLS.Config
+	QUICOptions     qtls.QUICOptions
+	UDPDisabled     bool
+	ChromeParrot    bool
 	// hachimi: the congestion controller of every connection this client opens.
 	Congestion congestion.Options
 	// hachimi: measured path selection (paths.go); off unless Enabled.
@@ -55,29 +52,26 @@ type ClientOptions struct {
 }
 
 type Client struct {
-	ctx                context.Context
-	dialer             N.Dialer
-	logger             logger.Logger
-	trace              bool
-	serverAddr         M.Socksaddr
-	serverPorts        []uint16
-	hopInterval        time.Duration
-	hopIntervalMax     time.Duration
-	meowPassword       string
-	meowAdaptiveMTU    bool
-	meowFEC            bool
-	fecConn            atomic.Pointer[fecClientConn] // the latest, for its counters
-	fecMemory          fecMemory
-	geckoPassword      string
-	geckoMinPacketSize int
-	geckoMaxPacketSize int
-	password           string
-	tlsConfig          aTLS.Config
-	quicConfig         *quic.Config
-	udpDisabled        bool
-	congestion         congestion.Options
-	pathSelection      PathSelectionOptions
-	onPathSwitch       func() // tests
+	ctx             context.Context
+	dialer          N.Dialer
+	logger          logger.Logger
+	trace           bool
+	serverAddr      M.Socksaddr
+	serverPorts     []uint16
+	hopInterval     time.Duration
+	hopIntervalMax  time.Duration
+	meowPassword    string
+	meowAdaptiveMTU bool
+	meowFEC         bool
+	fecConn         atomic.Pointer[fecClientConn] // the latest, for its counters
+	fecMemory       fecMemory
+	password        string
+	tlsConfig       aTLS.Config
+	quicConfig      *quic.Config
+	udpDisabled     bool
+	congestion      congestion.Options
+	pathSelection   PathSelectionOptions
+	onPathSwitch    func() // tests
 
 	connAccess sync.Mutex
 	conn       *clientQUICConnection
@@ -112,9 +106,6 @@ func NewClient(options ClientOptions) (*Client, error) {
 		options.TLSConfig.SetNextProtos([]string{http3.NextProtoH3})
 	}
 	if options.MeowPassword != "" {
-		if options.GeckoPassword != "" {
-			return nil, E.New("meow and gecko cannot be combined")
-		}
 		configureMeow(quicConfig, &options.Congestion, options.MeowAdaptiveMTU)
 		if options.MeowFEC {
 			if len(options.ServerPorts) > 0 {
@@ -124,17 +115,6 @@ func NewClient(options ClientOptions) (*Client, error) {
 		}
 		if options.MeowAdaptiveMTU && len(options.ServerPorts) > 0 {
 			quicConfig.DisablePathMTUDiscovery = true
-		}
-	}
-	if options.GeckoPassword != "" {
-		if options.GeckoMinPacketSize == 0 {
-			options.GeckoMinPacketSize = geckoDefaultMinPacketSize
-		}
-		if options.GeckoMaxPacketSize == 0 {
-			options.GeckoMaxPacketSize = geckoDefaultMaxPacketSize
-		}
-		if options.GeckoMinPacketSize <= 0 || options.GeckoMinPacketSize > options.GeckoMaxPacketSize || options.GeckoMaxPacketSize > geckoMaxOnWireSize {
-			return nil, E.New("gecko: invalid packet size range")
 		}
 	}
 	if err := options.PathSelection.normalize(options.ChromeParrot); err != nil {
@@ -152,26 +132,23 @@ func NewClient(options ClientOptions) (*Client, error) {
 		}
 	}
 	return &Client{
-		ctx:                options.Context,
-		dialer:             options.Dialer,
-		logger:             options.Logger,
-		trace:              options.Trace,
-		serverAddr:         options.ServerAddress,
-		serverPorts:        serverPorts,
-		hopInterval:        options.HopInterval,
-		hopIntervalMax:     options.HopIntervalMax,
-		meowPassword:       options.MeowPassword,
-		meowAdaptiveMTU:    options.MeowAdaptiveMTU,
-		meowFEC:            options.MeowFEC,
-		geckoPassword:      options.GeckoPassword,
-		geckoMinPacketSize: options.GeckoMinPacketSize,
-		geckoMaxPacketSize: options.GeckoMaxPacketSize,
-		password:           options.Password,
-		tlsConfig:          options.TLSConfig,
-		quicConfig:         quicConfig,
-		udpDisabled:        options.UDPDisabled,
-		congestion:         options.Congestion,
-		pathSelection:      options.PathSelection,
+		ctx:             options.Context,
+		dialer:          options.Dialer,
+		logger:          options.Logger,
+		trace:           options.Trace,
+		serverAddr:      options.ServerAddress,
+		serverPorts:     serverPorts,
+		hopInterval:     options.HopInterval,
+		hopIntervalMax:  options.HopIntervalMax,
+		meowPassword:    options.MeowPassword,
+		meowAdaptiveMTU: options.MeowAdaptiveMTU,
+		meowFEC:         options.MeowFEC,
+		password:        options.Password,
+		tlsConfig:       options.TLSConfig,
+		quicConfig:      quicConfig,
+		udpDisabled:     options.UDPDisabled,
+		congestion:      options.Congestion,
+		pathSelection:   options.PathSelection,
 	}, nil
 }
 
@@ -269,9 +246,6 @@ func (c *Client) packetCodec() quic.PacketCodec {
 	if c.meowPassword != "" {
 		return meowTransportCodec(c.meowPassword, false, c.meowAdaptiveMTU)
 	}
-	if c.geckoPassword != "" {
-		return NewGeckoCodec([]byte(c.geckoPassword), c.geckoMinPacketSize, c.geckoMaxPacketSize)
-	}
 	return nil
 }
 
@@ -364,7 +338,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, rawConn io.Closer, cre
 	}
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
-	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()), c.geckoPassword != "")
+	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()))
 	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
 	conn := &clientQUICConnection{

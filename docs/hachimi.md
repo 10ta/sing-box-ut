@@ -11,9 +11,9 @@
 - At most 1.5 BDP in flight in steady state (BBR: 2), and at most 0.25 BDP more for ACK aggregation.
 - `max_mbps`: an optional cap in Mbit/s on the wire, shared by all connections of the inbound (what the server sends) or outbound (what the client sends). Connections that want more than an equal part split the cap evenly, weighted by 1 − their loss rate; one that needs less (a slower path, an idle or light application) keeps what it needs and leaves the rest to the others; a single connection gets all of it. Recomputed every 50 ms from what each one sent.
 
-Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `gecko` and `meow`, not standalone `salamander`. With no obfuscation or matching Gecko settings, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
+Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `meow` only, neither `gecko` nor `salamander`. Without obfuscation, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
 
-**Meow v1** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password or set Gecko's `min_packet_size` or `max_packet_size`. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
+**Meow v1** is Hachimi's variable-length UDP framing. Upgrade both peers and set `"obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }` on both the inbound and outbound below. Use the same high-entropy random secret, e.g. 32 random bytes encoded as Base64. Do not reuse the user password. No legacy alias or automatic fallback. For a staged rollout, deploy a new inbound on a separate port before moving clients.
 
 Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM using direction-specific keys. The UDP payload adds 36 bytes, up to 1392 bytes total. No batching or padding: length and timing are visible. Meow disables path MTU discovery by default and caps the inner packet at 1356 bytes; the Chrome parrot may choose a smaller initial size. Full-size packets require an ordinary IPv4 / IPv6 path MTU of at least 1420 / 1440 bytes. Without the Chrome parrot, silently dropping 1392-byte UDP payloads can time out the default handshake, not just slow down bulk transfers.
 
@@ -23,7 +23,7 @@ Each QUIC datagram is authenticated and encrypted independently with AES-256-GCM
 
 A sender with discovery disabled or unsupported stays at the small size. Path selection or port hopping also keeps the client at that size. The wire format remains Meow v1. Mixed peers interoperate, but upgrading just one direction cannot guarantee that return traffic fits. Upgrade the server first. To roll back, remove the added fields, restore the previous Chrome setting and reconnect.
 
-`max_mbps` accounts for base IP/UDP headers by peer address family (28 bytes for IPv4, 48 for IPv6), plus 36 bytes for Meow or 8 for regular Gecko short-header packets. This excludes extra tunnel headers and is not a packet capture of handshake padding, fragmentation or all control traffic.
+`max_mbps` accounts for base IP/UDP headers by peer address family (28 bytes for IPv4, 48 for IPv6), plus 36 bytes for Meow. This excludes extra tunnel headers and is not a packet capture of handshake padding, fragmentation or all control traffic.
 
 Server (`inbounds`):
 
@@ -35,7 +35,7 @@ Server (`inbounds`):
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" },
+  "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" },
   "max_mbps": 50,
   "tls": { "enabled": true, "certificate_path": "/etc/hachimi/cert.pem", "key_path": "/etc/hachimi/key.pem" }
 }
@@ -52,7 +52,7 @@ Client (`outbounds`):
   "server_port": 443,
   // "server_ports": ["20000:20100"], "hop_interval": "30s", // port hopping, as hysteria2
   "password": "<PASSWORD>",
-  "obfs": { "type": "gecko", "password": "<OBFS_PASSWORD>" }, // gecko or meow; omit for none
+  "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }, // omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
@@ -113,7 +113,7 @@ Run these local tests in the prepared source tree. They are not WAN benchmarks. 
 - `TestWireMeter`: 8 MiB downloads, uploads and duplex transfers per mode. Counts UDP payload bytes and packets in both directions, including the handshake but excluding IP/UDP headers.
 - `TestUploadAcrossSwitch`: slow to fast, fast to slow, loss, a return switch and a failed candidate. Reports the longest gap between server reads (fails at 3 s), throughput per leg and p99 echo RTT on a second stream. Checks the original TCP streams and server-side UDP session.
 - `TestPathActivity`: about 36 s of one-way uploads, one-byte echoes every 7 s, idle probes stopping and UDP resuming. Counts actual candidate socket writes.
-- `TestPathLimits`: compares plain, Gecko, fixed and adaptive Meow without the Chrome parrot on IPv4 and, where available, IPv6 loopback. After warmup it measures UDP payloads in both directions, estimated IP uplink rate, goodput and concurrent echo p99 during an 8 MiB upload capped at 12 Mbit/s. Tests UDP payload ceilings of 1392 and 1391 bytes with three independent authentication attempts each (1.2 s per attempt), silently dropping oversize datagrams in both directions.
+- `TestPathLimits`: compares plain, fixed and adaptive Meow without the Chrome parrot on IPv4 and, where available, IPv6 loopback. After warmup it measures UDP payloads in both directions, estimated IP uplink rate, goodput and concurrent echo p99 during an 8 MiB upload capped at 12 Mbit/s. Tests UDP payload ceilings of 1392 and 1391 bytes with three independent authentication attempts each (1.2 s per attempt), silently dropping oversize datagrams in both directions.
 - `TestMeowAdaptiveMTU`: drops oversized UDP packets both ways. Checks failure below the floor at 1235 bytes, then TCP echo and a fragmented 4096-byte UDP echo at ceilings from 1236 to 1392 bytes.
 - `TestLoadedFirstByte`: four 2 MiB streams share one authenticated connection, upload and download separately, both senders capped at 12 Mbit/s. Start a short stream every 25 ms, compare `stream_startup` on and off, and report p95/p99 from stream dial to first application byte alongside aggregate bulk goodput. Exclude samples after the first bulk completion.
 
@@ -125,7 +125,7 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 
 Run in `work/` on Linux with Python 3, iproute2, util-linux, IPv6, `/dev/net/tun` and user/network namespaces available. The script captures on private veth endpoints only, retaining temporary timestamps, ports and lengths. It contacts no external servers. Two TUN interfaces each add an IPv4/UDP wrapper (56 bytes total). A user-space queue adds 8 ms each way, at most 65 ms of queueing, 60 Mbit/s downstream and `--up` Mbit/s upstream.
 
-Compare plain, Gecko, fixed and adaptive Meow for each address family without the Chrome parrot. Each case makes three authentication attempts and, on success, uploads 2 MiB capped at 6 Mbit/s. Reports goodput, loaded echo p99, UDP bytes both ways and captured inner and outer IP rates. Compare the inner rate to `max_mbps`; the outer rate includes both tunnels. An outer MTU of 1410 leaves 1354 bytes for the inner IP packet, too small for full-size fixed Meow. This is not a WAN benchmark.
+Compare plain, fixed and adaptive Meow for each address family without the Chrome parrot. Each case makes three authentication attempts and, on success, uploads 2 MiB capped at 6 Mbit/s. Reports goodput, loaded echo p99, UDP bytes both ways and captured inner and outer IP rates. Compare the inner rate to `max_mbps`; the outer rate includes both tunnels. An outer MTU of 1410 leaves 1354 bytes for the inner IP packet, too small for full-size fixed Meow. This is not a WAN benchmark.
 
 Lab subprocesses default to `QUIC_GO_DISABLE_GSO=1` so plain QUIC sends individual datagrams like both framed modes. Production settings are unchanged. To reproduce the pinned quic-go plain GSO fallback race, add `-race` to `go test -c` and prefix the second Python command with `QUIC_GO_DISABLE_GSO=0`.
 

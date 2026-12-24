@@ -762,7 +762,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	s.pathAddr.Store(&pathLocalAddr{next.socket.LocalAddr()})
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
-	cc := pathCongestion(s.client.congestion, s.remote, s.client.geckoPassword != "")
+	cc := pathCongestion(s.client.congestion, s.remote)
 	s.sender = congestion.NewSender(s.initialSize, cc)
 	s.quicConn.SetCongestionControl(s.sender)
 	s.watch.setSender(s.sender)

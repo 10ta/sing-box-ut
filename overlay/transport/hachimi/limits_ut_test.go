@@ -84,7 +84,7 @@ func measureHandshakes(t *testing.T, mode testObfsMode, address string, limit in
 	for range trials {
 		client, err := NewClient(ClientOptions{
 			Context: ctx, Dialer: N.SystemDialer, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
-			GeckoPassword: mode.gecko, MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
+			MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -119,7 +119,7 @@ func measureCappedUpload(t *testing.T, mode testObfsMode, address string, header
 	server := startTestServiceAt(t, ctx, mode, transferHandler{}, func(pc net.PacketConn) net.PacketConn { meter.PacketConn = pc; return meter }, address)
 	client, err := NewClient(ClientOptions{
 		Context: ctx, Dialer: N.SystemDialer, ServerAddress: server, Password: testPassword, TLSConfig: clientTLS(t, ctx),
-		GeckoPassword: mode.gecko, MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
+		MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
 		Congestion: congestion.Options{Limiter: congestion.NewRateLimiter(mbps * 1_000_000 / 8)},
 	})
 	if err != nil {
@@ -169,18 +169,15 @@ func TestPathCongestion(t *testing.T) {
 	limiter := congestion.NewRateLimiter(1_000_000)
 	for _, tc := range []struct {
 		peer          string
-		gecko         bool
 		framing, want uint64
 	}{
-		{"192.0.2.1:443", false, 0, 0},
-		{"[::ffff:192.0.2.1]:443", false, 36, 36},
-		{"[2001:db8::1]:443", false, 0, 20},
-		{"[2001:db8::1]:443", false, 36, 56},
-		{"[2001:db8::1]:443", true, 0, 28},
-		{"192.0.2.1:443", true, 0, 8},
+		{"192.0.2.1:443", 0, 0},
+		{"[::ffff:192.0.2.1]:443", 36, 36},
+		{"[2001:db8::1]:443", 0, 20},
+		{"[2001:db8::1]:443", 36, 56},
 	} {
 		base := congestion.Options{Limiter: limiter, DatagramOverhead: tc.framing}
-		cc := pathCongestion(base, M.ParseSocksaddr(tc.peer), tc.gecko)
+		cc := pathCongestion(base, M.ParseSocksaddr(tc.peer))
 		if cc.Limiter != limiter || cc.DatagramOverhead != tc.want {
 			t.Fatalf("%+v: overhead=%d, shared=%v", tc, cc.DatagramOverhead, cc.Limiter == limiter)
 		}

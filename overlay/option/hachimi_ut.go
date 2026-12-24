@@ -2,14 +2,11 @@ package option
 
 import "github.com/sagernet/sing/common/json/badoption"
 
-// MinPacketSize and MaxPacketSize apply to gecko only. AdaptiveMTU is meow only.
 type HachimiObfs struct {
-	Type          string `json:"type,omitempty" enum:"gecko,meow"`
-	Password      string `json:"password,omitempty"`
-	MinPacketSize int    `json:"min_packet_size,omitempty"`
-	MaxPacketSize int    `json:"max_packet_size,omitempty"`
-	AdaptiveMTU   bool   `json:"adaptive_mtu,omitempty"`
-	FEC           bool   `json:"fec,omitempty"` // experimental, meow only, both ends
+	Type        string `json:"type,omitempty" enum:"meow"`
+	Password    string `json:"password,omitempty"`
+	AdaptiveMTU bool   `json:"adaptive_mtu,omitempty"`
+	FEC         bool   `json:"fec,omitempty"` // experimental, both ends
 }
 
 type HachimiInboundOptions struct {

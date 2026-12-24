@@ -82,14 +82,13 @@ func testCertificate(t *testing.T) (string, string) {
 }
 
 type testObfsMode struct {
-	name, gecko, meow string
-	adaptive          bool
-	fec               bool
+	name, meow string
+	adaptive   bool
+	fec        bool
 }
 
 var testObfs = []testObfsMode{
 	{name: "plain"},
-	{name: "gecko", gecko: "gecko-password"},
 	{name: "meow", meow: "meow-password"},
 }
 
@@ -133,7 +132,6 @@ func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, han
 	service, err := NewService[int](ServiceOptions{
 		Context:         ctx,
 		Logger:          logger,
-		GeckoPassword:   mode.gecko,
 		MeowPassword:    mode.meow,
 		MeowAdaptiveMTU: mode.adaptive,
 		MeowFEC:         mode.fec,
@@ -249,7 +247,6 @@ func TestHachimiLoopback(t *testing.T) {
 				Dialer:        N.SystemDialer,
 				Logger:        log.NewNOPFactory().Logger(),
 				ServerAddress: server,
-				GeckoPassword: mode.gecko,
 				MeowPassword:  mode.meow,
 				ChromeParrot:  mode.meow != "", // default in the outbound
 				Password:      testPassword,

@@ -42,7 +42,7 @@ func TestTunnelLab(t *testing.T) {
 					peer, err := NewClient(ClientOptions{
 						Context: ctx, Dialer: N.SystemDialer, ServerAddress: M.ParseSocksaddr(endpoint),
 						Password: testPassword, TLSConfig: clientTLS(t, ctx),
-						GeckoPassword: mode.gecko, MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
+						MeowPassword: mode.meow, MeowAdaptiveMTU: mode.adaptive,
 						Congestion: congestion.Options{Limiter: congestion.NewRateLimiter(6_000_000 / 8)},
 					})
 					if err != nil {

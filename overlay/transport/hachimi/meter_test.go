@@ -91,7 +91,7 @@ func TestWireMeter(t *testing.T) {
 				server := startTestService(t, ctx, mode, transferHandler{}, func(pc net.PacketConn) net.PacketConn { meter.PacketConn = pc; return meter })
 				client, err := NewClient(ClientOptions{
 					Context: ctx, Dialer: N.SystemDialer, Logger: log.NewNOPFactory().Logger(), ServerAddress: server,
-					GeckoPassword: mode.gecko, MeowPassword: mode.meow,
+					MeowPassword: mode.meow,
 					ChromeParrot: true, TLSConfig: clientTLS(t, ctx), Password: testPassword,
 				})
 				if err != nil {

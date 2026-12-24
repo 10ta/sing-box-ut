@@ -116,16 +116,13 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		udpTimeout = C.UDPTimeout
 	}
 	hysteriaService, err := hachimi.NewService[int](hachimi.ServiceOptions{
-		Context:            ctx,
-		Logger:             logger,
-		MeowPassword:       obfs.meowPassword,
-		MeowAdaptiveMTU:    obfs.adaptiveMTU,
-		MeowFEC:            obfs.fec,
-		Trace:              options.HachimiTrace,
-		GeckoPassword:      obfs.geckoPassword,
-		GeckoMinPacketSize: obfs.minPacketSize,
-		GeckoMaxPacketSize: obfs.maxPacketSize,
-		TLSConfig:          tlsConfig,
+		Context:         ctx,
+		Logger:          logger,
+		MeowPassword:    obfs.meowPassword,
+		MeowAdaptiveMTU: obfs.adaptiveMTU,
+		MeowFEC:         obfs.fec,
+		Trace:           options.HachimiTrace,
+		TLSConfig:       tlsConfig,
 		QUICOptions: qtls.QUICOptions{
 			IdleTimeout:             options.IdleTimeout.Build(),
 			KeepAlivePeriod:         options.KeepAlivePeriod.Build(),
