@@ -17,6 +17,7 @@ C, R, S = (f'manbo{os.getpid()}{side}' for side in 'crs')
 CLIENT = {4: '10.77.1.2', 6: 'fd77:1::2'}
 SERVER = {4: '10.77.2.2', 6: 'fd77:2::2'}
 PORT = 27029
+SO_RCVBUFFORCE = 33  # not in the socket module
 
 
 class Failure(Exception):
@@ -171,7 +172,7 @@ class Echo:
     def __init__(self, family, port=PORT):
         with enter(S):
             self.socket = socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUFFORCE, 16 << 20)
+            self.socket.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 16 << 20)
             self.socket.bind((SERVER[family], port))
         self.sources = {}
         self.thread = threading.Thread(target=self.loop, daemon=True)
@@ -203,7 +204,7 @@ class Capture:
     def __init__(self):
         with enter(R):
             self.socket = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUFFORCE, 64 << 20)
+            self.socket.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 64 << 20)
             self.socket.bind(('mbrs', 0))
         self.socket.settimeout(0.2)
         self.packets, self.running = [], True

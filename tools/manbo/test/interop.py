@@ -16,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lab import C, CLIENT, PORT, S, SERVER, Capture, Echo, Failure, Lab, check, enter, host, run, wait  # noqa: E402
+from lab import C, CLIENT, PORT, S, SERVER, SO_RCVBUFFORCE, Capture, Echo, Failure, Lab, check, enter, host, run, wait  # noqa: E402
 
 ENTRY = 27129
 LOOPBACK = {4: '127.0.0.1', 6: '::1'}
@@ -32,7 +32,7 @@ def content(size, seed=0):
 def client_socket(target, family):
     with enter(C):
         s = socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUFFORCE, 16 << 20)
+        s.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 16 << 20)
         s.connect(target)
     s.settimeout(5)
     return s

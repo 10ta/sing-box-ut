@@ -406,13 +406,12 @@ func TestLimitAndRelease(t *testing.T) {
 	n := newNetwork()
 	r, entry, _ := startRelay(t, n)
 	for i := range maxPaths + 10 {
-		c := dial(t, entry, 0)
+		c := dial(t, entry, 0) // stays open: its port must not be given out again
 		if i < maxPaths {
 			c.mustEcho("fill")
 		} else if _, err := c.echo("too many", 20*time.Millisecond); err == nil {
 			t.Fatal("more paths than allowed")
 		}
-		c.Close()
 	}
 	if dropped := r.stats.dropLimit.Load(); dropped != 10 {
 		t.Errorf("%d datagrams dropped at the limit, want 10", dropped)
