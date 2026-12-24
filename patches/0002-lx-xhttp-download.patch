@@ -1,9 +1,9 @@
 diff --git a/option/v2ray_xhttp.go b/option/v2ray_xhttp.go
-index fa772ae..806b2a7 100644
+index e4e396e..16d9dc7 100644
 --- a/option/v2ray_xhttp.go
 +++ b/option/v2ray_xhttp.go
-@@ -49,6 +49,10 @@ type V2RayXHTTPOptions struct {
- 	// stream-one dial can hang until timeout.
+@@ -47,6 +47,10 @@ type V2RayXHTTPOptions struct {
+ 	// or a proxy in front of it that rejects a gRPC content type.
  	NoGRPCHeader bool `json:"no_grpc_header,omitempty"`
  
 +	// ut: Download sends the download half of stream-up/packet-up to another
@@ -46,7 +46,7 @@ index 0000000..5f84a0c
 +	V2RayXHTTPOptions
 +}
 diff --git a/transport/v2rayxhttp/client.go b/transport/v2rayxhttp/client.go
-index 02f664e..381770e 100644
+index 73baa5b..3975cd3 100644
 --- a/transport/v2rayxhttp/client.go
 +++ b/transport/v2rayxhttp/client.go
 @@ -82,6 +82,9 @@ type Client struct {
@@ -91,9 +91,9 @@ index 02f664e..381770e 100644
  	return &Client{
 +		download:       download,
  		ctx:            ctx,
- 		dialer:         dialer,
  		serverAddr:     serverAddr,
-@@ -312,6 +334,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
+ 		xmux:           xmux,
+@@ -310,6 +332,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
  
  func (c *Client) Close() error {
  	c.xmux.Close()
@@ -104,14 +104,14 @@ index 02f664e..381770e 100644
  }
  
 diff --git a/transport/v2rayxhttp/conn.go b/transport/v2rayxhttp/conn.go
-index f19b555..0f9bbcf 100644
+index fb04335..bfddc91 100644
 --- a/transport/v2rayxhttp/conn.go
 +++ b/transport/v2rayxhttp/conn.go
-@@ -191,7 +191,14 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient
+@@ -184,7 +184,14 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient
  	// lx: SPEC 072 — conn-scoped request context; see dialStreamOne.
  	connCtx, connCancel := context.WithCancel(sniffGuardRequestContext(ctx, trace.requestContext(c.transportContext()))) // lx: SPEC 139, 060 — the trace and the sniff guard attempt, not the dial's cancellation
  	// Download: GET response body (no seq — stream mode).
--	downReq, err := c.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
+-	downReq := c.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
 +	// ut: downloadSettings — the GET is shaped by and sent over the download
 +	// endpoint when one is configured (downloadLeg returns c otherwise).
 +	down, downXmux, err := c.downloadLeg(ctx, xmuxClient, release)
@@ -119,12 +119,12 @@ index f19b555..0f9bbcf 100644
 +		connCancel()
 +		return nil, err
 +	}
-+	downReq, err := down.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
- 	if err != nil {
- 		connCancel()
- 		return nil, err
-@@ -209,7 +216,8 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient
- 	conn := newSplitConn(pipeReader, pipeWriter, c.serverAddr, release)
++	downReq := down.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
+ 
+ 	// Upload: streamed body request using the configured upload method.
+ 	pipeReader, pipeWriter := io.Pipe()
+@@ -194,7 +201,8 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient
+ 	conn := newStreamConn(pipeReader, pipeWriter, c.serverAddr, release)
  	conn.cancel = connCancel
  	go func() {
 -		downResp, err := xmuxClient.roundTrip(downReq)
@@ -133,24 +133,22 @@ index f19b555..0f9bbcf 100644
  		trace.response(downResp, err) // lx: SPEC 139
  		if err != nil {
  			conn.fail(E.Cause(err, "open download"))
-@@ -287,7 +295,13 @@ func (c *Client) dialPacketUp(ctx context.Context, sessionID string, xmuxClient
+@@ -272,13 +280,20 @@ func (c *Client) dialPacketUp(ctx context.Context, sessionID string, xmuxClient
  	_ = ctx
  	connCtx, connCancel := context.WithCancel(sniffGuardRequestContext(ctx, trace.requestContext(c.transportContext()))) // lx: SPEC 139, 060 — the trace and the sniff guard attempt, not the dial's cancellation
  	// Download stream: GET with the session id but no seq (downlink).
--	downReq, err := c.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
 +	// ut: downloadSettings — see dialStreamUp.
 +	down, downXmux, err := c.downloadLeg(ctx, xmuxClient, release)
 +	if err != nil {
 +		connCancel()
 +		return nil, err
 +	}
-+	downReq, err := down.newRequest(connCtx, http.MethodGet, sessionID, "", nil)
- 	if err != nil {
- 		connCancel()
- 		return nil, err
-@@ -295,7 +309,8 @@ func (c *Client) dialPacketUp(ctx context.Context, sessionID string, xmuxClient
+ 	downCtx, downCancel := context.WithCancel(connCtx)
+-	downReq := c.newRequest(downCtx, http.MethodGet, sessionID, "", nil)
++	downReq := down.newRequest(downCtx, http.MethodGet, sessionID, "", nil)
  	conn := newPacketConn(connCtx, c, sessionID, c.serverAddr, release)
  	conn.cancel = connCancel
+ 	conn.cancelDownload = downCancel
  	go func() {
 -		downResp, err := xmuxClient.roundTrip(downReq)
 +		// ut: the download endpoint's pool when split.
@@ -158,7 +156,7 @@ index f19b555..0f9bbcf 100644
  		trace.response(downResp, err) // lx: SPEC 139
  		if err != nil {
  			conn.fail(E.Cause(err, "open download"))
-@@ -482,12 +497,12 @@ type connBreaker struct {
+@@ -465,12 +480,12 @@ type connBreaker struct {
  func (b *connBreaker) noteRead(err error) {
  	if err == nil {
  		if !b.readOK.Swap(true) {
@@ -175,7 +173,7 @@ index f19b555..0f9bbcf 100644
  
 diff --git a/transport/v2rayxhttp/download_ut.go b/transport/v2rayxhttp/download_ut.go
 new file mode 100644
-index 0000000..6eb8b6f
+index 0000000..72d7dbe
 --- /dev/null
 +++ b/transport/v2rayxhttp/download_ut.go
 @@ -0,0 +1,119 @@
@@ -261,10 +259,11 @@ index 0000000..6eb8b6f
 +
 +// downloadLeg returns the client that shapes the download GET and the pooled
 +// connection that carries it. Without a download endpoint that is the upload
-+// side itself. With one, a connection is taken from the download pool and its
-+// release is chained onto the dial's release handle, so every path that
-+// releases the dial (Close, fail, a failed raise, a DialContext error) returns
-+// both pooled connections exactly once.
++// side itself. With one, a connection is taken from the download pool, which
++// counts the stream on it as it hands it out, and its release is chained onto
++// the dial's release handle, so every path that releases the dial (Close, fail,
++// a failed raise, a DialContext error) returns both pooled connections exactly
++// once.
 +func (c *Client) downloadLeg(ctx context.Context, xmuxClient *xmuxClient, release *xmuxRelease) (*Client, *xmuxClient, error) {
 +	if c.download == nil {
 +		return c, xmuxClient, nil
@@ -273,7 +272,6 @@ index 0000000..6eb8b6f
 +	if err != nil {
 +		return nil, nil, E.Cause(err, "v2ray-xhttp: download")
 +	}
-+	downXmux.addOpenUsage(1)
 +	release.next = newXmuxRelease(downXmux)
 +	return c.download, downXmux, nil
 +}
@@ -300,10 +298,10 @@ index 0000000..6eb8b6f
 +}
 diff --git a/transport/v2rayxhttp/download_ut_test.go b/transport/v2rayxhttp/download_ut_test.go
 new file mode 100644
-index 0000000..cb5ae40
+index 0000000..9cdac4d
 --- /dev/null
 +++ b/transport/v2rayxhttp/download_ut_test.go
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,313 @@
 +package v2rayxhttp
 +
 +// ut: tests for the XHTTP download endpoint (downloadSettings). Two plain
@@ -436,6 +434,19 @@ index 0000000..cb5ae40
 +	return total
 +}
 +
++// waitReleased waits until both pools are idle: a packet-up conn delivers what
++// it accepted in the background after Close and releases them then.
++func waitReleased(t *testing.T, client *Client) {
++	t.Helper()
++	deadline := time.Now().Add(5 * time.Second)
++	for poolUsage(client.xmux) != 0 || poolUsage(client.download.xmux) != 0 {
++		if time.Now().After(deadline) {
++			t.Fatalf("open usage up=%d down=%d, want 0/0", poolUsage(client.xmux), poolUsage(client.download.xmux))
++		}
++		time.Sleep(5 * time.Millisecond)
++	}
++}
++
 +func TestDownloadSplit(t *testing.T) {
 +	for _, mode := range []string{modeStreamUp, modePacketUp, modeAuto} {
 +		t.Run(mode, func(t *testing.T) {
@@ -482,11 +493,43 @@ index 0000000..cb5ae40
 +			}
 +			conn.Close()
 +			conn.Close() // idempotent: a second Close must not drive usage negative
-+			if poolUsage(client.xmux) != 0 || poolUsage(client.download.xmux) != 0 {
-+				t.Fatalf("after Close usage up=%d down=%d, want 0/0", poolUsage(client.xmux), poolUsage(client.download.xmux))
-+			}
++			waitReleased(t, client)
 +		})
 +	}
++}
++
++// TestDownloadSplitClose: closing right after a write still delivers it to the
++// upload server, ends the download GET on the other one and releases a Read
++// blocked in its body.
++func TestDownloadSplitClose(t *testing.T) {
++	up, down := newSplitServer(t), newSplitServer(t)
++	client := newSplitClient(t, up, splitOptions(modePacketUp, down))
++	conn, err := client.DialContext(context.Background())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := io.ReadFull(conn, make([]byte, 4)); err != nil {
++		t.Fatal(err)
++	}
++	blocked := make(chan error, 1)
++	go func() {
++		_, err := conn.Read(make([]byte, 1))
++		blocked <- err
++	}()
++	if _, err := conn.Write([]byte("last")); err != nil {
++		t.Fatal(err)
++	}
++	conn.Close()
++	up.wait(t, http.MethodPost)
++	select {
++	case err := <-blocked:
++		if err == nil {
++			t.Fatal("a Read after Close returned data")
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("Close did not release the blocked Read")
++	}
++	waitReleased(t, client)
 +}
 +
 +func TestDownloadRejected(t *testing.T) {
@@ -567,9 +610,7 @@ index 0000000..cb5ae40
 +				if n := up.count(http.MethodGet); n != 0 {
 +					t.Fatalf("download fell back to the upload server (%d GETs)", n)
 +				}
-+				if poolUsage(client.xmux) != 0 || poolUsage(client.download.xmux) != 0 {
-+					t.Fatalf("usage up=%d down=%d after failure, want 0/0", poolUsage(client.xmux), poolUsage(client.download.xmux))
-+				}
++				waitReleased(t, client)
 +			})
 +		}
 +	}
@@ -604,7 +645,7 @@ index ec99f19..31ea1cc 100644
  
  // TestHTTP1StreamModes: every long request (download GET, streamed POST) is
 diff --git a/transport/v2rayxhttp/xmux.go b/transport/v2rayxhttp/xmux.go
-index a1d6c02..97eb7c5 100644
+index b3b4615..d5e0696 100644
 --- a/transport/v2rayxhttp/xmux.go
 +++ b/transport/v2rayxhttp/xmux.go
 @@ -206,6 +206,9 @@ func (c *xmuxClient) roundTrip(request *http.Request) (*http.Response, error) {

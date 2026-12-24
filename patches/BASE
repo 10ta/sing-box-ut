@@ -3,4 +3,4 @@
 # pinned versions moved on. Update both lines whenever the patches are
 # regenerated (AGENTS.md → Commands).
 UPSTREAM_REF=v1.15.0-beta.5
-LX_REF=3b77778a22b8a2a437c2153cda91b41ce89db4f7
+LX_REF=4ac54feecdee1dcc0c55e5d71da67be0071019fe
