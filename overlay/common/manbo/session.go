@@ -8,8 +8,7 @@ const (
 	fullWindow  = 0x3400000
 	synWindow   = 0xffff
 
-	handshakeRetry   = 2 * time.Second
-	handshakeTimeout = 8 * time.Second // the first SYN and 3 retries
+	handshakeTimeout = 8 * time.Second
 
 	keepaliveAfter    = 180 * time.Second
 	keepaliveInterval = 10 * time.Second
@@ -24,6 +23,11 @@ const (
 
 // Our own limits.
 const (
+	// The original waits 2 s. A SYN or its answer is lost as often as any other
+	// packet, and a path that opens is waited for. It has to stay above a round
+	// trip: the original resets a connection for a SYN after the handshake.
+	handshakeRetry = time.Second
+
 	maxHeld      = 64
 	maxHeldBytes = 96 << 10
 	// A held datagram older than this has been retransmitted by QUIC.
@@ -403,7 +407,7 @@ func (s *Session) lost(now time.Duration, event Event) Event {
 	return event
 }
 
-// Tick handles what is due. Call it about once a second.
+// Tick handles what is due. Call it at least once a second.
 func (s *Session) Tick(now time.Duration) Event {
 	switch s.state {
 	case Idle:

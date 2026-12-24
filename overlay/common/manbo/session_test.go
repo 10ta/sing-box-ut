@@ -222,8 +222,8 @@ func TestHandshakeTimeout(t *testing.T) {
 			t.Fatal("no end")
 		}
 	}
-	if event != TimedOut || b.now-start != 8*time.Second || syns != 4 {
-		t.Fatalf("event %v after %v and %d SYNs, want a timeout after 8s and 4", event, b.now-start, syns)
+	if event != TimedOut || b.now-start != 8*time.Second || syns != 8 {
+		t.Fatalf("event %v after %v and %d SYNs, want a timeout after 8s and 8", event, b.now-start, syns)
 	}
 	if last := b.out[len(b.out)-1]; last[13] != RST {
 		t.Fatal("no reset at the end")

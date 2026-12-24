@@ -23,7 +23,8 @@ const (
 	// The system's socket buffers, the size quic-go asks for.
 	socketBuffer = 8 << 20
 
-	tickInterval = time.Second
+	// The delay this adds to a repeated SYN.
+	tickInterval = 250 * time.Millisecond
 	// A tick this late means that the machine has slept.
 	sleepGap = 15 * time.Second
 )
