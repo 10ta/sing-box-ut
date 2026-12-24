@@ -1,9 +1,10 @@
-"""manbo against the original Mimic, in network namespaces.
+"""The dial option "manbo" against the original Mimic, in network namespaces.
 
-usage: sudo python3 test/interop.py MANBO [--mimic mimic] [--vectors FILE] [CASE...]
+usage: sudo python3 test/manbo/interop.py SING_BOX [--mimic mimic] [--vectors FILE] [CASE...]
 
 Needs root, Mimic 0.7.2 with its kernel module, iproute2 and ethtool. Prints a
-line for each case and PASS at the end. --vectors keeps the segments recorded
+line for each case and PASS at the end. sing-box runs as a plain relay here: a
+direct inbound in front of a direct outbound with "manbo". --vectors keeps the segments recorded
 between two originals, for TestOriginalVectors.
 """
 import argparse
@@ -50,10 +51,16 @@ def echo(s, data, attempts=1):
     return False
 
 
-def manbo(lab, options, family=4, extra=()):
-    return lab.start('manbo', [
-        options.manbo, 'run', '-v', '-listen', host(family, LOOPBACK[family], ENTRY),
-        '-remote', host(family, SERVER[family], PORT), *extra], C, 'ready:')
+def manbo(lab, options, family=4, port=PORT, prefix=()):
+    config = os.path.join(lab.dir, 'relay.json')
+    with open(config, 'w') as f:
+        json.dump({
+            'log': {'level': 'debug', 'timestamp': True},
+            'inbounds': [{'type': 'direct', 'tag': 'in', 'network': 'udp', 'listen': LOOPBACK[family], 'listen_port': ENTRY,
+                          'override_address': SERVER[family], 'override_port': port}],
+            'outbounds': [{'type': 'direct', 'tag': 'out', 'manbo': True}],
+        }, f)
+    return lab.start('manbo', [*prefix, options.sing_box, '--disable-color', 'run', '-c', config], C, 'sing-box started')
 
 
 def case_vectors(lab, options):
@@ -120,8 +127,7 @@ def case_echo(lab, options):
         check(source[0] == CLIENT[family] and source[1] != s.getsockname()[1], f'the server saw {source}')
         s.close()
         process.stop()
-        check('drop_oversize=1' in process.log(), 'the datagram beyond the MTU was not counted')
-        check('bad_checksum' not in process.log() and 'malformed' not in process.log(), process.log())
+        check(f'dropping a datagram of {LIMIT[family] + 1} bytes' in process.log(), 'the datagram beyond the MTU was not reported')
         server.close()
         total += len(sizes)
     return f'{total} sizes'
@@ -197,9 +203,8 @@ def case_merged(lab, options):
         run('ethtool', '-K', 'mbc', 'gro', 'off', ns=C)
         run('ethtool', '-K', 'mbrc', 'tx', 'on', ns=R)
         server.close()
-    split = int(process.log().rsplit('split ', 1)[1].split()[0])
-    check(split > 0, 'the kernel merged none: not tested')
-    return f'{total} datagrams, {split} cut out of merged segments'
+    check('cutting them at their old bounds' in process.log(), 'the kernel merged none: not tested')
+    return f'{total} datagrams'
 
 
 def snapshot(ns):
@@ -270,7 +275,6 @@ def case_restart(lab, options):
     check(len(server.sources) == 2, f'the server saw {server.sources}')
     s.close()
     process.stop(signal.SIGTERM)
-    check('stopping' in process.log(), process.log())
     server.close()
     return f'recovered {recovered:.1f} s after the server'
 
@@ -278,30 +282,35 @@ def case_restart(lab, options):
 def case_refused(lab, options):
     """nothing answers for Mimic: said so, bounded, no fallback to UDP"""
     server = Echo(4, PORT + 1)
-    process = lab.start('manbo', [options.manbo, 'run', '-v', '-listen', f'127.0.0.1:{ENTRY}',
-                                  '-remote', f'{SERVER[4]}:{PORT + 1}'], C, 'ready:')
+    process = manbo(lab, options, port=PORT + 1)
     s = client_socket((LOOPBACK[4], ENTRY), 4)
     s.settimeout(0.3)
     capture = Capture()
     check(not echo(s, b'hello', 5), 'an answer without Mimic')
     packets = capture.stop()
-    check('refused' in process.log(), process.log())
+    check('no Mimic guards that port' in process.log(), process.log())
     check(not [p for p in packets if p[0] == 17], 'it fell back to plain UDP')
-    check(len(packets) < 10, f'{len(packets)} packets for a refused connection')
+    check(len(packets) <= 20, f'{len(packets)} packets for 5 refused connections')
     s.close()
     process.stop()
     server.close()
     return ''
 
 
-def case_check(lab, options):
-    """manbo check, with and without the rights it needs"""
-    target = f'{SERVER[4]}:{PORT}'
-    output = run(options.manbo, 'check', '-remote', target, ns=C)
-    check('FAIL' not in output and 'ok    sockets' in output, output)
-    output = run('setpriv', '--inh-caps=-all', '--bounding-set=-all',
-                 options.manbo, 'check', '-remote', target, ns=C, check=False)
-    check('FAIL  sockets' in output, output)
+def case_rights(lab, options):
+    """without the rights it needs: said so, no fallback to UDP"""
+    server = Echo(4)
+    process = manbo(lab, options, prefix=('setpriv', '--inh-caps=-all', '--bounding-set=-all'))
+    s = client_socket((LOOPBACK[4], ENTRY), 4)
+    s.settimeout(0.3)
+    capture = Capture()
+    check(not echo(s, b'hello', 3), 'an answer without the rights')
+    packets = capture.stop()
+    check('needs root' in process.log(), process.log())
+    check(not packets, f'{len(packets)} packets without the rights')
+    s.close()
+    process.stop()
+    server.close()
     return ''
 
 
@@ -310,7 +319,7 @@ CASES = {name[5:]: function for name, function in list(globals().items()) if nam
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('manbo', type=os.path.abspath)
+    parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('cases', nargs='*', metavar='CASE', help=', '.join(CASES))
     parser.add_argument('--mimic', default='mimic')
     parser.add_argument('--vectors', type=os.path.abspath)

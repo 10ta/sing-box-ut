@@ -98,6 +98,7 @@ type Conn struct {
 
 	tooLong sync.Once
 	merged  sync.Once
+	cut     sync.Once
 }
 
 // Dial reserves a port and starts to receive on it. It sends nothing.
@@ -228,6 +229,11 @@ func (c *Conn) segment(r received) {
 	for more := true; more; {
 		var part Segment
 		part, more = segment.Cut(r.segmentSize)
+		if more {
+			c.cut.Do(func() {
+				c.logger.Debug("manbo: ", c.flow.Local, ": the system merges incoming segments; cutting them at their old bounds")
+			})
+		}
 		c.inbound(&part)
 	}
 }

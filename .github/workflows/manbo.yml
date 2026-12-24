@@ -1,13 +1,18 @@
-# Checks tools/manbo. Never publishes: the binaries are artifacts of the run.
-# interop runs the original Mimic (kernel module included) and the sing-box of
-# the latest release, in network namespaces of the runner.
+# Checks the dial option "manbo" (docs/manbo.md) where the test workflow cannot:
+# against the original Mimic, kernel module included, in network namespaces of
+# the runner, and with the real WinDivert driver on Windows. Publishes nothing.
 name: manbo
 
 on:
   push:
     branches-ignore: [dashboard-pages]
     paths:
-      - tools/manbo/**
+      - overlay/common/dialer/**
+      - overlay/common/manbo/**
+      - overlay/common/tlsspoof/**
+      - overlay/common/windivert/**
+      - patches/0009-manbo.patch
+      - test/manbo/**
       - .github/workflows/manbo.yml
   workflow_dispatch:
 
@@ -19,68 +24,73 @@ permissions:
   contents: read
 
 env:
-  BASH_ENV: test/ci-env.sh
+  BASH_ENV: test/manbo/ci-env.sh
 
 defaults:
   run:
     shell: bash
-    working-directory: tools/manbo
 
 jobs:
-  unit:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
+      - run: scripts/prepare.sh work
+      - id: go
+        run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
         with:
-          go-version-file: tools/manbo/go.mod
-          cache-dependency-path: tools/manbo/go.sum
-      - name: Format, modules and vet for every platform
-        if: runner.os == 'Linux'
+          go-version: ${{ steps.go.outputs.version }}
+          cache-dependency-path: work/go.sum
+      - name: Vet for every platform
         run: |
-          test -z "$(gofmt -l . | tee /dev/stderr)"
-          go mod tidy -diff
-          for target in linux/amd64 linux/arm64 android/arm64 windows/amd64 windows/arm64; do
+          cd work
+          for target in linux/arm64 android/arm64 windows/amd64 windows/386 windows/arm64 darwin/arm64; do
             echo "$target"
-            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go vet ./...
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go vet ./common/manbo/... ./common/dialer/ ./common/windivert/
           done
-      - run: go test -count=1 ./...
-      - run: go test -count=1 -race ./...
+      - name: Build
+        run: |
+          mkdir -p dist
+          scripts/build.sh work dist/sing-box
+          cp -r work/common/manbo/testdata dist/
+          cd work
+          for package in manbo windivert; do
+            CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "../dist/$package.test.exe" "./common/$package/"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manbo-test
+          path: dist/
+          compression-level: 1
+          retention-days: 3
       - name: Fuzz and benchmarks
         env:
           REPORT: 1
-        if: runner.os == 'Linux'
         run: |
-          go test -run '^$' -fuzz '^FuzzReceive$' -fuzztime 30s ./internal/mimic
-          go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 30s ./internal/mimic
-          go test -run '^$' -bench . -benchmem ./...
+          cd work
+          go test -run '^$' -fuzz '^FuzzReceive$' -fuzztime 30s ./common/manbo
+          go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 30s ./common/manbo
+          go test -run '^$' -bench . -benchmem ./common/manbo
 
-  build:
-    runs-on: ubuntu-24.04
+  windows:
+    needs: build
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/download-artifact@v5
         with:
-          go-version-file: tools/manbo/go.mod
-          cache-dependency-path: tools/manbo/go.sum
-      - run: |
-          for target in linux/amd64 linux/arm64 android/arm64 windows/amd64 windows/arm64; do
-            name=manbo_${target/\//_}
-            case $target in windows/*) name=$name.exe ;; esac
-            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath \
-              -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o "dist/$name" ./cmd/manbo
-          done
-          cd dist && sha256sum * | tee SHA256SUMS && ls -l
-      - uses: actions/upload-artifact@v4
-        with:
-          name: manbo
-          path: tools/manbo/dist/
+          name: manbo-test
+          path: dist
+      - name: Unit tests
+        run: cd dist && ./windivert.test.exe -test.run 'Filter|Inbound|Address' && ./manbo.test.exe
+      - name: The real driver, with a real TCP server
+        env:
+          MANBO_LIVE: github.com:443
+          REPORT: 1
+        run: cd dist && ./manbo.test.exe -test.v -test.run TestLiveHandshake
 
   interop:
     needs: build
@@ -88,14 +98,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: tools/manbo/go.mod
-          cache-dependency-path: tools/manbo/go.sum
       - uses: actions/download-artifact@v5
         with:
-          name: manbo
-          path: tools/manbo/dist
+          name: manbo-test
+          path: dist
       - name: Install Mimic 0.7.2
         run: |
           base=https://github.com/hack3ric/mimic/releases/download/v0.7.2
@@ -113,37 +119,24 @@ jobs:
           sudo apt-get install -yq "$RUNNER_TEMP"/mimic/*.deb
           sudo modprobe mimic
           mimic --version
-      - name: Fetch sing-box
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/sing-box"
-          gh release download -R "$GITHUB_REPOSITORY" -p sing-box_linux_amd64.tar.gz -D "$RUNNER_TEMP/sing-box"
-          tar -xzf "$RUNNER_TEMP/sing-box/sing-box_linux_amd64.tar.gz" -C "$RUNNER_TEMP/sing-box"
-          install -m 755 "$(find "$RUNNER_TEMP/sing-box" -type f -name sing-box)" dist/sing-box
-          dist/sing-box version
-      - run: chmod +x dist/manbo_linux_amd64
-      - name: Documentation and examples
-        run: python3 test/check-docs.py dist/sing-box
-      - name: manbo against the original
+          chmod +x dist/sing-box
+      - name: Against the original
         env:
           REPORT: 1
-        run: sudo timeout -s INT -k 30 300 python3 test/interop.py dist/manbo_linux_amd64 --vectors dist/vectors.json
-      - name: Vectors of the original
-        run: MANBO_VECTORS="$PWD/dist/vectors.json" go test -count=1 -v -run '^TestOriginalVectors$' ./internal/mimic
+        run: sudo timeout -s INT -k 30 300 python3 test/manbo/interop.py dist/sing-box --vectors dist/vectors.json
       - name: Hachimi over manbo
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo timeout -s INT -k 30 400 python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box
+        run: sudo timeout -s INT -k 30 400 python3 test/manbo/e2e.py dist/sing-box
       - name: The same over the original client
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo timeout -s INT -k 30 400 python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box --carrier mimic
+        run: sudo timeout -s INT -k 30 400 python3 test/manbo/e2e.py dist/sing-box --carrier mimic
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: mimic-vectors
-          path: tools/manbo/dist/vectors.json
+          path: dist/vectors.json
           if-no-files-found: ignore

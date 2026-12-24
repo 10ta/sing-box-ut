@@ -1,6 +1,6 @@
-"""Unmodified Hachimi over manbo: Meow, FEC and path selection together.
+"""Hachimi with the dial option "manbo": Meow, FEC and path selection together.
 
-usage: sudo python3 test/e2e.py MANBO SING_BOX [--mimic mimic] [--carrier manbo|mimic|udp]
+usage: sudo python3 test/manbo/e2e.py SING_BOX [--mimic mimic] [--carrier manbo|mimic|udp]
 
 A sing-box client and server in the namespaces of lab.py. The router delays
 the first connection it sees by 60 ms each way and later ones by 5 ms, so the
@@ -24,7 +24,6 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lab import C, PORT, R, S, SERVER, Capture, Lab, check, enter, run, wait  # noqa: E402
 
-ENTRY = 27129
 SOCKS = 1080
 TARGET = 8000
 SLOW, FAST = 60, 5
@@ -76,8 +75,7 @@ def configure(directory, carrier):
         'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': SOCKS}],
         'outbounds': [{
             'type': 'hachimi', 'tag': 'hachimi-out', 'hachimi_trace': True,
-            'server': '127.0.0.1' if carrier == 'manbo' else SERVER[4],
-            'server_port': ENTRY if carrier == 'manbo' else PORT,
+            'server': SERVER[4], 'server_port': PORT, **({'manbo': True} if carrier == 'manbo' else {}),
             'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
             'path_selection': {'enabled': True, 'candidates': 3},
             'tls': {'enabled': True, 'server_name': 'manbo.test', 'certificate_path': cert},
@@ -273,10 +271,6 @@ def scenario(lab, options):
     environment = {'QUIC_GO_DISABLE_GSO': '1'} if options.carrier == 'mimic' else {}
     server = lab.start('server', [options.sing_box, '--disable-color', 'run', '-c', server_config], S, 'sing-box started',
                        {'QUIC_GO_DISABLE_GSO': '1'})
-    carrier = None
-    if options.carrier == 'manbo':
-        carrier = lab.start('manbo', [options.manbo, 'run', '-v', '-listen', f'127.0.0.1:{ENTRY}',
-                                      '-remote', f'{SERVER[4]}:{PORT}'], C, 'ready:')
     client = lab.start('client', [options.sing_box, '--disable-color', 'run', '-c', client_config], C, 'sing-box started', environment)
     target = Target()
 
@@ -346,9 +340,9 @@ def scenario(lab, options):
     print(f'  100 KiB: p50 {percentile(small, .5) * 1000:.0f} p95 {percentile(small, .95) * 1000:.0f} ms')
     print('  ' + run('nft', 'list', 'table', 'inet', 'lab', ns=R).split('invalid')[1].splitlines()[0].strip() + ' (invalid for conntrack)')
     print('  last FEC line: ' + fec[-1].strip()[-400:])
-    if carrier:
-        carrier.stop()
-        print('  ' + carrier.log().rstrip().splitlines()[-1])
+    client.stop()
+    leftover = run('ss', '-Hanw', ns=C) + run('ss', '-Han0', ns=C)
+    check(not leftover.strip(), f'sockets remain:\n{leftover}')
 
 
 def timed(size):
@@ -359,7 +353,6 @@ def timed(size):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('manbo', type=os.path.abspath)
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--mimic', default='mimic')
     parser.add_argument('--carrier', choices=('manbo', 'mimic', 'udp'), default='manbo')

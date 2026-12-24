@@ -1,7 +1,7 @@
 // Package mimictest models the side of Mimic that accepts connections, for
 // tests without a network. It is written from Mimic's sources and shares no
 // code with package mimic, so that the two cannot be wrong in the same way
-// unnoticed. It is not evidence of interoperability: test/interop.py runs the
+// unnoticed. It is not evidence of interoperability: test/manbo/interop.py runs the
 // original.
 package mimictest
 

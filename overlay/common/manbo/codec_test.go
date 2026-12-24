@@ -234,7 +234,7 @@ func TestIP(t *testing.T) {
 }
 
 // vector is a datagram and the TCP segment the original Mimic made of it.
-// test/interop.py records them between two originals.
+// test/manbo/interop.py records them between two originals.
 type vector struct {
 	Source   string         `json:"source"`
 	Src      netip.AddrPort `json:"src"`
@@ -246,7 +246,7 @@ type vector struct {
 // TestOriginalVectors compares with segments of the original, both ways:
 // what it sent must be read right, and what we make of the same datagram with
 // the same header fields must be the same bytes. testdata has the short ones,
-// recorded by test/interop.py between two originals (synthetic contents).
+// recorded by test/manbo/interop.py between two originals (synthetic contents).
 // MANBO_VECTORS names another recording.
 func TestOriginalVectors(t *testing.T) {
 	path := os.Getenv("MANBO_VECTORS")
