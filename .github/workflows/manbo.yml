@@ -11,6 +11,10 @@ on:
       - .github/workflows/manbo.yml
   workflow_dispatch:
 
+concurrency:
+  group: manbo-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -81,7 +85,7 @@ jobs:
   interop:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -124,7 +128,7 @@ jobs:
       - name: manbo against the original
         env:
           REPORT: 1
-        run: sudo python3 test/interop.py dist/manbo_linux_amd64 --vectors dist/vectors.json
+        run: sudo timeout -s INT -k 30 300 python3 test/interop.py dist/manbo_linux_amd64 --vectors dist/vectors.json
       - name: Vectors of the original
         run: MANBO_VECTORS="$PWD/dist/vectors.json" go test -count=1 -v -run '^TestOriginalVectors$' ./internal/mimic
       - name: Small vectors
@@ -140,12 +144,12 @@ jobs:
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box
+        run: sudo timeout -s INT -k 30 400 python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box
       - name: The same over the original client
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box --carrier mimic
+        run: sudo timeout -s INT -k 30 400 python3 test/e2e.py dist/manbo_linux_amd64 dist/sing-box --carrier mimic
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

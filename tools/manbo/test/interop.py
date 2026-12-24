@@ -16,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lab import C, CLIENT, PORT, S, SERVER, SO_RCVBUFFORCE, Capture, Echo, Failure, Lab, check, enter, host, numbered, run, wait  # noqa: E402
+from lab import C, CLIENT, PORT, R, S, SERVER, SO_RCVBUFFORCE, Capture, Echo, Failure, Lab, check, enter, host, numbered, run, wait  # noqa: E402
 
 ENTRY = 27129
 LOOPBACK = {4: '127.0.0.1', 6: '::1'}
@@ -166,8 +166,10 @@ def case_merged(lab, options):
     """the client's kernel merges segments (GRO); datagrams keep their bounds"""
     server = Echo(4)
     # One way only: segments merge if their acknowledgment is the same. The
-    # timeout makes the kernel wait for more to merge.
+    # timeout makes the kernel wait for more to merge. A veth device merges only
+    # what comes from a peer without segmentation offload.
     delay = '/sys/class/net/mbc/gro_flush_timeout'
+    run('ethtool', '-K', 'mbrc', 'tx', 'off', ns=R)
     run('ethtool', '-K', 'mbc', 'gro', 'on', ns=C)
     run('tee', delay, ns=C, input='2000000')
     try:
@@ -193,6 +195,7 @@ def case_merged(lab, options):
     finally:
         run('tee', delay, ns=C, input='0')
         run('ethtool', '-K', 'mbc', 'gro', 'off', ns=C)
+        run('ethtool', '-K', 'mbrc', 'tx', 'on', ns=R)
         server.close()
     split = int(process.log().rsplit('split ', 1)[1].split()[0])
     check(split > 0, 'the kernel merged none: not tested')

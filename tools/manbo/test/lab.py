@@ -218,7 +218,7 @@ class Capture:
             self.socket.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 64 << 20)
             self.socket.bind(('mbrs', 0))
         self.socket.settimeout(0.2)
-        self.packets, self.running = [], True
+        self.packets, self.running, self.until = [], True, float('inf')
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -229,9 +229,11 @@ class Capture:
             except TimeoutError:
                 if not self.running:
                     return
+            if time.monotonic() > self.until:
+                return  # there is traffic without end
 
     def stop(self):
-        self.running = False
+        self.running, self.until = False, time.monotonic() + 1
         self.thread.join()
         self.socket.close()
         return list(filter(None, map(transport, self.packets)))
