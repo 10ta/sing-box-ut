@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  BASH_ENV: test/ci-env.sh
+
 defaults:
   run:
     shell: bash
