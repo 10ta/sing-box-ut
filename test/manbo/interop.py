@@ -133,6 +133,12 @@ def case_echo(lab, options):
     return f'{total} sizes'
 
 
+def overflows():
+    """datagrams the client's kernel dropped because a UDP socket was full"""
+    names, values = (line.split() for line in run('cat', '/proc/net/snmp', ns=C).splitlines() if line.startswith('Udp:'))
+    return int(values[names.index('RcvbufErrors')])
+
+
 def case_paths(lab, options):
     """four sources at the same time: four endpoints for the server, no mixing, no loss"""
     server = Echo(4)
@@ -141,7 +147,10 @@ def case_paths(lab, options):
     for i, s in enumerate(sockets):
         check(echo(s, b'open %d' % i), f'path {i} does not open')
     check(len(server.sources) == 4, f'the server saw {len(server.sources)} sources')
-    count, window = 5000, 32
+    # What is on its way at once has to fit the default receive buffer of the
+    # relay's inbound: 208 KiB, of which each datagram takes 2304 bytes.
+    count, window = 5000, 16
+    before = overflows()
     received = [set() for _ in sockets]
     for s in sockets:
         s.settimeout(2)
@@ -159,7 +168,8 @@ def case_paths(lab, options):
                 check(int(n) not in received[i], f'path {i}: datagram {int(n)} twice')
                 received[i].add(int(n))
     lost = [count - len(r) for r in received]
-    check(not any(lost), f'datagrams lost on the four paths: {lost}\n{process.log()}')
+    check(not any(lost), f'datagrams lost on the four paths: {lost}, '
+          f'{overflows() - before} of them before manbo, in a full UDP socket\n{process.log()}')
     check(len(server.sources) == 4, f'the server saw {len(server.sources)} sources')
     for s in sockets:
         s.close()
