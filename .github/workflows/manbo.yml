@@ -13,6 +13,7 @@ on:
       - overlay/common/windivert/**
       - patches/0009-manbo.patch
       - test/manbo/**
+      - upstream.ref
       - .github/workflows/manbo.yml
   workflow_dispatch:
 
