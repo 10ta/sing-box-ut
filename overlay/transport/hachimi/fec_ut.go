@@ -25,7 +25,9 @@ package hachimi
 //   - A sender sizes repairs by the peer's latest report. Before one, the
 //     loss this end measures on what it receives stands in, once it rests
 //     on lossRecent frames; a client also starts a new connection from the
-//     last connection's figures (fecMemory).
+//     last connection's figures (fecMemory). With none of these fecUnknown
+//     does: the first flights are the handshake, which somebody waits for,
+//     and the server's takes several packets for its certificates.
 //   - A generation closes at fecMaxSources sources or after fecQuiet
 //     without a packet to protect, and is sent the repairs that make it
 //     whole with probability fecSure (fecCertain for at most fecSmall bytes:
@@ -102,6 +104,10 @@ const (
 	fecKeepGenerations = 16
 	fecPeerIdle        = 2 * time.Minute
 )
+
+// fecUnknown stands in for the loss of a path nobody has measured yet. It
+// serves for the first few dozen packets only.
+var fecUnknown = packLoss(0.2, lossHint)
 
 var errFECPacketSize = errors.New("meow fec: QUIC packet too large")
 
@@ -449,7 +455,7 @@ func (s *fecSender) sendRepairs(repairs [][]byte) {
 }
 
 // loss is the packed share repairs are sized by: the peer's report, or
-// before one, what this end measures on the other direction.
+// before one, what this end measures on the other direction, or a guess.
 func (s *fecSender) loss() uint32 {
 	if v := s.stats.told.Load(); v != 0 {
 		return v
@@ -457,7 +463,7 @@ func (s *fecSender) loss() uint32 {
 	if v := s.stats.measured.Load(); v&0xffff >= lossRecent {
 		return v
 	}
-	return 0
+	return fecUnknown
 }
 
 // closeLocked ends the open generation and returns its repairs.

@@ -24,9 +24,11 @@ const (
 // Our own limits.
 const (
 	// The original waits 2 s. A SYN or its answer is lost as often as any other
-	// packet, and a path that opens is waited for. It has to stay above a round
-	// trip: the original resets a connection for a SYN after the handshake.
-	handshakeRetry = time.Second
+	// packet, and somebody waits for a path that opens. The pause doubles up to
+	// handshakeRetryMax. One below the round trip costs a segment and no more:
+	// the original answers each SYN before our ACK, and none follows the ACK.
+	handshakeRetry    = 300 * time.Millisecond
+	handshakeRetryMax = time.Second
 
 	maxHeld      = 64
 	maxHeldBytes = 96 << 10
@@ -108,6 +110,7 @@ type Session struct {
 
 	startedAt time.Duration // of the attempt, then of the connection
 	synAt     time.Duration // last SYN sent
+	synPause  time.Duration // until the next one
 	resent    bool          // a reset has already triggered one more SYN
 	localAt   time.Duration // last local datagram
 	recvAt    time.Duration // last segment from the peer
@@ -244,6 +247,7 @@ func (s *Session) connect(now time.Duration) {
 	s.window = synWindow
 	s.startedAt, s.recvAt, s.activeAt = now, now, now
 	s.resent, s.keepalive, s.probed = false, false, false
+	s.synPause = handshakeRetry
 	s.sendSYN(now)
 }
 
@@ -419,7 +423,8 @@ func (s *Session) Tick(now time.Duration) Event {
 			s.control(RST, s.seq, 0, 0)
 			return s.lost(now, TimedOut)
 		}
-		if s.state == Connecting && now-s.synAt >= handshakeRetry {
+		if s.state == Connecting && now-s.synAt >= s.synPause {
+			s.synPause = min(2*s.synPause, handshakeRetryMax)
 			s.sendSYN(now)
 		}
 	case Established:

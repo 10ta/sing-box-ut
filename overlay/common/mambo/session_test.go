@@ -210,20 +210,25 @@ func TestHandshakeTimeout(t *testing.T) {
 	start := b.now
 	syns, event := 1, None
 	b.out = nil
+	var sent []time.Duration
 	for event == None {
-		b.now += time.Second
+		b.now += 100 * time.Millisecond
 		event = b.session.Tick(b.now)
 		for _, c := range b.controls() {
 			if c.Flags == SYN {
 				syns++
+				sent = append(sent, b.now-start)
 			}
 		}
 		if b.now-start > time.Minute {
 			t.Fatal("no end")
 		}
 	}
-	if event != TimedOut || b.now-start != 8*time.Second || syns != 8 {
-		t.Fatalf("event %v after %v and %d SYNs, want a timeout after 8s and 8", event, b.now-start, syns)
+	if event != TimedOut || b.now-start != 8*time.Second || syns != 10 {
+		t.Fatalf("event %v after %v and %d SYNs, want a timeout after 8s and 10", event, b.now-start, syns)
+	}
+	if sent[0] != 300*time.Millisecond || sent[1] != 900*time.Millisecond || sent[2] != 1900*time.Millisecond {
+		t.Fatalf("the SYN repeated after %v", sent)
 	}
 	if last := b.out[len(b.out)-1]; last[13] != RST {
 		t.Fatal("no reset at the end")

@@ -1,0 +1,153 @@
+"""How long the first connection takes on a path that loses packets.
+
+usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--mimic mimic]
+
+Clients that have just started ask for one TCP echo through Hachimi with Meow
+and FEC, with "mambo" and over plain UDP; the time until the answer counts. The
+router adds a round trip of 140 ms and loses 3% of what goes up and 25% of what
+comes down. --old measures another build, client and server, in the same run.
+"""
+import argparse
+import json
+import os
+import re
+import socket
+import struct
+import sys
+import threading
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e import TARGET, Target, percentile, receive  # noqa: E402
+from lab import C, PORT, R, S, SERVER, Failure, Lab, check, enter, run  # noqa: E402
+
+DELAY, UP, DOWN = 70, 3, 25
+WORKERS, ROUNDS = 6, 12
+
+
+def configs(directory):
+    key, cert = os.path.join(directory, 'key.pem'), os.path.join(directory, 'cert.pem')
+    # As long as the chain of a public authority: 3.3 kB, several packets.
+    names = ','.join(['DNS:mambo.test', *(f'DNS:{os.urandom(24).hex()}.mambo.test' for _ in range(48))])
+    run('openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
+        '-subj', '/CN=mambo.test', '-addext', f'subjectAltName={names}', '-keyout', key, '-out', cert)
+    obfs = {'type': 'meow', 'password': os.urandom(24).hex(), 'fec': True}
+    password = os.urandom(16).hex()
+
+    def server(ports):
+        return {
+            'log': {'level': 'info', 'timestamp': True},
+            'inbounds': [{
+                'type': 'hachimi', 'tag': f'in-{port}', 'listen': SERVER[4], 'listen_port': port,
+                'users': [{'name': 'test', 'password': password}], 'obfs': obfs,
+                'tls': {'enabled': True, 'certificate_path': cert, 'key_path': key},
+            } for port in ports],
+            'outbounds': [{'type': 'direct', 'tag': 'direct'}],
+        }
+
+    def client(port, mambo, socks):
+        return {
+            'log': {'level': 'debug', 'timestamp': True},
+            'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': socks}],
+            'outbounds': [{
+                'type': 'hachimi', 'tag': 'out', 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
+                'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
+                'path_selection': {'enabled': True, 'candidates': 3},
+                'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert, 'handshake_timeout': '5s'},
+            }],
+        }
+    return server, client
+
+
+def first(socks, deadline=30):
+    """Seconds until an echo has come back; asks again like any program when the outbound fails."""
+    start = time.monotonic()
+    while time.monotonic() - start < deadline:
+        with enter(C):
+            s = socket.create_connection(('127.0.0.1', socks), 10)
+        with s:
+            s.settimeout(deadline)
+            try:
+                s.sendall(b'\5\1\0')
+                receive(s, 2)
+                s.sendall(b'\5\1\0\1' + socket.inet_aton('127.0.0.1') + struct.pack('!H', TARGET))
+                receive(s, 10)
+                s.sendall(b'E\nhello')
+                if receive(s, 5) == b'hello':
+                    return time.monotonic() - start
+            except (OSError, Failure):
+                time.sleep(0.05)
+    raise Failure(f'no answer within {deadline} s')
+
+
+def scenario(lab, options):
+    builds = {'new': options.sing_box, **({'old': options.old} if options.old else {})}
+    variants, port = [], PORT
+    server, client = configs(lab.dir)
+    lab.original('server', *(PORT + 2 * i for i in range(len(builds))))
+    for name, binary in builds.items():
+        path = os.path.join(lab.dir, f'server-{name}.json')
+        with open(path, 'w') as f:
+            json.dump(server((port, port + 1)), f)
+        lab.start(f'server-{name}', [binary, '--disable-color', 'run', '-c', path], S, 'sing-box started')
+        variants += [(f'{name} mambo', binary, port, True), (f'{name} udp', binary, port + 1, False)]
+        port += 2
+    Target()
+    for device, loss in (('mbrs', UP), ('mbrc', DOWN)):
+        run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', 'loss', f'{loss}%', ns=R)
+
+    times, opened, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
+
+    def work(n, variant, binary, port, mambo):
+        socks = 1100 + n
+        path = os.path.join(lab.dir, f'client-{n}.json')
+        with open(path, 'w') as f:
+            json.dump(client(port, mambo, socks), f)
+        for i in range(ROUNDS):
+            try:
+                process = lab.start(f'client-{n}', [binary, '--disable-color', 'run', '-c', path], C, 'sing-box started')
+                times[variant].append(first(socks))
+                opened[variant] += re.findall(r'established in ([\d.]+m?s)', process.log())[:1]
+                process.stop()
+            except Exception as error:
+                errors.append(f'{variant}: {error!r}')
+
+    threads = [threading.Thread(target=work, args=(k * WORKERS + w, *variant)) for k, variant in enumerate(variants) for w in range(WORKERS)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    print(f'round trip {2 * DELAY} ms, loss {UP}% up, {DOWN}% down; seconds until the first answer')
+    for variant, values in times.items():
+        line = ' '.join(f'p{p} {percentile(values, p / 100):.2f}' for p in (25, 50, 75, 90, 95))
+        slow = sum(v > 2 for v in values)
+        print(f'  {variant:10} {len(values)} times: {line} max {max(values, default=0):.2f}; {slow} above 2 s')
+        if opened[variant]:
+            outer = [float(v[:-2]) / 1000 if v.endswith('ms') else float(v[:-1]) for v in opened[variant]]
+            print(f'  {"":10} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
+    check(not errors, errors)
+    return times
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('sing_box', type=os.path.abspath)
+    parser.add_argument('--old', type=os.path.abspath)
+    parser.add_argument('--mimic', default='mimic')
+    options = parser.parse_args()
+    with Lab(options.mimic) as lab:
+        try:
+            scenario(lab, options)
+        except BaseException:
+            lab.dump()
+            print('FAIL')
+            traceback.print_exc(file=sys.stdout)
+            return 1
+    print('PASS')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -139,6 +139,15 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() }}
         run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --carrier mimic
+      - name: The first connection on a path with loss
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          curl -fsSL --retry 3 https://github.com/10ta/sing-box-ut/releases/download/v1.15.0-beta.6-ut.3/sing-box_linux_amd64.tar.gz |
+            tar xz -C "$RUNNER_TEMP/old" --strip-components=1
+          sudo timeout -s INT -k 30 300 python3 test/mambo/first.py dist/sing-box --old "$RUNNER_TEMP/old/sing-box"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

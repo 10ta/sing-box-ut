@@ -23,8 +23,10 @@ const (
 	// The system's socket buffers, the size quic-go asks for.
 	socketBuffer = 8 << 20
 
-	// The delay this adds to a repeated SYN.
-	tickInterval = 250 * time.Millisecond
+	// How often what is due is looked for, and how much more often until the
+	// connection is up: this delays a repeated SYN.
+	tickInterval  = 250 * time.Millisecond
+	openingFaster = 10
 	// A tick this late means that the machine has slept.
 	sleepGap = 15 * time.Second
 )
@@ -284,9 +286,9 @@ func (c *Conn) report(event Event, age time.Duration) {
 }
 
 func (c *Conn) maintain(interval time.Duration) {
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(interval / openingFaster)
 	defer ticker.Stop()
-	last := c.clock()
+	last, opening := c.clock(), true
 	for {
 		select {
 		case <-c.done:
@@ -307,6 +309,14 @@ func (c *Conn) maintain(interval time.Duration) {
 		age := c.session.Age(now)
 		event := c.session.Tick(now)
 		c.flush()
+		if state := c.session.State(); opening != (state == Connecting) {
+			opening = !opening
+			if opening {
+				ticker.Reset(interval / openingFaster)
+			} else {
+				ticker.Reset(interval)
+			}
+		}
 		c.access.Unlock()
 		c.report(event, age)
 	}

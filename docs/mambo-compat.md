@@ -32,7 +32,7 @@ mambo is written from the behaviour below. It contains no source code of Mimic, 
 | Reset during the handshake, with a matching ACK | the same | closes the socket with an error | it comes from a TCP stack: no Mimic there. The protocol above need not wait for its own timeout |
 | SYN of the peer while idle | accepts it | answers with a reset | only the client opens connections |
 | Late segment | moves the acknowledgment back | never moves it back | firewalls that track connections see a plausible one |
-| Unanswered SYN | repeated after 2 s | repeated after 1 s | a lost packet holds up a new path for less long. The original answers a repeated SYN until the handshake is complete, and resets the connection for one that comes later, so the pause has to exceed the round trip |
+| Unanswered SYN | repeated after 2 s | repeated after 0.3 s, 0.6 s, then every 1 s | a lost packet holds up a new path for less long. The original answers a repeated SYN until the handshake is complete, and resets the connection for one that comes later; mambo sends none after its ACK |
 | Waiting datagrams | 256 packets, 256 KiB | 64 packets, 96 KiB, 3 s | QUIC has repeated older ones |
 
 ## Merged segments
