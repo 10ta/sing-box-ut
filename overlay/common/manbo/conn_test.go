@@ -185,7 +185,12 @@ func TestConnOpensAgain(t *testing.T) {
 	l.skew += time.Minute
 	l.peer = mimictest.NewPeer(l.remote, l.address)
 	l.access.Unlock()
-	time.Sleep(50 * time.Millisecond)
+	// A datagram sent before the connection notices is lost, as one of UDP.
+	require.Eventually(t, func() bool {
+		l.access.Lock()
+		defer l.access.Unlock()
+		return l.resets == 1
+	}, 5*time.Second, 5*time.Millisecond, "the old connection is given up")
 	echo(t, conn, payload(20))
 }
 
