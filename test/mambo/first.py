@@ -128,7 +128,9 @@ def scenario(lab, options):
             outer = [float(v[:-2]) / 1000 if v.endswith('ms') else float(v[:-1]) for v in opened[variant]]
             print(f'  {"":10} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
     check(not errors, errors)
-    return times
+    for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
+        p90 = percentile(times[variant], .9)
+        check(p90 < bound, f'{variant}: one in ten waits {p90:.2f} s or more, the bound is {bound} s')
 
 
 def main():
