@@ -24,9 +24,10 @@ const (
 	socketBuffer = 8 << 20
 
 	// How often what is due is looked for, and how much more often until the
-	// connection is up: this delays a repeated SYN.
-	tickInterval  = 250 * time.Millisecond
-	openingFaster = 10
+	// connection is up, as this delays a repeated SYN. A phone wakes up for
+	// each of them.
+	tickInterval  = time.Second
+	openingFaster = 40
 	// A tick this late means that the machine has slept.
 	sleepGap = 15 * time.Second
 )
@@ -92,6 +93,9 @@ type Conn struct {
 	session *Session
 	closed  bool
 	control [FrameOverhead + 16]byte
+	ticker  *time.Ticker
+	tick    time.Duration
+	opening bool // the ticker runs faster
 
 	incoming     chan *buf.Buffer
 	readDeadline pipe.Deadline
@@ -131,10 +135,12 @@ func newConn(options Options, link link, clock func() time.Duration, tick time.D
 		incoming:     make(chan *buf.Buffer, receiveQueue),
 		readDeadline: pipe.MakeDeadline(),
 		done:         make(chan struct{}),
+		ticker:       time.NewTicker(tick),
+		tick:         tick,
 	}
 	c.session = NewSession(clock(), uint16(min(c.limit, 0xffff)), rand.Uint32)
 	go c.receive()
-	go c.maintain(tick)
+	go c.maintain()
 	return c, nil
 }
 
@@ -181,6 +187,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 func (c *Conn) transmit(now time.Duration, frame, datagram []byte) {
 	header, verdict := c.session.Outbound(now, datagram)
 	c.flush()
+	c.pace()
 	if verdict != Transmit {
 		return
 	}
@@ -285,15 +292,28 @@ func (c *Conn) report(event Event, age time.Duration) {
 	}
 }
 
-func (c *Conn) maintain(interval time.Duration) {
-	ticker := time.NewTicker(interval / openingFaster)
-	defer ticker.Stop()
-	last, opening := c.clock(), true
+// pace sets the ticker to what the state needs.
+func (c *Conn) pace() {
+	opening := c.session.State() == Connecting
+	if opening == c.opening {
+		return
+	}
+	c.opening = opening
+	if opening {
+		c.ticker.Reset(c.tick / openingFaster)
+	} else {
+		c.ticker.Reset(c.tick)
+	}
+}
+
+func (c *Conn) maintain() {
+	defer c.ticker.Stop()
+	last := c.clock()
 	for {
 		select {
 		case <-c.done:
 			return
-		case <-ticker.C:
+		case <-c.ticker.C:
 		}
 		c.access.Lock()
 		if c.closed {
@@ -309,14 +329,7 @@ func (c *Conn) maintain(interval time.Duration) {
 		age := c.session.Age(now)
 		event := c.session.Tick(now)
 		c.flush()
-		if state := c.session.State(); opening != (state == Connecting) {
-			opening = !opening
-			if opening {
-				ticker.Reset(interval / openingFaster)
-			} else {
-				ticker.Reset(interval)
-			}
-		}
+		c.pace()
 		c.access.Unlock()
 		c.report(event, age)
 	}
