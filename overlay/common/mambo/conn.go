@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 import (
 	"errors"
@@ -32,7 +32,7 @@ const (
 // ErrUnsupported is returned where a program cannot send TCP segments of its
 // own: macOS, iOS, the Android app, Windows on ARM64 (WinDivert has no driver
 // signed for it).
-var ErrUnsupported = errors.New("manbo: not supported on this platform")
+var ErrUnsupported = errors.New("mambo: not supported on this platform")
 
 // Options describes a connection.
 type Options struct {
@@ -106,7 +106,7 @@ type Conn struct {
 func Dial(options Options) (*Conn, error) {
 	options.Local, options.Remote = options.Local.Unmap(), netip.AddrPortFrom(options.Remote.Addr().Unmap(), options.Remote.Port())
 	if options.Local.Is4() != options.Remote.Addr().Is4() {
-		return nil, E.New("manbo: no address of the right family for ", options.Remote)
+		return nil, E.New("mambo: no address of the right family for ", options.Remote)
 	}
 	link, err := openLink(options)
 	if err != nil {
@@ -192,7 +192,7 @@ func (c *Conn) transmit(now time.Duration, frame, datagram []byte) {
 
 func (c *Conn) oversize(n int) {
 	c.tooLong.Do(func() {
-		c.logger.Debug("manbo: ", c.flow.Local, ": dropping a datagram of ", n, " bytes: the path takes ", c.limit)
+		c.logger.Debug("mambo: ", c.flow.Local, ": dropping a datagram of ", n, " bytes: the path takes ", c.limit)
 	})
 }
 
@@ -208,7 +208,7 @@ func (c *Conn) receive() {
 	if err == nil {
 		err = net.ErrClosed
 	}
-	c.fail(E.Cause(err, "manbo: receive"))
+	c.fail(E.Cause(err, "mambo: receive"))
 }
 
 func (c *Conn) segment(r received) {
@@ -222,7 +222,7 @@ func (c *Conn) segment(r received) {
 	if r.segmentSize == 0 && segment.Len() > c.limit {
 		// Longer than any packet: several merged, their bounds lost.
 		c.merged.Do(func() {
-			c.logger.Warn("manbo: the network adapter merges incoming segments, which destroys the datagrams in them; " +
+			c.logger.Warn("mambo: the network adapter merges incoming segments, which destroys the datagrams in them; " +
 				"turn off receive segment coalescing (RSC, LRO) in its advanced settings")
 		})
 		return
@@ -232,7 +232,7 @@ func (c *Conn) segment(r received) {
 		part, more = segment.Cut(r.segmentSize)
 		if more {
 			c.cut.Do(func() {
-				c.logger.Debug("manbo: ", c.flow.Local, ": the system merges incoming segments; cutting them at their old bounds")
+				c.logger.Debug("mambo: ", c.flow.Local, ": the system merges incoming segments; cutting them at their old bounds")
 			})
 		}
 		c.inbound(&part)
@@ -273,14 +273,14 @@ func (c *Conn) inbound(segment *Segment) {
 func (c *Conn) report(event Event, age time.Duration) {
 	switch event {
 	case Opened:
-		c.logger.Info("manbo: ", c.flow.Local, " => ", c.flow.Remote, " established in ", age.Round(time.Millisecond))
+		c.logger.Info("mambo: ", c.flow.Local, " => ", c.flow.Remote, " established in ", age.Round(time.Millisecond))
 	case Refused:
 		// Say so at once instead of letting the protocol above time out.
-		c.fail(E.New("manbo: ", c.flow.Remote, " refused the connection: no Mimic guards that port"))
+		c.fail(E.New("mambo: ", c.flow.Remote, " refused the connection: no Mimic guards that port"))
 	case TimedOut:
-		c.fail(E.New("manbo: no answer from ", c.flow.Remote))
+		c.fail(E.New("mambo: no answer from ", c.flow.Remote))
 	case Reset:
-		c.logger.Debug("manbo: ", c.flow.Local, " => ", c.flow.Remote, " reset by the server after ", age.Round(time.Millisecond))
+		c.logger.Debug("mambo: ", c.flow.Local, " => ", c.flow.Remote, " reset by the server after ", age.Round(time.Millisecond))
 	}
 }
 

@@ -1,11 +1,11 @@
-package manbo
+package mambo
 
 import (
 	"bytes"
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/common/manbo/mimictest"
+	"github.com/sagernet/sing-box/common/mambo/mimictest"
 )
 
 // bench joins a session and the model of the accepting side over a perfect

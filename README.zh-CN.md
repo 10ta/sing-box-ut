@@ -13,7 +13,7 @@
 | XHTTP 客户端 | 用 VLESS + XHTTP 连 Xray 服务端，上行和下行可以走两台服务器（Xray `downloadSettings`），支持 VLESS encryption、X-Padding、XMUX、uTLS，HTTP/3 下可用 BBR 或 Brutal | [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md) |
 | 走 MASQUE 的 WARP | 给上游的 `masque-client` 端点加 `warp` 模式：不用 Xray 或 usque 就能连 Cloudflare WARP 和 Zero Trust | [docs/warp.zh-CN.md](docs/warp.zh-CN.md) |
 | hachimi | QUIC 代理入站和出站，自有拥塞控制、可选实测选路与 Meow 封装 | [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md) |
-| manbo | 拨号选项：把任意出站的 UDP 以 TCP 报文段的样子发往运行 Mimic 的服务器，客户端支持 Windows 和 Linux | [docs/manbo.zh-CN.md](docs/manbo.zh-CN.md) |
+| mambo | 拨号选项：把任意出站的 UDP 以 TCP 报文段的样子发往运行 Mimic 的服务器，客户端支持 Windows 和 Linux | [docs/mambo.zh-CN.md](docs/mambo.zh-CN.md) |
 | 质量分组 | 节点质量测试、`urltest` 的 `ut_quality` 选节点、`ut_balance` 组，以及 hysteria2 的通路检查（`ut_reroute`） | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | 面板 | 上游的网页面板，加上右键测速、质量测试、测速地址设置和自定义背景，由 `api` 服务提供 | [docs/dashboard.zh-CN.md](docs/dashboard.zh-CN.md) |
 
@@ -113,7 +113,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut sing-box_amd64.deb
 | `vless` 出站的 `transport` | `type: xhttp`，以及 `download`（下行分离）和 `quic_params`（HTTP/3 拥塞控制） | [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md) |
 | `masque-client` 端点 | `warp`、`quic_params` | [docs/warp.zh-CN.md](docs/warp.zh-CN.md) |
 | 入站、出站 | `type: hachimi` | [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md) |
-| 出站（拨号选项） | `manbo` | [docs/manbo.zh-CN.md](docs/manbo.zh-CN.md) |
+| 出站（拨号选项） | `mambo` | [docs/mambo.zh-CN.md](docs/mambo.zh-CN.md) |
 | `urltest` 组 | `ut_quality` | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | 出站 | `type: ut_balance`（组） | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | `hysteria2` 出站 | `ut_reroute` | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
@@ -208,7 +208,7 @@ go test -count=1 -tags "with_quic,with_utls,with_xhttp,badlinkname,tfogo_checkli
 - [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md)：XHTTP 客户端选项、最小和完整示例、没有对应项的 Xray 设置。
 - [docs/warp.zh-CN.md](docs/warp.zh-CN.md)：走 MASQUE 的 WARP 和 Zero Trust。
 - [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md)：hachimi 入站、出站及其拥塞控制。
-- [docs/manbo.zh-CN.md](docs/manbo.zh-CN.md)：经 Mimic 传输 UDP，服务端和客户端。
+- [docs/mambo.zh-CN.md](docs/mambo.zh-CN.md)：经 Mimic 传输 UDP，服务端和客户端。
 - [docs/groups.zh-CN.md](docs/groups.zh-CN.md)：质量测试、`ut_quality`、`ut_balance`、`ut_reroute`。
 - [docs/dashboard.zh-CN.md](docs/dashboard.zh-CN.md)：网页面板及其设置。
 - [docs/clients.zh-CN.md](docs/clients.zh-CN.md)：Android、SFW 和 macOS 文件夹。

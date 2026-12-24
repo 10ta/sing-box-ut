@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 import "time"
 

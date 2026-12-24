@@ -1,6 +1,6 @@
 //go:build !linux && !(windows && (amd64 || 386))
 
-package manbo
+package mambo
 
 import "time"
 

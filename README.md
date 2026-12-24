@@ -13,7 +13,7 @@ Each build is the untouched sing-box tag in `upstream.ref` plus patches, release
 | XHTTP client | VLESS + XHTTP to an Xray server, with uploads and downloads through two servers (Xray `downloadSettings`), VLESS encryption, X-Padding, XMUX, uTLS, BBR or Brutal over HTTP/3 | [docs/xhttp.md](docs/xhttp.md) |
 | WARP over MASQUE | A `warp` mode for upstream's `masque-client` endpoint: Cloudflare WARP and Zero Trust without Xray or usque | [docs/warp.md](docs/warp.md) |
 | hachimi | QUIC proxy inbound and outbound with its own congestion controller, optional path selection and Meow framing | [docs/hachimi.md](docs/hachimi.md) |
-| manbo | A dial option that carries the UDP of any outbound as TCP-shaped segments to a server that runs Mimic, for Windows and Linux clients | [docs/manbo.md](docs/manbo.md) |
+| mambo | A dial option that carries the UDP of any outbound as TCP-shaped segments to a server that runs Mimic, for Windows and Linux clients | [docs/mambo.md](docs/mambo.md) |
 | Quality groups | Quality tests per node, `ut_quality` selection in `urltest`, the `ut_balance` group, and route checks for hysteria2 (`ut_reroute`) | [docs/groups.md](docs/groups.md) |
 | Dashboard | Upstream's web dashboard with right-click and quality tests, a test URL setting and a custom background, served by the `api` service | [docs/dashboard.md](docs/dashboard.md) |
 
@@ -113,7 +113,7 @@ The additions are new types and objects in an ordinary sing-box config; an offic
 | `vless` outbound, `transport` | `type: xhttp`, with `download` (split download) and `quic_params` (HTTP/3 congestion control) | [docs/xhttp.md](docs/xhttp.md) |
 | `masque-client` endpoint | `warp`, `quic_params` | [docs/warp.md](docs/warp.md) |
 | inbounds, outbounds | `type: hachimi` | [docs/hachimi.md](docs/hachimi.md) |
-| outbounds (dial options) | `manbo` | [docs/manbo.md](docs/manbo.md) |
+| outbounds (dial options) | `mambo` | [docs/mambo.md](docs/mambo.md) |
 | `urltest` group | `ut_quality` | [docs/groups.md](docs/groups.md) |
 | outbounds | `type: ut_balance` (group) | [docs/groups.md](docs/groups.md) |
 | `hysteria2` outbound | `ut_reroute` | [docs/groups.md](docs/groups.md) |
@@ -208,7 +208,7 @@ Built from [SagerNet/sing-box](https://github.com/SagerNet/sing-box) at the tag 
 - [docs/xhttp.md](docs/xhttp.md): XHTTP client options, minimal and complete examples, Xray settings without a counterpart.
 - [docs/warp.md](docs/warp.md): WARP and Zero Trust over MASQUE.
 - [docs/hachimi.md](docs/hachimi.md): the hachimi inbound and outbound and their congestion control.
-- [docs/manbo.md](docs/manbo.md): UDP over Mimic, server and client.
+- [docs/mambo.md](docs/mambo.md): UDP over Mimic, server and client.
 - [docs/groups.md](docs/groups.md): quality tests, `ut_quality`, `ut_balance`, `ut_reroute`.
 - [docs/dashboard.md](docs/dashboard.md): the web dashboard and its setup.
 - [docs/clients.md](docs/clients.md): Android, SFW and the macOS folder.

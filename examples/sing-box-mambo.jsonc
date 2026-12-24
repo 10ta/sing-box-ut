@@ -1,9 +1,9 @@
 {
   "type": "hachimi",
-  "tag": "hachimi-manbo",
+  "tag": "hachimi-mambo",
   "server": "example.com",
   "server_port": 27031, // the port Mimic guards on the server
-  "manbo": true, // UDP leaves as segments of a TCP connection
+  "mambo": true, // UDP leaves as segments of a TCP connection
   "password": "<PASSWORD>",
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
   "path_selection": { "enabled": true },

@@ -1,6 +1,6 @@
 //go:build windows && (amd64 || 386)
 
-package manbo
+package mambo
 
 // Windows, through sing-box's own WinDivert: the driver hands over the packets
 // that match a filter before the system's TCP stack sees them, and sends
@@ -44,7 +44,7 @@ type windowsLink struct {
 
 func openLink(options Options) (_ link, err error) {
 	if options.Local.IsLoopback() {
-		return nil, E.New("manbo: WinDivert does not see incoming loopback traffic")
+		return nil, E.New("mambo: WinDivert does not see incoming loopback traffic")
 	}
 	l := &windowsLink{pathMTU: options.MTU, reserved: windows.InvalidHandle, closing: make(chan struct{})}
 	defer func() {
@@ -54,7 +54,7 @@ func openLink(options Options) (_ link, err error) {
 	}()
 	local, err := l.reserve(options.Local)
 	if err != nil {
-		return nil, E.Cause(err, "manbo: reserve a TCP port")
+		return nil, E.Cause(err, "mambo: reserve a TCP port")
 	}
 	if l.flow, err = NewFlow(local, options.Remote); err != nil {
 		return nil, err
@@ -78,9 +78,9 @@ func openLink(options Options) (_ link, err error) {
 
 func divertError(err error) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
-		return E.Cause(err, "manbo: needs administrator rights")
+		return E.Cause(err, "mambo: needs administrator rights")
 	}
-	return E.Cause(err, "manbo: open WinDivert")
+	return E.Cause(err, "mambo: open WinDivert")
 }
 
 func (l *windowsLink) reserve(local netip.Addr) (netip.AddrPort, error) {

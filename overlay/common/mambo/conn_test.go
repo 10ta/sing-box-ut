@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/sing-box/common/manbo/mimictest"
+	"github.com/sagernet/sing-box/common/mambo/mimictest"
 	"github.com/sagernet/sing/common/logger"
 
 	"github.com/stretchr/testify/require"

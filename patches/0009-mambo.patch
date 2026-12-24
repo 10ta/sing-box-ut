@@ -6,9 +6,9 @@ index dd77a91..69b82e1 100644
  		err    error
  	)
  	hasDetour := dialOptions.Detour.Tag != "" || options.DefaultOutbound
-+	// ut: manbo sends packets of its own, which no other outbound can carry
-+	if hasDetour && dialOptions.Manbo {
-+		return nil, E.New("`manbo` is conflict with `detour`")
++	// ut: mambo sends packets of its own, which no other outbound can carry
++	if hasDetour && dialOptions.Mambo {
++		return nil, E.New("`mambo` is conflict with `detour`")
 +	}
  	if hasDetour {
  		outboundManager := service.FromContext[adapter.OutboundManager](options.Context)
@@ -18,8 +18,8 @@ index dd77a91..69b82e1 100644
  			return nil, err
  		}
 +		// ut: below the resolver, above the choice of the interface
-+		if dialOptions.Manbo {
-+			dialer = newManboDialer(options.Context, dialer.(*DefaultDialer))
++		if dialOptions.Mambo {
++			dialer = newMamboDialer(options.Context, dialer.(*DefaultDialer))
 +		}
  	}
  	if options.RemoteIsDomain && (!hasDetour || options.ResolverOnDetour || dialOptions.DomainResolver != nil && dialOptions.DomainResolver.Server != "") {
@@ -34,7 +34,7 @@ index 037220c..8444fa3 100644
  	AbstractDialerOptions
 +
 +	// ut: carry UDP to a server that runs Mimic as TCP segments
-+	Manbo bool `json:"manbo,omitempty"`
++	Mambo bool `json:"mambo,omitempty"`
  }
  
  type AbstractDialerOptions struct {
@@ -47,8 +47,8 @@ index 7cd8ae1..0b1899c 100644
  	var udpDetour N.Dialer
  	if wireGuardOptions != nil {
 +		// ut: Tailscale's peers are many and run no Mimic
-+		if wireGuardOptions.Manbo {
-+			return tailscale.Environment{}, E.New("`manbo` is not supported by Tailscale")
++		if wireGuardOptions.Mambo {
++			return tailscale.Environment{}, E.New("`mambo` is not supported by Tailscale")
 +		}
  		if wireGuardOptions.Detour.Tag == "" {
  			udpDialer, err = dialer.NewDefault(ctx, *wireGuardOptions)
@@ -63,9 +63,9 @@ index 644d5bc..97e99cc 100644
  	}
 +	// ut: a listener of its own would send plain UDP; without one the packets
 +	// go through outboundDialer, as with a detour
-+	if options.Manbo {
++	if options.Mambo {
 +		if options.ListenPort != 0 {
-+			return nil, E.New("`listen_port` is conflict with `manbo`")
++			return nil, E.New("`listen_port` is conflict with `mambo`")
 +		}
 +		ep.udpDialer = nil
 +	}

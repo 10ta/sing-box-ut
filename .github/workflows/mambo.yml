@@ -1,31 +1,31 @@
-# Checks the dial option "manbo" (docs/manbo.md) where the test workflow cannot:
+# Checks the dial option "mambo" (docs/mambo.md) where the test workflow cannot:
 # against the original Mimic, kernel module included, in network namespaces of
 # the runner, and with the real WinDivert driver on Windows. Publishes nothing.
-name: manbo
+name: mambo
 
 on:
   push:
     branches-ignore: [dashboard-pages]
     paths:
       - overlay/common/dialer/**
-      - overlay/common/manbo/**
+      - overlay/common/mambo/**
       - overlay/common/tlsspoof/**
       - overlay/common/windivert/**
-      - patches/0009-manbo.patch
-      - test/manbo/**
+      - patches/0009-mambo.patch
+      - test/mambo/**
       - upstream.ref
-      - .github/workflows/manbo.yml
+      - .github/workflows/mambo.yml
   workflow_dispatch:
 
 concurrency:
-  group: manbo-${{ github.ref }}
+  group: mambo-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  BASH_ENV: test/manbo/ci-env.sh
+  BASH_ENV: test/mambo/ci-env.sh
 
 defaults:
   run:
@@ -49,20 +49,20 @@ jobs:
           cd work
           for target in linux/arm64 android/arm64 windows/amd64 windows/386 windows/arm64 darwin/arm64; do
             echo "$target"
-            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go vet ./common/manbo/... ./common/dialer/ ./common/windivert/
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go vet ./common/mambo/... ./common/dialer/ ./common/windivert/
           done
       - name: Build
         run: |
           mkdir -p dist
           scripts/build.sh work dist/sing-box
-          cp -r work/common/manbo/testdata dist/
+          cp -r work/common/mambo/testdata dist/
           cd work
-          for package in manbo windivert; do
+          for package in mambo windivert; do
             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "../dist/$package.test.exe" "./common/$package/"
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: manbo-test
+          name: mambo-test
           path: dist/
           compression-level: 1
           retention-days: 3
@@ -71,9 +71,9 @@ jobs:
           REPORT: 1
         run: |
           cd work
-          go test -run '^$' -fuzz '^FuzzReceive$' -fuzztime 30s ./common/manbo
-          go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 30s ./common/manbo
-          go test -run '^$' -bench . -benchmem ./common/manbo
+          go test -run '^$' -fuzz '^FuzzReceive$' -fuzztime 30s ./common/mambo
+          go test -run '^$' -fuzz '^FuzzRoundTrip$' -fuzztime 30s ./common/mambo
+          go test -run '^$' -bench . -benchmem ./common/mambo
 
   windows:
     needs: build
@@ -83,15 +83,15 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: manbo-test
+          name: mambo-test
           path: dist
       - name: Unit tests
-        run: cd dist && ./windivert.test.exe -test.run 'Filter|Inbound|Address' && ./manbo.test.exe
+        run: cd dist && ./windivert.test.exe -test.run 'Filter|Inbound|Address' && ./mambo.test.exe
       - name: The real driver, with a real TCP server
         env:
-          MANBO_LIVE: github.com:443
+          MAMBO_LIVE: github.com:443
           REPORT: 1
-        run: cd dist && ./manbo.test.exe -test.v -test.run TestLiveHandshake
+        run: cd dist && ./mambo.test.exe -test.v -test.run TestLiveHandshake
 
   interop:
     needs: build
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
-          name: manbo-test
+          name: mambo-test
           path: dist
       - name: Install Mimic 0.7.2
         run: |
@@ -124,17 +124,17 @@ jobs:
       - name: Against the original
         env:
           REPORT: 1
-        run: sudo timeout -s INT -k 30 300 python3 test/manbo/interop.py dist/sing-box --vectors dist/vectors.json
-      - name: Hachimi over manbo
+        run: sudo timeout -s INT -k 30 300 python3 test/mambo/interop.py dist/sing-box --vectors dist/vectors.json
+      - name: Hachimi over mambo
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo timeout -s INT -k 30 400 python3 test/manbo/e2e.py dist/sing-box
+        run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box
       - name: The same over the original client
         env:
           REPORT: 1
         if: ${{ !cancelled() }}
-        run: sudo timeout -s INT -k 30 400 python3 test/manbo/e2e.py dist/sing-box --carrier mimic
+        run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --carrier mimic
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

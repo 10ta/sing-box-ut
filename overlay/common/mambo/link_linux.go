@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 // Linux. Nothing here touches firewall rules, routes or other global state,
 // and the kernel takes everything back when the process ends, however it ends.
@@ -63,9 +63,9 @@ func openLink(options Options) (_ link, err error) {
 	err = control.Raw(options.Route, func(fd uintptr) error { return l.open(options, int(fd)) })
 	if err != nil {
 		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-			return nil, E.Cause(err, "manbo: needs root, or CAP_NET_RAW and CAP_NET_ADMIN")
+			return nil, E.Cause(err, "mambo: needs root, or CAP_NET_RAW and CAP_NET_ADMIN")
 		}
-		return nil, E.Cause(err, "manbo")
+		return nil, E.Cause(err, "mambo")
 	}
 	return l, nil
 }
@@ -167,7 +167,7 @@ func (l *linuxLink) openReceiver() error {
 		unix.Close(fd)
 		return err
 	}
-	l.receiver = os.NewFile(uintptr(fd), "manbo")
+	l.receiver = os.NewFile(uintptr(fd), "mambo")
 	l.raw, err = l.receiver.SyscallConn()
 	return err
 }

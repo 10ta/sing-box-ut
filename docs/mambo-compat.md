@@ -1,10 +1,10 @@
-# manbo: compatibility with Mimic
+# mambo: compatibility with Mimic
 
-For work on `overlay/common/manbo/`. The guide is [manbo.md](manbo.md).
+For work on `overlay/common/mambo/`. The guide is [mambo.md](mambo.md).
 
-Target: [Mimic](https://github.com/hack3ric/mimic) v0.7.2 (`a29aa92b`) with its default options: no padding, no `max-window`. The wire format of v0.7.1 is the same; the tests run against 0.7.2 only. After v0.7.2, up to `3c7f8057` (2026-12-22), Mimic changes how its BPF programs are built and chained, not the wire format. manbo is the connecting side. The peer is always the original.
+Target: [Mimic](https://github.com/hack3ric/mimic) v0.7.2 (`a29aa92b`) with its default options: no padding, no `max-window`. The wire format of v0.7.1 is the same; the tests run against 0.7.2 only. After v0.7.2, up to `3c7f8057` (2026-12-22), Mimic changes how its BPF programs are built and chained, not the wire format. mambo is the connecting side. The peer is always the original.
 
-manbo is written from the behaviour below. It contains no source code of Mimic, which is GPL-2.0-only.
+mambo is written from the behaviour below. It contains no source code of Mimic, which is GPL-2.0-only.
 
 | Source in Mimic | Behaviour | Test |
 |---|---|---|
@@ -24,7 +24,7 @@ manbo is written from the behaviour below. It contains no source code of Mimic, 
 
 ## Deliberate differences
 
-| Case | Original | manbo | Reason |
+| Case | Original | mambo | Reason |
 |---|---|---|---|
 | Late duplicate SYN-ACK | resets the connection | acknowledges it | a delayed control segment must not end a working path |
 | Connection lost after 5 s or more | pauses | opens again with the next datagram | a restarted server should cost one round trip |
@@ -37,4 +37,4 @@ manbo is written from the behaviour below. It contains no source code of Mimic, 
 
 ## Merged segments
 
-The acknowledgment number stays the same while only one side sends, so network cards and kernels merge a burst into one long segment (GRO, LRO, RSC), and the bounds of the datagrams are lost. [Mimic #45](https://github.com/hack3ric/mimic/pull/45) proposed random acknowledgment numbers against it; it was closed because firewalls that track connections drop such segments. manbo keeps the numbers plausible. On Linux the kernel tells the size of the merged segments and manbo cuts them there (`case_merged`, `TestConnMergedSegments`). WinDivert does not tell it: manbo drops the segment and warns once.
+The acknowledgment number stays the same while only one side sends, so network cards and kernels merge a burst into one long segment (GRO, LRO, RSC), and the bounds of the datagrams are lost. [Mimic #45](https://github.com/hack3ric/mimic/pull/45) proposed random acknowledgment numbers against it; it was closed because firewalls that track connections drop such segments. mambo keeps the numbers plausible. On Linux the kernel tells the size of the merged segments and mambo cuts them there (`case_merged`, `TestConnMergedSegments`). WinDivert does not tell it: mambo drops the segment and warns once.

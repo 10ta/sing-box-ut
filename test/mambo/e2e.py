@@ -1,6 +1,6 @@
-"""Hachimi with the dial option "manbo": Meow, FEC and path selection together.
+"""Hachimi with the dial option "mambo": Meow, FEC and path selection together.
 
-usage: sudo python3 test/manbo/e2e.py SING_BOX [--mimic mimic] [--carrier manbo|mimic|udp]
+usage: sudo python3 test/mambo/e2e.py SING_BOX [--mimic mimic] [--carrier mambo|mimic|udp]
 
 A sing-box client and server in the namespaces of lab.py. The router delays
 the first connection it sees by 60 ms each way and later ones by 5 ms, so the
@@ -58,7 +58,7 @@ def delays():
 def configure(directory, carrier):
     key, cert = os.path.join(directory, 'key.pem'), os.path.join(directory, 'cert.pem')
     run('openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
-        '-subj', '/CN=manbo.test', '-addext', 'subjectAltName=DNS:manbo.test', '-keyout', key, '-out', cert)
+        '-subj', '/CN=mambo.test', '-addext', 'subjectAltName=DNS:mambo.test', '-keyout', key, '-out', cert)
     obfs = {'type': 'meow', 'password': os.urandom(24).hex(), 'fec': True}
     password = os.urandom(16).hex()
     server = {
@@ -75,10 +75,10 @@ def configure(directory, carrier):
         'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': SOCKS}],
         'outbounds': [{
             'type': 'hachimi', 'tag': 'hachimi-out', 'hachimi_trace': True,
-            'server': SERVER[4], 'server_port': PORT, **({'manbo': True} if carrier == 'manbo' else {}),
+            'server': SERVER[4], 'server_port': PORT, **({'mambo': True} if carrier == 'mambo' else {}),
             'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
             'path_selection': {'enabled': True, 'candidates': 3},
-            'tls': {'enabled': True, 'server_name': 'manbo.test', 'certificate_path': cert},
+            'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert},
         }],
     }
     paths = []
@@ -159,7 +159,7 @@ class Target:
 
 
 def pattern():
-    return hashlib.shake_128(b'manbo').digest(1 << 18)
+    return hashlib.shake_128(b'mambo').digest(1 << 18)
 
 
 class Session(threading.Thread):
@@ -355,7 +355,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--mimic', default='mimic')
-    parser.add_argument('--carrier', choices=('manbo', 'mimic', 'udp'), default='manbo')
+    parser.add_argument('--carrier', choices=('mambo', 'mimic', 'udp'), default='mambo')
     parser.add_argument('--rounds', type=int, default=3)
     options = parser.parse_args()
     with Lab(options.mimic) as lab:

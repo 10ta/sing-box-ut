@@ -1,14 +1,14 @@
-# manbo
+# mambo
 
-**English** · [简体中文](manbo.zh-CN.md)
+**English** · [简体中文](mambo.zh-CN.md)
 
-`"manbo": true` is a dial option for outbounds. It sends their UDP to a server that runs the original [Mimic](https://github.com/hack3ric/mimic), which makes each datagram look like a segment of a TCP connection. It helps where a network slows down or drops UDP but not TCP. Mimic itself needs Linux with eBPF at both ends; with manbo the client can be a Windows computer or any Linux.
+`"mambo": true` is a dial option for outbounds. It sends their UDP to a server that runs the original [Mimic](https://github.com/hack3ric/mimic), which makes each datagram look like a segment of a TCP connection. It helps where a network slows down or drops UDP but not TCP. Mimic itself needs Linux with eBPF at both ends; with mambo the client can be a Windows computer or any Linux.
 
 ```text
-hachimi outbound ─ manbo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
+hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
 ```
 
-The protocol above does not change: password, TLS, Meow, FEC and `path_selection` stay as they are. Each UDP socket has a TCP port of its own, so the candidates of `path_selection` remain separate routes. A lost segment does not hold up those behind it, and manbo neither encrypts nor repeats anything.
+The protocol above does not change: password, TLS, Meow, FEC and `path_selection` stay as they are. Each UDP socket has a TCP port of its own, so the candidates of `path_selection` remain separate routes. A lost segment does not hold up those behind it, and mambo neither encrypts nor repeats anything.
 
 > [!NOTE]
 > Experimental. Off by default, and without it nothing of it runs.
@@ -49,10 +49,10 @@ Without Meow, start sing-box with the environment variable `QUIC_GO_DISABLE_GSO=
 ```jsonc
 {
   "type": "hachimi",
-  "tag": "hachimi-manbo",
+  "tag": "hachimi-mambo",
   "server": "example.com",
   "server_port": 27031, // the port Mimic guards on the server
-  "manbo": true, // UDP leaves as segments of a TCP connection
+  "mambo": true, // UDP leaves as segments of a TCP connection
   "password": "<PASSWORD>",
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
   "path_selection": { "enabled": true },
@@ -78,11 +78,11 @@ Without Meow, start sing-box with the environment variable `QUIC_GO_DISABLE_GSO=
 | Windows on ARM64 | ❌ | WinDivert has no signed driver |
 | Android app, macOS, iOS | ❌ | an app may not send TCP segments of its own |
 
-Where it is not supported the config still loads; the outbound fails when it is used. It never falls back to plain UDP, so keep an outbound without `manbo` beside it.
+Where it is not supported the config still loads; the outbound fails when it is used. It never falls back to plain UDP, so keep an outbound without `mambo` beside it.
 
 ## Messages
 
-At level `info` each connection says `manbo: … established in …`.
+At level `info` each connection says `mambo: … established in …`.
 
 | Message | Cause |
 |---|---|
@@ -91,7 +91,7 @@ At level `info` each connection says `manbo: … established in …`.
 | `needs administrator rights`, `needs root` | see [Platforms](#platforms) |
 | `the network adapter merges incoming segments` | Windows: turn off receive segment coalescing for the card, `Disable-NetAdapterRsc -Name "Ethernet"` in an elevated PowerShell |
 | `dropping a datagram of … bytes` | the MTU is too small for it |
-| established, but the outbound does not work | as without manbo: password, `obfs`, `fec`, `tls.server_name` |
+| established, but the outbound does not work | as without mambo: password, `obfs`, `fec`, `tls.server_name` |
 
 Behind a gateway that runs Mimic for the same port, connections are reset again and again: use a port that is not in its filter.
 
@@ -99,4 +99,4 @@ Behind a gateway that runs Mimic for the same port, connections are reset again 
 
 On Windows sing-box's own WinDivert takes the segments of this one connection before the TCP stack sees them; a bound socket reserves the port. On Linux a socket in repair mode does that, segments leave through a raw socket and are read from a packet socket. No firewall rule and no route is changed, and nothing remains when sing-box ends, but Windows may keep the driver loaded.
 
-[manbo-compat.md](manbo-compat.md) lists each behaviour of Mimic with its source and test.
+[mambo-compat.md](mambo-compat.md) lists each behaviour of Mimic with its source and test.

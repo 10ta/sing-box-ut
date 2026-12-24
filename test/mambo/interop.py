@@ -1,10 +1,10 @@
-"""The dial option "manbo" against the original Mimic, in network namespaces.
+"""The dial option "mambo" against the original Mimic, in network namespaces.
 
-usage: sudo python3 test/manbo/interop.py SING_BOX [--mimic mimic] [--vectors FILE] [CASE...]
+usage: sudo python3 test/mambo/interop.py SING_BOX [--mimic mimic] [--vectors FILE] [CASE...]
 
 Needs root, Mimic 0.7.2 with its kernel module, iproute2 and ethtool. Prints a
 line for each case and PASS at the end. sing-box runs as a plain relay here: a
-direct inbound in front of a direct outbound with "manbo". --vectors keeps the segments recorded
+direct inbound in front of a direct outbound with "mambo". --vectors keeps the segments recorded
 between two originals, for TestOriginalVectors.
 """
 import argparse
@@ -52,16 +52,16 @@ def echo(s, data, attempts=1):
     return False
 
 
-def manbo(lab, options, family=4, port=PORT, prefix=()):
+def mambo(lab, options, family=4, port=PORT, prefix=()):
     config = os.path.join(lab.dir, 'relay.json')
     with open(config, 'w') as f:
         json.dump({
             'log': {'level': 'trace', 'timestamp': True},
             'inbounds': [{'type': 'direct', 'tag': 'in', 'network': 'udp', 'listen': LOOPBACK[family], 'listen_port': ENTRY,
                           'override_address': SERVER[family], 'override_port': port}],
-            'outbounds': [{'type': 'direct', 'tag': 'out', 'manbo': True}],
+            'outbounds': [{'type': 'direct', 'tag': 'out', 'mambo': True}],
         }, f)
-    return lab.start('manbo', [*prefix, options.sing_box, '--disable-color', 'run', '-c', config], C, 'sing-box started')
+    return lab.start('mambo', [*prefix, options.sing_box, '--disable-color', 'run', '-c', config], C, 'sing-box started')
 
 
 def case_vectors(lab, options):
@@ -107,7 +107,7 @@ def case_echo(lab, options):
     total = 0
     for family in (4, 6):
         server = Echo(family)
-        process = manbo(lab, options, family)
+        process = mambo(lab, options, family)
         s = client_socket((LOOPBACK[family], ENTRY), family)
         capture = Capture()
         start = time.monotonic()
@@ -139,7 +139,7 @@ def drops(process):
     names, values = (line.split() for line in run('cat', '/proc/net/snmp', ns=C).splitlines() if line.startswith('Udp:'))
     count = {"the relay's inbound": process.log().count(': dropped packet to '),
              'full UDP sockets': int(values[names.index('RcvbufErrors')]),
-             "manbo's packet socket": sum(map(int, re.findall(r',d(\d+)\)', run('ss', '-Ha0m', ns=C))))}
+             "mambo's packet socket": sum(map(int, re.findall(r',d(\d+)\)', run('ss', '-Ha0m', ns=C))))}
     for ns in (C, R, S):
         for device in json.loads(run('ip', '-j', '-s', 'link', 'show', ns=ns)):
             count[device['ifname']] = device['stats64']['tx']['dropped']
@@ -147,23 +147,23 @@ def drops(process):
 
 
 def check_losses(lost, sent, before, process):
-    """A burst can overflow the short queues around manbo: the direct inbound
+    """A burst can overflow the short queues around mambo: the direct inbound
     of the relay holds 64 answers, a veth device with GRO 256 packets. Those
-    are counted. manbo itself loses nothing."""
+    are counted. mambo itself loses nothing."""
     if not lost:
         return
     now = drops(process)
     places = {name: now[name] - before[name] for name in now if now[name] != before[name]}
     print(f'     {lost} of {sent} datagrams lost; dropped elsewhere: {places}')
-    elsewhere = sum(n for name, n in places.items() if name != "manbo's packet socket")
+    elsewhere = sum(n for name, n in places.items() if name != "mambo's packet socket")
     check(lost <= elsewhere, f'{lost} of {sent} datagrams lost, dropped elsewhere: {places}\n{process.log()}')
     check(lost <= sent // 2, f'{lost} of {sent} datagrams lost: too many to tell anything')
 
 
 def case_paths(lab, options):
-    """four sources at the same time: four endpoints for the server, no mixing, none lost by manbo"""
+    """four sources at the same time: four endpoints for the server, no mixing, none lost by mambo"""
     server = Echo(4)
-    process = manbo(lab, options)
+    process = mambo(lab, options)
     sockets = [client_socket((LOOPBACK[4], ENTRY), 4) for _ in range(4)]
     for i, s in enumerate(sockets):
         check(echo(s, b'open %d' % i), f'path {i} does not open')
@@ -207,7 +207,7 @@ def case_merged(lab, options):
     run('ethtool', '-K', 'mbc', 'gro', 'on', ns=C)
     run('tee', delay, ns=C, input='2000000')
     try:
-        process = manbo(lab, options)
+        process = mambo(lab, options)
         s = client_socket((LOOPBACK[4], ENTRY), 4)
         check(echo(s, b'open'), 'no answer')
         s.settimeout(1)
@@ -253,15 +253,15 @@ def case_neighbours(lab, options):
     with enter(C):
         tcp = socket.create_connection((SERVER[4], 27031), 5)
     accepted, _ = listener.accept()
-    process = manbo(lab, options)
+    process = mambo(lab, options)
     s = client_socket((LOOPBACK[4], ENTRY), 4)
     plain = client_socket((SERVER[4], 27032), 4)
     capture = Capture()
     for i in range(50):
-        check(echo(s, b'through manbo %d' % i), 'manbo')
-        check(echo(plain, b'plain %d' % i), 'plain UDP beside manbo')
+        check(echo(s, b'through mambo %d' % i), 'mambo')
+        check(echo(plain, b'plain %d' % i), 'plain UDP beside mambo')
         tcp.sendall(b'%04d' % i)
-        check(accepted.recv(4, socket.MSG_WAITALL) == b'%04d' % i, 'TCP beside manbo')
+        check(accepted.recv(4, socket.MSG_WAITALL) == b'%04d' % i, 'TCP beside mambo')
     packets = capture.stop()
     check([p for p in packets if p[0] == 17 and PORT not in (p[1][1], p[2][1])], 'the capture missed plain UDP')
     check(not [p for p in packets if p[0] == 17 and PORT in (p[1][1], p[2][1])], 'plain UDP on the Mimic port')
@@ -284,7 +284,7 @@ def case_neighbours(lab, options):
 def case_restart(lab, options):
     """either side ends, politely or not, and comes back"""
     server = Echo(4)
-    process = manbo(lab, options)
+    process = mambo(lab, options)
     s = client_socket((LOOPBACK[4], ENTRY), 4)
     check(echo(s, b'before'), 'no answer')
     source, = server.sources
@@ -300,8 +300,8 @@ def case_restart(lab, options):
 
     process.stop(signal.SIGKILL)
     check(not run('ss', '-Hanw', ns=C).strip(), 'raw sockets survive a kill')
-    process = manbo(lab, options)
-    check(echo(s, b'manbo is back', 20), f'no answer after manbo was killed\n{process.log()}')
+    process = mambo(lab, options)
+    check(echo(s, b'mambo is back', 20), f'no answer after mambo was killed\n{process.log()}')
     check(len(server.sources) == 2, f'the server saw {server.sources}')
     s.close()
     process.stop(signal.SIGTERM)
@@ -312,7 +312,7 @@ def case_restart(lab, options):
 def case_refused(lab, options):
     """nothing answers for Mimic: said so, bounded, no fallback to UDP"""
     server = Echo(4, PORT + 1)
-    process = manbo(lab, options, port=PORT + 1)
+    process = mambo(lab, options, port=PORT + 1)
     s = client_socket((LOOPBACK[4], ENTRY), 4)
     s.settimeout(0.3)
     capture = Capture()
@@ -330,7 +330,7 @@ def case_refused(lab, options):
 def case_rights(lab, options):
     """without the rights it needs: said so, no fallback to UDP"""
     server = Echo(4)
-    process = manbo(lab, options, prefix=('setpriv', '--inh-caps=-all', '--bounding-set=-all'))
+    process = mambo(lab, options, prefix=('setpriv', '--inh-caps=-all', '--bounding-set=-all'))
     s = client_socket((LOOPBACK[4], ENTRY), 4)
     s.settimeout(0.3)
     capture = Capture()

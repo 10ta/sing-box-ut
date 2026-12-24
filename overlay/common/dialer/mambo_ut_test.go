@@ -13,14 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestManboDialer(t *testing.T) {
+func TestMamboDialer(t *testing.T) {
 	plain, err := New(context.Background(), option.DialerOptions{}, false)
 	require.NoError(t, err)
 	require.IsType(t, &DefaultDialer{}, plain, "nothing changes without the option")
 
-	dialer, err := New(context.Background(), option.DialerOptions{Manbo: true}, false)
+	dialer, err := New(context.Background(), option.DialerOptions{Mambo: true}, false)
 	require.NoError(t, err)
-	require.IsType(t, &manboDialer{}, dialer)
+	require.IsType(t, &mamboDialer{}, dialer)
 
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -32,16 +32,16 @@ func TestManboDialer(t *testing.T) {
 	_, err = dialer.ListenPacket(context.Background(), M.Socksaddr{})
 	require.ErrorContains(t, err, "one server only")
 
-	_, err = New(context.Background(), option.DialerOptions{Manbo: true, Detour: option.OutboundReference{Tag: "other"}}, false)
+	_, err = New(context.Background(), option.DialerOptions{Mambo: true, Detour: option.OutboundReference{Tag: "other"}}, false)
 	require.Error(t, err)
 }
 
-func TestManboPacketConnDestination(t *testing.T) {
+func TestMamboPacketConnDestination(t *testing.T) {
 	near, far := net.Pipe()
 	defer near.Close()
 	defer far.Close()
 	server := M.ParseSocksaddr("198.51.100.20:27031")
-	conn := &manboPacketConn{bufio.NewUnbindPacketConnWithAddr(near, server), server}
+	conn := &mamboPacketConn{bufio.NewUnbindPacketConnWithAddr(near, server), server}
 	_, err := conn.WriteTo([]byte("x"), M.ParseSocksaddr("198.51.100.21:27031").UDPAddr())
 	require.Error(t, err)
 	go far.Read(make([]byte, 1))

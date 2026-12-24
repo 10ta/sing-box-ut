@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sagernet/sing-box/common/manbo/mimictest"
+	"github.com/sagernet/sing-box/common/mambo/mimictest"
 )
 
 var (
@@ -234,7 +234,7 @@ func TestIP(t *testing.T) {
 }
 
 // vector is a datagram and the TCP segment the original Mimic made of it.
-// test/manbo/interop.py records them between two originals.
+// test/mambo/interop.py records them between two originals.
 type vector struct {
 	Source   string         `json:"source"`
 	Src      netip.AddrPort `json:"src"`
@@ -246,10 +246,10 @@ type vector struct {
 // TestOriginalVectors compares with segments of the original, both ways:
 // what it sent must be read right, and what we make of the same datagram with
 // the same header fields must be the same bytes. testdata has the short ones,
-// recorded by test/manbo/interop.py between two originals (synthetic contents).
-// MANBO_VECTORS names another recording.
+// recorded by test/mambo/interop.py between two originals (synthetic contents).
+// MAMBO_VECTORS names another recording.
 func TestOriginalVectors(t *testing.T) {
-	path := os.Getenv("MANBO_VECTORS")
+	path := os.Getenv("MAMBO_VECTORS")
 	if path == "" {
 		path = "testdata/vectors.json"
 	}

@@ -1,4 +1,4 @@
-package manbo
+package mambo
 
 import (
 	"context"
@@ -25,13 +25,13 @@ func (l *establishedLogger) Info(args ...any) {
 }
 
 // TestLiveHandshake shows that this system's link sends, receives and keeps
-// the TCP stack out of it. MANBO_LIVE names any TCP server: to one, Mimic's
+// the TCP stack out of it. MAMBO_LIVE names any TCP server: to one, Mimic's
 // handshake is a TCP handshake. Needs the rights of the link. CI runs it on
 // Windows, where no Mimic exists to test with.
 func TestLiveHandshake(t *testing.T) {
-	server := os.Getenv("MANBO_LIVE")
+	server := os.Getenv("MAMBO_LIVE")
 	if server == "" {
-		t.Skip("set MANBO_LIVE=host:port of a TCP server")
+		t.Skip("set MAMBO_LIVE=host:port of a TCP server")
 	}
 	route, err := net.Dial("udp4", server)
 	require.NoError(t, err)

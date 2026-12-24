@@ -1,15 +1,15 @@
-// Package manbo carries UDP datagrams in TCP-shaped segments, one by one, for
+// Package mambo carries UDP datagrams in TCP-shaped segments, one by one, for
 // networks that slow UDP down. It speaks the wire format of Mimic
 // (github.com/hack3ric/mimic) as the side that connects, so the server runs
 // the original. It is written from the observable behaviour of v0.7.2;
-// docs/manbo-compat.md lists the sources.
+// docs/mambo-compat.md lists the sources.
 //
 // codec.go, ip.go and session.go do no I/O. conn.go makes a net.Conn of them
 // and of a link, which is what each system offers to send and receive such
 // segments without its own TCP stack interfering.
 //
 // Only Mimic's default options are spoken: no padding, scaled windows.
-package manbo
+package mambo
 
 import (
 	"encoding/binary"

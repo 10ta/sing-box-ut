@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-C, R, S = (f'manbo{os.getpid()}{side}' for side in 'crs')
+C, R, S = (f'mambo{os.getpid()}{side}' for side in 'crs')
 CLIENT = {4: '10.77.1.2', 6: 'fd77:1::2'}
 SERVER = {4: '10.77.2.2', 6: 'fd77:2::2'}
 PORT = 27029
@@ -105,7 +105,7 @@ class Lab:
     def __init__(self, mimic, mtu=1500):
         self.mimic = mimic
         self.mtu = mtu
-        self.dir = tempfile.mkdtemp(prefix='manbo-lab-')
+        self.dir = tempfile.mkdtemp(prefix='mambo-lab-')
         self.processes = []
 
     def __enter__(self):
