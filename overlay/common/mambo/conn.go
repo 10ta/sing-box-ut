@@ -30,13 +30,12 @@ const (
 )
 
 // ErrUnsupported is returned where a program cannot send TCP segments of its
-// own: macOS, iOS, the Android app, Windows on ARM64 (WinDivert has no driver
-// signed for it).
+// own: macOS, iOS, Windows on ARM64 (WinDivert has no driver signed for it).
 var ErrUnsupported = errors.New("mambo: not supported on this platform")
 
 // Options describes a connection.
 type Options struct {
-	Logger logger.ContextLogger
+	Logger logger.Logger
 	// Route is a UDP socket connected to the server. The connection leaves
 	// from its address, through its interface and with its routing mark. It is
 	// not used after Dial has returned.
@@ -81,7 +80,7 @@ var errTooBig = errors.New("segment exceeds the path MTU")
 // their bounds, and may be lost. The connection opens with the first datagram
 // and opens again when the server has forgotten it.
 type Conn struct {
-	logger logger.ContextLogger
+	logger logger.Logger
 	link   link
 	flow   *Flow
 	limit  int // longest datagram

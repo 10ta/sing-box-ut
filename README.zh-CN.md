@@ -13,7 +13,7 @@
 | XHTTP 客户端 | 用 VLESS + XHTTP 连 Xray 服务端，上行和下行可以走两台服务器（Xray `downloadSettings`），支持 VLESS encryption、X-Padding、XMUX、uTLS，HTTP/3 下可用 BBR 或 Brutal | [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md) |
 | 走 MASQUE 的 WARP | 给上游的 `masque-client` 端点加 `warp` 模式：不用 Xray 或 usque 就能连 Cloudflare WARP 和 Zero Trust | [docs/warp.zh-CN.md](docs/warp.zh-CN.md) |
 | hachimi | QUIC 代理入站和出站，自有拥塞控制、可选实测选路与 Meow 封装 | [docs/hachimi.zh-CN.md](docs/hachimi.zh-CN.md) |
-| mambo | 拨号选项：把任意出站的 UDP 以 TCP 报文段的样子发往运行 Mimic 的服务器，客户端支持 Windows 和 Linux | [docs/mambo.zh-CN.md](docs/mambo.zh-CN.md) |
+| mambo | 拨号选项：把任意出站的 UDP 以 TCP 报文段的样子发往运行 Mimic 的服务器，客户端支持 Windows、Linux 和已 root 的 Android | [docs/mambo.zh-CN.md](docs/mambo.zh-CN.md) |
 | 质量分组 | 节点质量测试、`urltest` 的 `ut_quality` 选节点、`ut_balance` 组，以及 hysteria2 的通路检查（`ut_reroute`） | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | 面板 | 上游的网页面板，加上右键测速、质量测试、测速地址设置和自定义背景，由 `api` 服务提供 | [docs/dashboard.zh-CN.md](docs/dashboard.zh-CN.md) |
 

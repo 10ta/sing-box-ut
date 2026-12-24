@@ -2,7 +2,7 @@
 
 **English** · [简体中文](mambo.zh-CN.md)
 
-`"mambo": true` is a dial option for outbounds. It sends their UDP to a server that runs the original [Mimic](https://github.com/hack3ric/mimic), which makes each datagram look like a segment of a TCP connection. It helps where a network slows down or drops UDP but not TCP. Mimic itself needs Linux with eBPF at both ends; with mambo the client can be a Windows computer or any Linux.
+`"mambo": true` is a dial option for outbounds. It sends their UDP to a server that runs the original [Mimic](https://github.com/hack3ric/mimic), which makes each datagram look like a segment of a TCP connection. It helps where a network slows down or drops UDP but not TCP. Mimic itself needs Linux with eBPF at both ends; with mambo the client can be a Windows computer, a rooted Android phone or any Linux.
 
 ```text
 hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
@@ -76,7 +76,8 @@ Without Meow, start sing-box with the environment variable `QUIC_GO_DISABLE_GSO=
 | Windows x64, x86 | ✅ | administrator rights: SFW's service has them. The WinDivert driver is part of sing-box |
 | Linux | ✅ | root, or `CAP_NET_RAW` and `CAP_NET_ADMIN` |
 | Windows on ARM64 | ❌ | WinDivert has no signed driver |
-| Android app, macOS, iOS | ❌ | an app may not send TCP segments of its own |
+| Android app | ✅ | root, granted to the app. Its root process, the one `auto_redirect` uses, holds the connections |
+| macOS, iOS | ❌ | an app may not send TCP segments of its own |
 
 Where it is not supported the config still loads; the outbound fails when it is used. It never falls back to plain UDP, so keep an outbound without `mambo` beside it.
 
@@ -88,7 +89,7 @@ At level `info` each connection says `mambo: … established in …`.
 |---|---|
 | `refused the connection: no Mimic guards that port` | a TCP stack answered. Check the filter, the network card and the port on the server |
 | `no answer from …` | a firewall, a wrong address, or the network drops it |
-| `needs administrator rights`, `needs root` | see [Platforms](#platforms) |
+| `needs administrator rights`, `needs root`, `root process: …` | see [Platforms](#platforms) |
 | `the network adapter merges incoming segments` | Windows: turn off receive segment coalescing for the card, `Disable-NetAdapterRsc -Name "Ethernet"` in an elevated PowerShell |
 | `dropping a datagram of … bytes` | the MTU is too small for it |
 | established, but the outbound does not work | as without mambo: password, `obfs`, `fec`, `tls.server_name` |
@@ -97,6 +98,6 @@ Behind a gateway that runs Mimic for the same port, connections are reset again 
 
 ## How it works
 
-On Windows sing-box's own WinDivert takes the segments of this one connection before the TCP stack sees them; a bound socket reserves the port. On Linux a socket in repair mode does that, segments leave through a raw socket and are read from a packet socket. No firewall rule and no route is changed, and nothing remains when sing-box ends, but Windows may keep the driver loaded.
+On Windows sing-box's own WinDivert takes the segments of this one connection before the TCP stack sees them; a bound socket reserves the port. On Linux and Android a socket in repair mode does that, segments leave through a raw socket and are read from a packet socket. No firewall rule and no route is changed, and nothing remains when sing-box ends, but Windows may keep the driver loaded.
 
 [mambo-compat.md](mambo-compat.md) lists each behaviour of Mimic with its source and test.

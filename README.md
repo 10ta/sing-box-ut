@@ -13,7 +13,7 @@ Each build is the untouched sing-box tag in `upstream.ref` plus patches, release
 | XHTTP client | VLESS + XHTTP to an Xray server, with uploads and downloads through two servers (Xray `downloadSettings`), VLESS encryption, X-Padding, XMUX, uTLS, BBR or Brutal over HTTP/3 | [docs/xhttp.md](docs/xhttp.md) |
 | WARP over MASQUE | A `warp` mode for upstream's `masque-client` endpoint: Cloudflare WARP and Zero Trust without Xray or usque | [docs/warp.md](docs/warp.md) |
 | hachimi | QUIC proxy inbound and outbound with its own congestion controller, optional path selection and Meow framing | [docs/hachimi.md](docs/hachimi.md) |
-| mambo | A dial option that carries the UDP of any outbound as TCP-shaped segments to a server that runs Mimic, for Windows and Linux clients | [docs/mambo.md](docs/mambo.md) |
+| mambo | A dial option that carries the UDP of any outbound as TCP-shaped segments to a server that runs Mimic, for Windows, Linux and rooted Android clients | [docs/mambo.md](docs/mambo.md) |
 | Quality groups | Quality tests per node, `ut_quality` selection in `urltest`, the `ut_balance` group, and route checks for hysteria2 (`ut_reroute`) | [docs/groups.md](docs/groups.md) |
 | Dashboard | Upstream's web dashboard with right-click and quality tests, a test URL setting and a custom background, served by the `api` service | [docs/dashboard.md](docs/dashboard.md) |
 

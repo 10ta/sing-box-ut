@@ -1,11 +1,12 @@
 """The dial option "mambo" against the original Mimic, in network namespaces.
 
-usage: sudo python3 test/mambo/interop.py SING_BOX [--mimic mimic] [--vectors FILE] [CASE...]
+usage: sudo python3 test/mambo/interop.py SING_BOX [--mimic mimic] [--vectors FILE] [--libbox FILE] [CASE...]
 
 Needs root, Mimic 0.7.2 with its kernel module, iproute2 and ethtool. Prints a
 line for each case and PASS at the end. sing-box runs as a plain relay here: a
 direct inbound in front of a direct outbound with "mambo". --vectors keeps the segments recorded
-between two originals, for TestOriginalVectors.
+between two originals, for TestOriginalVectors. --libbox is the test program of experimental/libbox:
+what the Android app does; without it that case is left out.
 """
 import argparse
 import json
@@ -344,6 +345,22 @@ def case_rights(lab, options):
     return ''
 
 
+def case_android(lab, options):
+    """the way of the Android app: another process holds the connection"""
+    if not options.libbox:
+        return 'left out: no --libbox'
+    server = Echo(4)
+    capture = Capture()
+    output = run('env', f'MAMBO_ECHO={SERVER[4]}:{PORT}', options.libbox, '-test.v', '-test.run', 'Mambo', ns=C, check=False)
+    packets = capture.stop()
+    check(output.rstrip().endswith('PASS') and '--- PASS: TestMamboThroughRoot' in output, output)
+    check(not [p for p in packets if p[0] == 17], 'plain UDP on the wire')
+    check(len(server.sources) == 3, f'the server saw {server.sources}')
+    wait('nothing is left', lambda: not run('ss', '-Hanw', ns=C).strip() and not run('ss', '-Han0', ns=C).strip())
+    server.close()
+    return ''
+
+
 CASES = {name[5:]: function for name, function in list(globals().items()) if name.startswith('case_')}
 
 
@@ -353,6 +370,7 @@ def main():
     parser.add_argument('cases', nargs='*', metavar='CASE', help=', '.join(CASES))
     parser.add_argument('--mimic', default='mimic')
     parser.add_argument('--vectors', type=os.path.abspath)
+    parser.add_argument('--libbox', type=os.path.abspath)
     options = parser.parse_args()
     options.version = 'Mimic ' + run(options.mimic, '--version').strip()
     print(options.version, run('uname', '-r').strip())

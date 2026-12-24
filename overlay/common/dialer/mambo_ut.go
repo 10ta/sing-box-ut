@@ -32,12 +32,20 @@ var _ ParallelNetworkDialer = (*mamboDialer)(nil)
 // routing mark, network namespace): it opens a UDP socket to the server,
 // which sends nothing, and the connection takes the same way.
 type mamboDialer struct {
-	logger logger.ContextLogger
-	dialer *DefaultDialer
+	logger   logger.ContextLogger
+	dialer   *DefaultDialer
+	platform mamboPlatform
+}
+
+// mamboPlatform opens connections elsewhere if this process may not: the
+// Android app has it done by its root process.
+type mamboPlatform interface {
+	DialMambo(options mambo.Options) (net.Conn, error)
 }
 
 func newMamboDialer(ctx context.Context, dialer *DefaultDialer) N.Dialer {
 	d := &mamboDialer{logger: logger.NOP(), dialer: dialer}
+	d.platform, _ = service.FromContext[adapter.PlatformInterface](ctx).(mamboPlatform)
 	if factory := service.FromContext[log.Factory](ctx); factory != nil {
 		tag := "dialer"
 		if inbound := adapter.ContextFrom(ctx); inbound != nil && inbound.Outbound != "" {
@@ -77,6 +85,9 @@ func (d *mamboDialer) dial(ctx context.Context, destination M.Socksaddr) (net.Co
 		if err == nil && netInterface.MTU > 0 {
 			options.MTU = netInterface.MTU
 		}
+	}
+	if d.platform != nil {
+		return d.platform.DialMambo(options)
 	}
 	return listener.ListenNetworkNamespace[net.Conn](ctx, d.dialer.netns, func() (net.Conn, error) {
 		conn, err := mambo.Dial(options)

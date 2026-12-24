@@ -1,5 +1,5 @@
 diff --git a/common/dialer/dialer.go b/common/dialer/dialer.go
-index dd77a91..69b82e1 100644
+index dd77a913f..89eb72187 100644
 --- a/common/dialer/dialer.go
 +++ b/common/dialer/dialer.go
 @@ -44,6 +44,10 @@ func NewWithOptions(options Options) (N.Dialer, error) {
@@ -24,8 +24,23 @@ index dd77a91..69b82e1 100644
  	}
  	if options.RemoteIsDomain && (!hasDetour || options.ResolverOnDetour || dialOptions.DomainResolver != nil && dialOptions.DomainResolver.Server != "") {
  		var (
+diff --git a/experimental/libbox/redirect_linux.go b/experimental/libbox/redirect_linux.go
+index e3cc266e2..b7434cfb1 100644
+--- a/experimental/libbox/redirect_linux.go
++++ b/experimental/libbox/redirect_linux.go
+@@ -129,6 +129,10 @@ func (w *autoRedirectHandlerWrapper) WriteLog(level int32, message string) {
+ }
+ 
+ func NewAutoRedirectService(options []byte, handler AutoRedirectHandler) (AutoRedirectSession, error) {
++	// ut: the root process also carries mambo connections
++	if session, err := newMamboService(options, handler); session != nil || err != nil {
++		return session, err
++	}
+ 	tunOptions, tableName, redirectPort, err := decodeAutoRedirectOptions(options)
+ 	if err != nil {
+ 		return nil, err
 diff --git a/option/outbound.go b/option/outbound.go
-index 037220c..8444fa3 100644
+index 037220cb9..7ac2ec3d2 100644
 --- a/option/outbound.go
 +++ b/option/outbound.go
 @@ -82,6 +82,9 @@ type DialerOptionsWrapper interface {
@@ -39,7 +54,7 @@ index 037220c..8444fa3 100644
  
  type AbstractDialerOptions struct {
 diff --git a/protocol/tailscale/environment.go b/protocol/tailscale/environment.go
-index 7cd8ae1..0b1899c 100644
+index 7cd8ae1dc..edbd9d43a 100644
 --- a/protocol/tailscale/environment.go
 +++ b/protocol/tailscale/environment.go
 @@ -40,6 +40,10 @@ func newEnvironment(ctx context.Context, logger logger.ContextLogger, derpDialer
@@ -54,7 +69,7 @@ index 7cd8ae1..0b1899c 100644
  			udpDialer, err = dialer.NewDefault(ctx, *wireGuardOptions)
  		} else {
 diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
-index 644d5bc..97e99cc 100644
+index 644d5bc26..663990da3 100644
 --- a/protocol/wireguard/endpoint.go
 +++ b/protocol/wireguard/endpoint.go
 @@ -123,6 +123,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL

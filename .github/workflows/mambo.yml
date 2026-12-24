@@ -11,6 +11,7 @@ on:
       - overlay/common/mambo/**
       - overlay/common/tlsspoof/**
       - overlay/common/windivert/**
+      - overlay/experimental/libbox/**
       - patches/0009-mambo.patch
       - test/mambo/**
       - upstream.ref
@@ -60,6 +61,9 @@ jobs:
           for package in mambo windivert; do
             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "../dist/$package.test.exe" "./common/$package/"
           done
+          # the Android app's way through its root process
+          CGO_ENABLED=0 go test -c -tags "with_quic,badlinkname,tfogo_checklinkname0" -ldflags "$(cat release/LDFLAGS)" \
+            -o ../dist/libbox.test ./experimental/libbox/
       - uses: actions/upload-artifact@v4
         with:
           name: mambo-test
@@ -120,11 +124,11 @@ jobs:
           sudo apt-get install -yq "$RUNNER_TEMP"/mimic/*.deb
           sudo modprobe mimic
           mimic --version
-          chmod +x dist/sing-box
+          chmod +x dist/sing-box dist/libbox.test
       - name: Against the original
         env:
           REPORT: 1
-        run: sudo timeout -s INT -k 30 300 python3 test/mambo/interop.py dist/sing-box --vectors dist/vectors.json
+        run: sudo timeout -s INT -k 30 300 python3 test/mambo/interop.py dist/sing-box --vectors dist/vectors.json --libbox dist/libbox.test
       - name: Hachimi over mambo
         env:
           REPORT: 1

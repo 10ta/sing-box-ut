@@ -2,7 +2,7 @@
 
 [English](mambo.md) · **简体中文**
 
-`"mambo": true` 是出站的拨号选项。它把出站的 UDP 发往运行原版 [Mimic](https://github.com/hack3ric/mimic) 的服务器，每个数据报看起来像 TCP 连接里的一个报文段。适用于限速或丢弃 UDP、但不限制 TCP 的网络。Mimic 本身要求两端都是支持 eBPF 的 Linux；有了 mambo，客户端可以是 Windows 电脑或任意 Linux。
+`"mambo": true` 是出站的拨号选项。它把出站的 UDP 发往运行原版 [Mimic](https://github.com/hack3ric/mimic) 的服务器，每个数据报看起来像 TCP 连接里的一个报文段。适用于限速或丢弃 UDP、但不限制 TCP 的网络。Mimic 本身要求两端都是支持 eBPF 的 Linux；有了 mambo，客户端可以是 Windows 电脑、已 root 的 Android 手机或任意 Linux。
 
 ```text
 hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
@@ -76,7 +76,8 @@ hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
 | Windows x64、x86 | ✅ | 管理员权限，SFW 的服务已具备。WinDivert 驱动随 sing-box 提供 |
 | Linux | ✅ | root，或 `CAP_NET_RAW` 加 `CAP_NET_ADMIN` |
 | Windows ARM64 | ❌ | WinDivert 没有已签名的驱动 |
-| Android 应用、macOS、iOS | ❌ | 应用不能自己发送 TCP 报文段 |
+| Android 应用 | ✅ | 已授予应用 root 权限。连接由应用的 root 进程持有，`auto_redirect` 用的也是这个进程 |
+| macOS、iOS | ❌ | 应用不能自己发送 TCP 报文段 |
 
 在不支持的平台上配置仍能加载，使用该出站时才报错。它不会退回普通 UDP，所以请在旁边保留一个不带 `mambo` 的出站。
 
@@ -88,7 +89,7 @@ hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
 |---|---|
 | `refused the connection: no Mimic guards that port` | 应答的是 TCP 协议栈。检查服务端的过滤规则、网卡和端口 |
 | `no answer from …` | 防火墙、地址错误，或网络丢弃了它 |
-| `needs administrator rights`、`needs root` | 见[平台](#平台) |
+| `needs administrator rights`、`needs root`、`root process: …` | 见[平台](#平台) |
 | `the network adapter merges incoming segments` | Windows：关闭该网卡的接收段合并，在管理员 PowerShell 中运行 `Disable-NetAdapterRsc -Name "Ethernet"` |
 | `dropping a datagram of … bytes` | MTU 太小 |
 | 连接已建立，但出站不通 | 与不用 mambo 时一样，核对密码、`obfs`、`fec` 和 `tls.server_name` |
@@ -97,6 +98,6 @@ hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
 
 ## 工作原理
 
-在 Windows 上，sing-box 自带的 WinDivert 在 TCP 协议栈之前截取这一条连接的报文段，一个已绑定的套接字占住端口。在 Linux 上，由处于 repair 模式的套接字占住端口，发送用 raw 套接字，接收用 packet 套接字。不改防火墙规则和路由，sing-box 结束后不留任何东西，只是 Windows 可能仍保持驱动加载。
+在 Windows 上，sing-box 自带的 WinDivert 在 TCP 协议栈之前截取这一条连接的报文段，一个已绑定的套接字占住端口。在 Linux 和 Android 上，由处于 repair 模式的套接字占住端口，发送用 raw 套接字，接收用 packet 套接字。不改防火墙规则和路由，sing-box 结束后不留任何东西，只是 Windows 可能仍保持驱动加载。
 
 [mambo-compat.md](mambo-compat.md) 列出 Mimic 的每项行为及其来源和测试。
