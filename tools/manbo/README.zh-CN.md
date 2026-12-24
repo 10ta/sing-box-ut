@@ -9,7 +9,7 @@ Hachimi client → 127.0.0.1:27129 → manbo ═ TCP-shaped segments ═ Mimic �
 ```
 
 > [!IMPORTANT]
-> 实验性工具。目前没有任何平台通过验收，见[状态表](#-局限与路线)。
+> 实验性工具。目前只在 Linux 的网络命名空间中测过，公网和其他平台都还没有测，见[状态表](#-局限与路线)。
 
 ## 💡 为什么
 
@@ -222,9 +222,10 @@ manbo 不会退回普通 UDP。请在配置中保留原生出站，用于对照�
 
 ## 🚧 局限与路线
 
-| 平台 | 状态 | 还缺什么 |
+| 平台 | 状态 | 证据或还缺什么 |
 |---|---|---|
-| Linux 独立运行 | 未测 | 首次运行 `interop.py` 和 `e2e.py` |
+| Linux AMD64，隔离环境 | 通过 | `manbo` 工作流中的 `interop.py` 和 `e2e.py` |
+| Linux，公网 | 未测 | 一台客户端和一台服务器 |
 | Windows AMD64 | 未测 | 真机：驱动、TUN 开与关、睡眠 |
 | Windows ARM64 | 受阻 | WinDivert 2.2.2 没有已签名的 ARM64 驱动 |
 | Android ARM64，Wi-Fi | 未测 | 已 root 的设备 |

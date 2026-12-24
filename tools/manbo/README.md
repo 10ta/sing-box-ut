@@ -9,7 +9,7 @@ Hachimi client → 127.0.0.1:27129 → manbo ═ TCP-shaped segments ═ Mimic �
 ```
 
 > [!IMPORTANT]
-> Experimental. No platform has passed its acceptance test yet: see [the status table](#-limitations--roadmap).
+> Experimental. Tested on Linux in network namespaces only, on no public network and no other platform yet: see [the status table](#-limitations--roadmap).
 
 ## 💡 Why
 
@@ -222,9 +222,10 @@ manbo never falls back to plain UDP. Keep the native outbound in your configurat
 
 ## 🚧 Limitations & Roadmap
 
-| Platform | Status | Missing |
+| Platform | Status | Evidence or what is missing |
 |---|---|---|
-| Linux, standalone | not tested | the first run of `interop.py` and `e2e.py` |
+| Linux AMD64, in the lab | passed | `interop.py` and `e2e.py` in the `manbo` workflow |
+| Linux, public network | not tested | a client and a server |
 | Windows AMD64 | not tested | a machine: driver, TUN on and off, sleep |
 | Windows ARM64 | blocked | WinDivert 2.2.2 has no signed ARM64 driver |
 | Android ARM64, Wi-Fi | not tested | a rooted device |

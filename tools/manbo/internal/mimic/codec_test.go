@@ -245,11 +245,13 @@ type vector struct {
 
 // TestOriginalVectors compares with segments of the original, both ways:
 // what it sent must be read right, and what we make of the same datagram with
-// the same header fields must be the same bytes.
+// the same header fields must be the same bytes. testdata has the short ones,
+// recorded by test/interop.py between two originals (synthetic contents).
+// MANBO_VECTORS names another recording.
 func TestOriginalVectors(t *testing.T) {
 	path := os.Getenv("MANBO_VECTORS")
 	if path == "" {
-		t.Skip("MANBO_VECTORS is not set: run test/interop.py")
+		path = "testdata/vectors.json"
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
