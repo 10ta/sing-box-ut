@@ -134,6 +134,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if options.PathSelection.Enabled && len(options.ServerPorts) > 0 {
 		return nil, E.New("path_selection and server_ports (port hopping) cannot be used together")
 	}
+	options.Congestion.Trace = options.Trace && options.Logger != nil
 	var serverPorts []uint16
 	if len(options.ServerPorts) > 0 {
 		var err error
@@ -276,6 +277,7 @@ func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnect
 	if hopCtx == nil {
 		hopCtx = context.Background()
 	}
+	attempt := c.newAttempt(split)
 	firstDial := true
 	dialFunc := func(serverAddr M.Socksaddr) (net.Conn, error) {
 		currentCtx := hopCtx
@@ -294,8 +296,10 @@ func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnect
 	if len(c.serverPorts) == 0 {
 		rawConn, err = dialFunc(c.serverAddr)
 		if err != nil {
+			attempt.failed("dial", err)
 			return nil, err
 		}
+		attempt.dialed(rawConn)
 		if c.pathSelection.Enabled {
 			raisePathBuffers(rawConn)
 			rawConn = plainPathConn{rawConn}
@@ -303,6 +307,7 @@ func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnect
 	} else {
 		rawConn, err = hysteria.NewHopConn(dialFunc, c.serverAddr, c.serverPorts, c.hopInterval, c.hopIntervalMax)
 		if err != nil {
+			attempt.failed("dial", err)
 			return nil, err
 		}
 	}
@@ -310,18 +315,22 @@ func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnect
 		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
 		fecConn.limiter = c.congestion.Limiter
 		c.fecConn.Store(fecConn)
+		if attempt != nil {
+			attempt.fec = fecConn
+		}
 		rawConn = fecConn
 	}
 	codec := c.packetCodec()
-	return c.authenticateAndWrap(ctx, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
+	return c.authenticateAndWrap(ctx, attempt, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
 		return qtls.CreateTransport(rawConn, quicConnPtr, c.tlsConfig, c.quicConfig, codec)
 	})
 }
 
-func (c *Client) authenticateAndWrap(ctx context.Context, split string, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {
+func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, split string, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {
 	var quicConn *quic.Conn
 	http3Transport, err := createTransport(&quicConn)
 	if err != nil {
+		attempt.failed("dial", err)
 		rawConn.Close()
 		return nil, err
 	}
@@ -344,8 +353,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, split string, rawConn 
 	}
 	authCtx, authCancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer authCancel()
-	response, err := http3Transport.RoundTrip(request.WithContext(authCtx))
+	response, err := http3Transport.RoundTrip(request.WithContext(attempt.watch(authCtx)))
 	if err != nil {
+		attempt.failed("", err)
 		if quicConn != nil {
 			quicConn.CloseWithError(0, "")
 		}
@@ -358,18 +368,23 @@ func (c *Client) authenticateAndWrap(ctx context.Context, split string, rawConn 
 			quicConn.CloseWithError(0, "")
 		}
 		rawConn.Close()
-		return nil, E.New("authentication failed, status code: ", response.StatusCode)
+		err = E.New("authentication failed, status code: ", response.StatusCode)
+		attempt.failed("auth", err)
+		return nil, err
 	}
 	if split != "" && response.Header.Get(protocol.HeaderSplit) == "" {
 		quicConn.CloseWithError(0, "")
 		rawConn.Close()
-		return nil, E.New("the server does not support download on a connection of its own")
+		err = E.New("the server does not support download on a connection of its own")
+		attempt.failed("auth", err)
+		return nil, err
 	}
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
 	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()))
 	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
+	attempt.opened(quicConn)
 	conn := &clientQUICConnection{
 		quicConn:    quicConn,
 		rawConn:     rawConn,
@@ -377,7 +392,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, split string, rawConn 
 		udpDisabled: !authResponse.UDPEnabled,
 		udpConnMap:  make(map[uint32]*udpPacketConn),
 		closeIdle:   &c.closeIdle,
-		watch:       newConnWatch(c.logger, quicConn, sender, c.trace),
+	}
+	if attempt != nil {
+		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, nil)
 	}
 	conn.watch.tracePath(rawConn)
 	if c.pathSelection.Enabled {
@@ -590,6 +607,7 @@ func (c *clientQUICConnection) markClosedLocked(err error) bool {
 	default:
 	}
 	c.connErr = err
+	c.watch.closing(err)
 	close(c.connDone)
 	return true
 }
@@ -731,7 +749,7 @@ func (c *clientConn) Close() error {
 		if d := c.downloadTrace; d != nil {
 			w := c.receiver.watch
 			if line := d.line(w.fecPath.Load(), time.Now()); line != "" {
-				w.logger.Info("trace: ", line)
+				w.logger.Info("trace: ", line, "; ", w.label)
 			}
 		}
 		c.wait.unregister()

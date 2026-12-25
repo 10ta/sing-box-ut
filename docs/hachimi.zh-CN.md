@@ -117,14 +117,40 @@ stall: stream to example.com:443: data 8.2s after its last write (the request; s
 
 一次 TCP `Write` 超过 3 秒还没返回，客户端在下一次 500 ms 采样时记 `stall: TCP write pending`，同一轮合并多条；返回时记 `stall: TCP write finished` 和写入字节数、错误。它和等目标回复是两种计时。大块写入即使一直在传也可能耗时很长；结合 `QUIC tx/rx` 看整条连接是否仍在收发。切路后的 `after switch` 还会报告每轮已返回的 TCP 写入字节数（不等于远端确认量）。QUIC 计数不含外壳。
 
-**连接跟踪**：在要排查的 Hachimi 入站或出站顶层（与 `tag` 同级）设 `"hachimi_trace": true`，重载配置后重连。两端独立，日志级别需允许 `info`。默认关闭。它是所有诊断日志的唯一开关：`trace:`、`stall:` 和切路后的 `after switch`。路径切换和每分钟的选路摘要始终记录。
+服务端记同一条流的另一半。`stall: target example.com:443: answered 8.20s after the last data for it; connected in 0.10s`（或 `closed …, no answer`）表示目标网站慢；客户端记了等待而服务端没有记，就查隧道。使用 `download` 时，同一条 TCP 连接的两条流先后到达相差 1 秒以上会记 `stall: pair: …`：服务端要等两条都到齐才连接目标，也才记下这条连接。
 
-每条连接约每 5 秒检查一次。任一方向 QUIC 流量达到 256 KiB 时记 `trace:`，随后连续 3 个低流量窗口仍记录，包括零流量。`QUIC tx` / `rx` 是该窗口本端发出 / 收到的字节数，不含外层封装。客户端前缀为 `trace: client:`，服务端带对端地址。比较两端时对齐时间，看客户端 `tx` 对服务端 `rx`（上传），反向为下载。统计覆盖整条连接，不能单凭低谷判定限速。`lost in all` 在迟到确认后可能回落。
+**连接跟踪**：在要排查的 Hachimi 入站或出站顶层（与 `tag` 同级）设 `"hachimi_trace": true`，重载配置后重连。两端独立，日志级别需允许 `info`。默认关闭。它是所有诊断日志的唯一开关：`trace:`、`event:`、`stall:` 和切路后的 `after switch`。路径切换和每分钟的选路摘要始终记录。
 
-**Meow FEC**：服务端 `peer` 为客户端回报的下行统计，`here` 为服务端统计的上行。`runs` 按 1、2–3、4–7、8–15、16–31、32 及以上分档记录连续丢包；`rebuilt` 为重建数。`bare` 表示所在组未收到修复包，`short` 表示修复不足。`udp_bytes` 按源包/修复包/未保护包/统计帧列出 UDP 负载字节，含 Meow 和随包回报，不含 IP/UDP 头。`tx` 只计完整写出，`rx` 只计收到的已认证帧，重建不重复计入。
+每行都写明是哪条连接：`c=1a2b3c4d role=up`。使用 `download` 时，两条连接共用一个 `c`，两端相同，`role` 为 `up` 或 `down`；不使用时 `c` 只在本端有效，`role` 为 `both`。`tx`、`rx` 都从记录的这一端看。
 
-- 服务端按当前对端地址累计。除常规日志外，每 5 秒及连接结束时检查：收发源包合计新增至少 32 KiB 或新增写入异常（`write_errors`）才补记。`peer` 可能滞后，`bare`、`short` 在旧组淘汰时才更新。
-- 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
+```text
+event: open c=1a2b3c4d role=up local=192.0.2.7:50123 peer=203.0.113.5:27031 outer=0.16s quic=0.32s auth=0.15s
+trace: c=1a2b3c4d role=up win=5.0 tx=24.1 rx=0.3 sent=11900 recv=2100 tx_net=13800/410/395 … rtt=151 rtt_min=148 mode=probe_bw bw=25.0 pacing=25.0 … limit=window:12,pacing:88 worst=14:07:43.5,tx,9%,120/1330
+trace: detail c=1a2b3c4d role=up why=tx_loss at=14:07:43.5 from=14:07:38.0 step=0.5 tx=24.0,24.2,… tx_lost=… rtt=… limit=p,p,w,…
+event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=1822101 reason="timeout: no recent network activity"
+```
+
+`trace:` 每行覆盖 5 秒，对齐到整 5 秒，方便和另一端及其他记录对时间。两个方向都不足 32 KiB 的窗口不记；但在一个达到 256 KiB 的窗口之后，仍会记 3 个安静窗口。所有数值都是该窗口内的增量：
+
+| 字段 | 含义 |
+|---|---|
+| `win` | 窗口长度，秒 |
+| `tx`、`rx` | QUIC 流量，Mbit/s，不含外层封装 |
+| `sent`、`recv`、`lost` | QUIC 包数；`lost` 是 FEC 没修回来的 |
+| `tx_net`、`rx_net` | 开启 FEC 时：到达/丢失/重建的数据报，由接收端统计。`tx_net` 由对端每 2 秒回报 |
+| `tx_runs`、`rx_runs` | 连续丢包按长度分档：1、2–3、4–7、8–15、16–31、32 及以上 |
+| `tx_miss`、`rx_miss` | 最终缺失的源包：没收到修复包 / 修复包不够 |
+| `tx_kib`、`rx_kib` | UDP 负载：源包/修复包/其余 |
+| `rtt`、`rtt_min` | 平滑 RTT 和最小 RTT，毫秒 |
+| `mode` 至 `backoff` | 窗口结束时拥塞控制器的状态；速率单位 Mbit/s，`cwnd`、`inflight` 单位 KiB |
+| `limit` | 本端发送在等什么，按时间占比（%）：`data`（没有数据可发，或流控额度用完）、`window`（窗口）、`pacing`（配速）、`cap`（`max_mbps`） |
+| `worst` | 丢包最多的一秒：开始时刻、方向、比例、丢失/总数 |
+
+某一秒丢包达到 10%（至少 100 个包）、平滑 RTT 超过最小值两倍或出现 `stall:` 时，`trace: detail` 按每 0.5 秒一个值列出前后共 10 秒。每条连接 30 秒内最多一次。
+
+`event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
+
+客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
 
 在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
 

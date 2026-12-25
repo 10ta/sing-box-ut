@@ -57,6 +57,8 @@ type Options struct {
 	// QueueTarget is the most queue the delay brake tolerates; 0 = 30 ms.
 	QueueTarget time.Duration
 	Tuning      Tuning
+
+	Trace bool // count what the sender waits for, see LimitsOf
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -147,6 +149,9 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
 	b.h.enabled = true
 	b.h.limiter = options.Limiter
+	if options.Trace {
+		b.h.limits = new(limitClock)
+	}
 	if options.Limiter != nil {
 		b.h.share = &limiterShare{}
 		b.h.datagramOverhead = options.DatagramOverhead
@@ -213,6 +218,7 @@ type hachimiState struct {
 	// Snapshot for logs, see state.go.
 	state          atomic.Pointer[State]
 	statePublished monotime.Time
+	limits         *limitClock // nil without Options.Trace
 	sentPackets    uint64
 	ackedPackets   uint64
 	lostPackets    uint64
@@ -316,6 +322,7 @@ func (b *bbrSender) pipeUnfilledUT(now monotime.Time, bytesInFlight congestion.B
 // shared rate limiter.
 func (b *bbrSender) onPacketSentUT(sentTime monotime.Time, packetNumber congestion.PacketNumber, bytes congestion.ByteCount) {
 	b.h.sentPackets++
+	b.h.limits.advance(sentTime)
 	defer b.publishStateUT(sentTime)
 	*b.h.phaseSlot(packetNumber) = b.currentPhaseUT()
 	if b.h.limiter != nil {
@@ -396,6 +403,7 @@ func (b *bbrSender) ackHeightUT() congestion.ByteCount {
 func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bool, sampleRtt time.Duration, appLimited bool, ackedPackets []congestion.AckedPacketInfo, lostPackets []congestion.LostPacketInfo) {
 	b.h.ackedPackets += uint64(len(ackedPackets))
 	b.h.lostPackets += uint64(len(lostPackets))
+	b.h.limits.advance(eventTime)
 	defer b.publishStateUT(eventTime)
 	if !b.h.enabled {
 		return

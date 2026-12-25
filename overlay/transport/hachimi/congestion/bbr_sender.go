@@ -428,7 +428,17 @@ func (b *bbrSender) TimeUntilSend(bytesInFlight congestion.ByteCount) monotime.T
 
 // HasPacingBudget implements the SendAlgorithm interface.
 func (b *bbrSender) HasPacingBudget(now monotime.Time) bool {
-	return b.pacer.Budget(now) >= b.maxDatagramSize && b.hasLimiterBudgetUT(now) // hachimi: max_rate
+	// hachimi: max_rate, and what held the packet back
+	switch {
+	case b.pacer.Budget(now) < b.maxDatagramSize:
+		b.h.limits.set(now, LimitPacing)
+		return false
+	case !b.hasLimiterBudgetUT(now):
+		b.h.limits.set(now, LimitCap)
+		return false
+	}
+	b.h.limits.set(now, LimitData)
+	return true
 }
 
 // OnPacketSent implements the SendAlgorithm interface.
@@ -459,7 +469,11 @@ func (b *bbrSender) OnPacketSent(
 
 // CanSend implements the SendAlgorithm interface.
 func (b *bbrSender) CanSend(bytesInFlight congestion.ByteCount) bool {
-	return bytesInFlight < b.GetCongestionWindow()
+	if bytesInFlight < b.GetCongestionWindow() {
+		return true
+	}
+	b.h.limits.windowFull() // hachimi:
+	return false
 }
 
 // MaybeExitSlowStart implements the SendAlgorithm interface.

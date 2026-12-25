@@ -105,36 +105,6 @@ func testFECTraceUDP(t *testing.T, inbound, outbound bool) {
 	}
 }
 
-func TestFECTraceCursor(t *testing.T) {
-	var c fecTraceCursor
-	a, b := &net.UDPAddr{Port: 1}, &net.UDPAddr{Port: 2}
-	conn := newFECServerConn(nil, "test", true)
-	if c.line(nil, a, true) != "" || c.line(conn, a, true) != "" {
-		t.Fatal("unknown path")
-	}
-	pa, pb := conn.peer(a), conn.peer(b)
-	defer pa.sender.close()
-	defer pb.sender.close()
-	pa.stats.tx.add(fecSourceFrame, 31<<10)
-	if c.line(conn, a, false) != "" {
-		t.Fatal("below threshold")
-	}
-	pa.stats.rx.add(fecSourceFrame, 1<<10)
-	if line := c.line(conn, a, false); !strings.Contains(line, "tx=31744/0/0/0 rx=1024/0/0/0") {
-		t.Fatal(line)
-	}
-	if c.line(conn, a, false) != "" || c.line(conn, b, false) != "" {
-		t.Fatal("idle or mixed paths")
-	}
-	pb.stats.wrote(fecRepairFrame, 100, 0, io.ErrClosedPipe)
-	if !strings.Contains(c.line(conn, b, false), "write_errors=1") || c.line(conn, b, false) != "" {
-		t.Fatal("error not reported exactly once")
-	}
-	if c.line(conn, b, true) == "" {
-		t.Fatal("regular trace suppressed")
-	}
-}
-
 func TestFECDownloadTrace(t *testing.T) {
 	var s FECStats
 	path := &fecTracePath{stats: &s}

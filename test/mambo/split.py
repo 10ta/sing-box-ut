@@ -7,8 +7,8 @@ directions on one connection. In the namespaces of lab.py; the round trip is
 40 ms, 1% is lost each way, and both ends are capped, so that the numbers show
 the protocol and not the machine. Checked for each: the content of transfers,
 UDP, a refused target, many streams at once, which connection carries what,
-the speed against one connection, a restart of the server and a server that
-does not know the option.
+the speed against one connection, a restart of the server, a server that does
+not know the option, and the names of the connections in the logs.
 """
 import argparse
 import concurrent.futures
@@ -53,14 +53,16 @@ def configure(directory):
     def outbound(tag, up, down=None):
         return {
             'type': 'hachimi', 'tag': tag, 'server': SERVER[4], 'server_port': PORTS[up], 'mambo': up == 'mambo',
-            'password': password, 'obfs': obfs, 'max_mbps': CAP,
+            'password': password, 'obfs': obfs, 'max_mbps': CAP, 'hachimi_trace': True,
             **({'download': {'server_port': PORTS[down], 'mambo': down == 'mambo'}} if down else {}),
             'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert},
         }
 
     old = {**outbound('old', 'udp', 'udp'), 'server_port': OLD, 'download': {'server_port': OLD}}
     del old['obfs']
-    outbounds = [*(outbound(name, *name.split('+')) for name in VARIANTS), old]
+    # a port no Mimic guards
+    shut = {**outbound('shut', 'mambo'), 'server_port': OLD}
+    outbounds = [*(outbound(name, *name.split('+')) for name in VARIANTS), old, shut]
     client = {
         'log': {'level': 'debug', 'timestamp': True},
         'inbounds': [{'type': 'socks', 'tag': f'socks-{o["tag"]}', 'listen': '127.0.0.1', 'listen_port': socks(o['tag'])} for o in outbounds],
@@ -76,7 +78,7 @@ def configure(directory):
 
 
 def socks(name):
-    return 1100 + [*VARIANTS, 'old'].index(name)
+    return 1100 + [*VARIANTS, 'old', 'shut'].index(name)
 
 
 def flows(packets):
@@ -132,6 +134,33 @@ def many():
         list(pool.map(lambda i: e2e.bulk(i % 2, 300_000), range(40)))
 
 
+def events(client, server):
+    """Both ends name the connections alike, and the client says where it failed."""
+    here = re.findall(r'hachimi\[([\w+]+)\]: (?:download: )?event: open c=(\w+) role=(\w+) .*?peer=\S+?:(\d+)( outer=[\d.]+s)? quic=[\d.]+s auth=[\d.]+s', client)
+    there = {match[1:]: match[0] for match in re.findall(r'hachimi\[in-(\w+)\]: event: open c=(\w+) role=(\w+)', server)}
+    for name in VARIANTS:
+        ends = {role: (c, port, outer) for tag, c, role, port, outer in here if tag == name}
+        if '+' not in name:
+            check(set(ends) == {'both'} and bool(ends['both'][2]) == (name == 'mambo'), f'{name}: opened as {ends}')
+            continue
+        check(set(ends) == {'up', 'down'}, f'{name}: opened as {ends}')
+        check(ends['up'][0] == ends['down'][0], f'{name}: two names for a pair: {ends}')
+        for role, carrier in zip(('up', 'down'), name.split('+')):
+            c, port, outer = ends[role]
+            check(int(port) == PORTS[carrier] and bool(outer) == (carrier == 'mambo'), f'{name}: {role} opened as {ends[role]}')
+            check(there.get((c, role)) == carrier, f'{name}: {role} is {c} here, there {there}')
+    for tag, stage in (('old', 'auth'), ('shut', 'outer')):
+        stages = re.findall(rf'hachimi\[{tag}\]: (?:download: )?event: fail .* stage=(\w+)', client)
+        check(stages and stage in stages, f'{tag}: failed at {stages}, not at {stage}')
+    for name, log in (('client', client), ('server', server)):
+        lines = re.findall(r'trace: c=.*', log)
+        check(lines, f'no trace of the {name}')
+        size = sum(map(len, lines)) / len(lines)
+        print(f'  {name}: {len(lines)} trace lines, {size:.0f} bytes on average')
+        check(size <= 500, f'{size:.0f} bytes a line')
+    print('  e.g. ' + max(re.findall(r'trace: c=.*', server), key=len))
+
+
 def scenario(lab, options):
     lab.original('server', PORTS['mambo'])
     for device in ('mbrc', 'mbrs'):
@@ -180,6 +209,9 @@ def scenario(lab, options):
     e2e.SOCKS = socks('old')
     refused('a server without support', b'E\nhello')
     check('does not support download' in client.log(), 'the client does not say that the server lacks support')
+    e2e.SOCKS = socks('shut')
+    refused('a port without Mimic', b'E\nhello')
+    events(client.log(), server.log())
 
     server.stop()
     serve('server-again')

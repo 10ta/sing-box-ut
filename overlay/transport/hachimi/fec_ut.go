@@ -513,6 +513,7 @@ type fecReceiver struct {
 	memory   *fecMemory // nil on the server
 	arrivals fecArrivals
 	tallied  time.Time // when the last tally was due
+	shown    time.Time // see show
 	fresh    bool      // anything but a tally arrived since
 	gens     map[uint32]*fec.Decoder
 	order    []uint32
@@ -572,6 +573,7 @@ func (r *fecReceiver) retire(d *fec.Decoder) {
 // dueTally returns the counters when it is time to tell the peer. A tally
 // does not call for one back: idle ends would keep answering each other.
 func (r *fecReceiver) dueTally(now time.Time) *fecTally {
+	r.show(now)
 	if !r.fresh || now.Sub(r.tallied) < fecTallyEvery {
 		return nil
 	}

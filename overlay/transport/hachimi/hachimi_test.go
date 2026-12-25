@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-quic/hysteria2"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/json/badoption"
+	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -114,6 +115,11 @@ func startTestServiceAt(t *testing.T, ctx context.Context, mode testObfsMode, ha
 
 func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string, mbps uint64, startup bool) M.Socksaddr {
 	t.Helper()
+	return startLoggedService(t, ctx, mode, handler, wrap, address, mbps, startup, log.NewNOPFactory().Logger(), false)
+}
+
+func startLoggedService(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string, mbps uint64, startup bool, logs logger.Logger, trace bool) M.Socksaddr {
+	t.Helper()
 	logger := log.NewNOPFactory().Logger()
 	certificate, key := testCertificate(t)
 	serverTLS, err := tls.NewServer(ctx, logger, option.InboundTLSOptions{
@@ -131,7 +137,8 @@ func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, han
 	t.Cleanup(func() { serverTLS.Close() })
 	service, err := NewService[int](ServiceOptions{
 		Context:         ctx,
-		Logger:          logger,
+		Logger:          logs,
+		Trace:           trace,
 		MeowPassword:    mode.meow,
 		MeowAdaptiveMTU: mode.adaptive,
 		MeowFEC:         mode.fec,

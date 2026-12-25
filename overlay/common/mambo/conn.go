@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -96,6 +97,8 @@ type Conn struct {
 	ticker  *time.Ticker
 	tick    time.Duration
 	opening bool // the ticker runs faster
+
+	established atomic.Int64 // how long the last handshake took, plus 1
 
 	incoming     chan *buf.Buffer
 	readDeadline pipe.Deadline
@@ -281,6 +284,7 @@ func (c *Conn) inbound(segment *Segment) {
 func (c *Conn) report(event Event, age time.Duration) {
 	switch event {
 	case Opened:
+		c.established.Store(int64(age) + 1)
 		c.logger.Info("mambo: ", c.flow.Local, " => ", c.flow.Remote, " established in ", age.Round(time.Millisecond))
 	case Refused:
 		// Say so at once instead of letting the protocol above time out.
@@ -290,6 +294,12 @@ func (c *Conn) report(event Event, age time.Duration) {
 	case Reset:
 		c.logger.Debug("mambo: ", c.flow.Local, " => ", c.flow.Remote, " reset by the server after ", age.Round(time.Millisecond))
 	}
+}
+
+// Established returns how long the last handshake took, once there was one.
+func (c *Conn) Established() (after time.Duration, ok bool) {
+	after = time.Duration(c.established.Load())
+	return max(after-1, 0), after != 0
 }
 
 // pace sets the ticker to what the state needs.

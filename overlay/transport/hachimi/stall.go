@@ -20,6 +20,7 @@ package hachimi
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,7 +49,17 @@ type connWatch struct {
 	quicConn *quic.Conn
 	sender   atomic.Pointer[senderBox]
 	fecPath  atomic.Pointer[fecTracePath]
-	trace    *trafficTrace // only the sampling loop mutates the window
+	label    string           // names the connection, see traceLabel
+	stats    func() *FECStats // of the current path; nil: fecPath
+	reason   atomic.Pointer[error]
+	stalled  atomic.Bool
+
+	targetLogged, targetSkipped atomic.Int64
+
+	// Only the sampling loop uses these.
+	tracer  tracer
+	last    traceCounters
+	sampled time.Time
 
 	start   time.Time                   // monotonic origin for pending writes
 	written atomic.Uint64               // bytes accepted by completed TCP writes
@@ -65,12 +76,11 @@ type senderBox struct {
 
 // newConnWatch returns nil without hachimi_trace or a logger; every method
 // that callers use unchecked accepts nil.
-func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool) *connWatch {
+func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool, label string, stats func() *FECStats) *connWatch {
 	if !trace || log == nil {
 		return nil
 	}
-	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr)}
-	w.trace = newTrafficTrace(quicConn.ConnectionStats(), w.start)
+	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr), label: label, stats: stats}
 	w.setSender(sender)
 	w.sample(time.Now())
 	go w.run()
@@ -78,16 +88,76 @@ func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.
 }
 
 func (w *connWatch) run() {
-	ticker := time.NewTicker(connSampleEvery)
-	defer ticker.Stop()
+	timer := time.NewTimer(untilSample(time.Now()))
+	defer timer.Stop()
 	for {
 		select {
 		case <-w.quicConn.Context().Done():
+			now := time.Now()
+			w.traceStep(now, w.quicConn.ConnectionStats())
+			state, _ := w.state()
+			w.traceLines(w.tracer.finish(state))
+			w.closed(now)
 			return
-		case now := <-ticker.C:
-			w.sample(now)
+		case <-timer.C:
+			w.sample(time.Now())
+			timer.Reset(untilSample(time.Now()))
 		}
 	}
+}
+
+// untilSample aligns the samples of all connections, on both ends, to the
+// clock.
+func untilSample(now time.Time) time.Duration {
+	wait := connSampleEvery - time.Duration(now.UnixNano()%int64(connSampleEvery))
+	if wait < connSampleEvery/10 {
+		wait += connSampleEvery
+	}
+	return wait
+}
+
+func (w *connWatch) state() (state *congestion.State, sender quicCongestion.CongestionControlEx) {
+	box := w.sender.Load()
+	if box == nil {
+		return nil, nil
+	}
+	if s, ok := congestion.StateOf(box.cc); ok {
+		state = &s
+	}
+	return state, box.cc
+}
+
+func (w *connWatch) traceStep(now time.Time, stats quic.ConnectionStats) {
+	var path *FECStats
+	if w.stats != nil {
+		path = w.stats()
+	} else if marker := w.fecPath.Load(); marker != nil {
+		path = marker.stats
+	}
+	state, sender := w.state()
+	counters := readTrace(stats, path, sender)
+	if !w.sampled.IsZero() && now.After(w.sampled) {
+		step := counters.since(&w.last, now, now.Sub(w.sampled))
+		w.traceLines(w.tracer.add(step, state, w.stalled.Swap(false)))
+	}
+	w.last, w.sampled = counters, now
+}
+
+func (w *connWatch) traceLines(lines []string) {
+	for _, line := range lines {
+		name, rest, isDetail := strings.Cut(line, "detail ")
+		if isDetail && name == "" {
+			w.logger.Info("trace: detail ", w.label, " ", rest)
+		} else {
+			w.logger.Info("trace: ", w.label, " ", line)
+		}
+	}
+}
+
+// stall logs one line of the stall log, with the connection's name last.
+func (w *connWatch) stall(args ...any) {
+	w.stalled.Store(true)
+	w.logger.Info(append(append([]any{"stall: "}, args...), "; ", w.label)...)
 }
 
 func (w *connWatch) sample(now time.Time) {
@@ -115,19 +185,10 @@ func (w *connWatch) sample(now time.Time) {
 		stream.reported = stamp
 	}
 	w.access.Unlock()
-	if now.Sub(w.trace.at) >= traceInterval {
-		if line := w.trace.sample(stats, now); line != "" {
-			if box := w.sender.Load(); box != nil {
-				if state, ok := congestion.StateOf(box.cc); ok {
-					line += "; sender " + state.String()
-				}
-			}
-			w.logger.Info("trace: client: ", line)
-		}
-	}
+	w.traceStep(now, stats)
 	// At most one line per sample regardless of the number of blocked streams.
 	if !oldest.IsZero() {
-		w.logger.Info("stall: TCP write pending to ", destination, " for ", now.Sub(oldest).Round(100*time.Millisecond),
+		w.stall("TCP write pending to ", destination, " for ", now.Sub(oldest).Round(100*time.Millisecond),
 			" (", pending, " slow writes); ", w.activity(oldest))
 	}
 }
@@ -231,7 +292,7 @@ func (s *streamWait) endWrite(destination M.Socksaddr, n, size int, err error) {
 	w.written.Add(uint64(n))
 	began := w.start.Add(time.Duration(stamp - 1))
 	if elapsed := time.Since(began); stamp != 0 && elapsed >= streamSlowAfter {
-		w.logger.Info("stall: TCP write finished to ", destination, " after ", elapsed.Round(100*time.Millisecond),
+		w.stall("TCP write finished to ", destination, " after ", elapsed.Round(100*time.Millisecond),
 			" (", n, "/", size, " B, error=", err, "); ", w.activity(began))
 	}
 }
@@ -269,7 +330,7 @@ func (s *streamWait) replied(destination M.Socksaddr, ok bool, message string) {
 	if !ok {
 		result = "refused: " + message
 	}
-	s.answers().logger.Info("stall: stream to ", destination, ": server reply after ", wait.Round(100*time.Millisecond),
+	s.answers().stall("stream to ", destination, ": server reply after ", wait.Round(100*time.Millisecond),
 		" (", result, "); ", s.answers().activity(requestAt))
 }
 
@@ -289,7 +350,7 @@ func (s *streamWait) received(destination M.Socksaddr) {
 	if wait < streamSlowAfter {
 		return
 	}
-	s.answers().logger.Info("stall: stream to ", destination, ": data ", wait.Round(100*time.Millisecond),
+	s.answers().stall("stream to ", destination, ": data ", wait.Round(100*time.Millisecond),
 		" after its last write", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
 }
 
@@ -308,7 +369,7 @@ func (s *streamWait) closed(destination M.Socksaddr) {
 	if wait < streamSlowAfter {
 		return
 	}
-	s.answers().logger.Info("stall: stream to ", destination, ": closed ", wait.Round(100*time.Millisecond),
+	s.answers().stall("stream to ", destination, ": closed ", wait.Round(100*time.Millisecond),
 		" after its last write without data", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
 }
 

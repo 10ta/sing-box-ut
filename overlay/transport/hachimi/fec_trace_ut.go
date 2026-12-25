@@ -40,32 +40,38 @@ func (b fecByteSample) since(old fecByteSample) fecByteSample {
 	return fecByteSample{b.source - old.source, b.repair - old.repair, b.plain - old.plain, b.tally - old.tally}
 }
 
-// The normal QUIC trace misses short downloads. Accumulate across ticks,
-// not paths. Only the trace goroutine reads or writes this cursor.
-type fecTraceCursor struct {
-	path           *FECStats
-	source, errors uint64
+func (b fecByteSample) plus(other fecByteSample) fecByteSample {
+	return fecByteSample{b.source + other.source, b.repair + other.repair, b.plain + other.plain, b.tally + other.tally}
 }
 
-func (c *fecTraceCursor) line(conn *fecServerConn, remote net.Addr, regular bool) string {
-	if conn == nil || remote == nil {
-		return ""
+func (t fecTally) since(old fecTally) fecTally {
+	if t.arrived < old.arrived {
+		return t // the peer counts from the start again
 	}
-	s, ok := conn.PeerStats(remote)
-	if !ok {
-		return ""
+	for i, v := range old.fields() {
+		*t.fields()[i] -= *v
 	}
-	if c.path != s {
-		*c = fecTraceCursor{path: s}
-	}
-	tx, rx := s.tx.sample(), s.rx.sample()
-	source, failed := tx.source+rx.source, s.writeErrors.Load()
-	if !regular && source-c.source < 32<<10 && failed == c.errors {
-		return ""
-	}
-	c.source, c.errors = source, failed
-	return fmt.Sprintf("%s; udp_bytes src/repair/plain/tally tx=%s rx=%s write_errors=%d", s.String(), tx, rx, failed)
+	return t
 }
+
+func (t fecTally) plus(other fecTally) fecTally {
+	for i, v := range other.fields() {
+		*t.fields()[i] += *v
+	}
+	return t
+}
+
+// show publishes the counters of what arrives, for the trace of this end.
+func (r *fecReceiver) show(now time.Time) {
+	if r.stats.trace && now.Sub(r.shown) >= fecShowEvery {
+		r.shown = now
+		t := r.arrivals.tally
+		t.rebuilt = uint32(r.stats.Rebuilt.Load())
+		r.stats.received.Store(&t)
+	}
+}
+
+const fecShowEvery = 200 * time.Millisecond
 
 // A new marker on every switch, even when returning to a previous socket.
 // The client has the live rebuild count; the server's peer tally can lag.

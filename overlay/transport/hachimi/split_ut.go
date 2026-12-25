@@ -341,7 +341,12 @@ func (s *serverSession[U]) handleDownloadStream(stream *quic.Stream) error {
 	if err != nil {
 		return E.Cause(err, "read download request")
 	}
-	return s.split.bring(streamID, stream)
+	start := time.Now()
+	err = s.split.bring(streamID, stream)
+	if err == nil {
+		s.watch.paired(time.Since(start), "after download stream %d the request came", streamID)
+	}
+	return err
 }
 
 // splitServerConn writes to the stream of the download connection and reads
@@ -353,6 +358,9 @@ type splitServerConn struct {
 
 func (c *splitServerConn) Read(p []byte) (n int, err error) {
 	n, err = c.upload.Read(p)
+	if n > 0 {
+		c.target.asked()
+	}
 	return n, qtls.WrapError(err)
 }
 

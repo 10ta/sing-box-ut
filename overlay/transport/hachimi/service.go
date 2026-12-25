@@ -99,6 +99,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 			configureMeowFEC(quicConfig, &options.Congestion)
 		}
 	}
+	options.Congestion.Trace = options.Trace && options.Logger != nil
 	return &Service[U]{
 		ctx:               options.Context,
 		logger:            options.Logger,
@@ -175,6 +176,7 @@ func (s *Service[U]) handleConnection(connection *quic.Conn) {
 		ctx:        s.ctx,
 		quicConn:   connection,
 		connDone:   make(chan struct{}),
+		accepted:   time.Now(),
 		udpConnMap: make(map[uint32]*udpPacketConn),
 	}
 	httpServer := http3.Server{
@@ -200,6 +202,9 @@ type serverSession[U comparable] struct {
 	// One connection of a pair (split_ut.go); nil: both directions here.
 	split          *serverSplit
 	splitDirection string
+
+	accepted time.Time
+	watch    *connWatch // nil without hachimi_trace
 }
 
 func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -215,11 +220,15 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		request := protocol.AuthRequestFromHeader(r.Header)
 		user, loaded := s.userMap[request.Auth]
 		if !loaded {
+			if s.trace && s.logger != nil {
+				s.logger.Info("event: fail peer=", s.quicConn.RemoteAddr(), " stage=auth reason=\"unknown password\"")
+			}
 			s.masqueradeHandler.ServeHTTP(w, r)
 			return
 		}
 		s.authUser = user
-		if header := r.Header.Get(protocol.HeaderSplit); header != "" {
+		header := r.Header.Get(protocol.HeaderSplit)
+		if header != "" {
 			s.joinSplit(request.Auth, header, w.Header())
 		}
 		s.authenticated = true
@@ -227,7 +236,10 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()))
 		sender := congestion.NewSender(s.quicConn.InitialPacketSize(), cc)
 		s.quicConn.SetCongestionControl(sender)
-		s.startTrace(sender)
+		if s.split == nil {
+			header = "" // refused, or not asked for
+		}
+		s.openWatch(header, sender)
 		protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
 			UDPEnabled: !s.udpDisabled,
 			RxAuto:     true,
@@ -289,16 +301,20 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 	var conn net.Conn
 	if s.split != nil {
 		stream.Close() // the response goes the other way
+		start := time.Now()
 		download, err := s.split.fetch(uint64(stream.StreamID()))
 		if err != nil {
 			return err
 		}
+		s.watch.paired(time.Since(start), "after the request for %s its download stream came", destination)
 		pair := &splitServerConn{serverConn: serverConn{Stream: download}, upload: stream}
 		pair.startup.init(download, s.congestion.StreamStartup)
+		pair.target = s.watch.target(destination)
 		conn = pair
 	} else {
 		single := &serverConn{Stream: stream}
 		single.startup.init(stream, s.congestion.StreamStartup)
+		single.target = s.watch.target(destination)
 		conn = single
 	}
 	s.handler.NewConnectionEx(auth.ContextWithUser(s.ctx, s.authUser), conn, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), destination, nil)
@@ -313,6 +329,7 @@ func (s *serverSession[U]) closeWithError(err error) {
 		return
 	default:
 		s.connErr = err
+		s.watch.closing(err)
 		close(s.connDone)
 	}
 	if E.IsClosedOrCanceled(err) {
@@ -335,6 +352,7 @@ type serverConn struct {
 	writeAccess     sync.Mutex
 	startup         streamStartup
 	responseWritten bool
+	target          *targetWait // stall log (event_ut.go)
 }
 
 func (c *serverConn) HandshakeFailure(err error) error {
@@ -350,6 +368,7 @@ func (c *serverConn) HandshakeFailure(err error) error {
 }
 
 func (c *serverConn) HandshakeSuccess() error {
+	c.target.connected()
 	c.writeAccess.Lock()
 	defer c.writeAccess.Unlock()
 	if c.responseWritten {
@@ -363,6 +382,9 @@ func (c *serverConn) HandshakeSuccess() error {
 
 func (c *serverConn) Read(p []byte) (n int, err error) {
 	n, err = c.Stream.Read(p)
+	if n > 0 {
+		c.target.asked()
+	}
 	return n, qtls.WrapError(err)
 }
 
@@ -372,6 +394,7 @@ func (c *serverConn) writeStream(p []byte) (int, error) {
 }
 
 func (c *serverConn) Write(p []byte) (n int, err error) {
+	c.target.answered()
 	c.writeAccess.Lock()
 	defer c.writeAccess.Unlock()
 	if !c.responseWritten {
@@ -397,6 +420,7 @@ func (c *serverConn) RemoteAddr() net.Addr {
 }
 
 func (c *serverConn) Close() error {
+	c.target.closed()
 	c.Stream.CancelRead(0)
 	err := c.Stream.Close()
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,

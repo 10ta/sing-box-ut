@@ -117,14 +117,40 @@ Traffic on other streams shows activity, not the cause of a delay. Long polls ma
 
 If a TCP `Write` is still pending after 3 s, the next 500 ms sample logs `stall: TCP write pending` (grouped per sample). On return `stall: TCP write finished` reports the byte count and error. This is separate from waiting for a reply. Large writes may take time even with continuous progress; compare the connection's `QUIC tx/rx`. Each `after switch` line also reports bytes from completed TCP writes in that round, not peer acknowledgements. QUIC counters exclude outer framing.
 
-**Connection trace.** Set `"hachimi_trace": true` next to `tag` on the Hachimi inbound or outbound to diagnose, reload and reconnect. Each side is independent. Allow info logs. Off by default. It is the only switch for diagnostics: `trace:`, `stall:` and the `after switch` lines. Path switches and the per-minute path summary are always logged.
+The server logs its half of the same stream. `stall: target example.com:443: answered 8.20s after the last data for it; connected in 0.10s` (or `closed …, no answer`) means that the target was slow; if the client logs a wait and the server does not, look at the tunnel. With `download`, `stall: pair: …` reports that the two streams of one TCP connection arrived 1 s or more apart: the server connects to the target, and logs the connection, only with both.
 
-Each connection checks both directions about every 5 s. At least 256 KiB of QUIC traffic in either direction triggers a `trace:` line, followed by up to three consecutive quieter intervals including zero traffic. `QUIC tx` / `rx` count local bytes sent / received in the interval before outer framing. Look for `trace: client:` on the client and the peer address on the server. Align timestamps and compare client `tx` with server `rx` for uploads, the reverse for downloads. A dip in connection-wide counters alone does not establish throttling. `lost in all` can fall after late acknowledgements.
+**Connection trace.** Set `"hachimi_trace": true` next to `tag` on the Hachimi inbound or outbound to diagnose, reload and reconnect. Each side is independent. Allow info logs. Off by default. It is the only switch for diagnostics: `trace:`, `event:`, `stall:` and the `after switch` lines. Path switches and the per-minute path summary are always logged.
 
-**Meow FEC.** In server logs `peer` reports downloads as counted by the client and `here` uploads as counted by the server. `runs` groups consecutive losses by length (1, 2–3, 4–7, 8–15, 16–31, 32+); `rebuilt` counts recovered packets. Missing sources are grouped by whether no repairs arrived (`bare`) or too few (`short`). `udp_bytes` lists source/repair/plain/tally UDP payload bytes including Meow and piggybacked reports, excluding IP/UDP headers. `tx` counts full writes only. `rx` counts authenticated frames, not rebuilt copies.
+Every line names its connection: `c=1a2b3c4d role=up`. With `download`, the two connections share `c`, which is the same on both ends, and `role` is `up` or `down`. Otherwise `c` belongs to this end alone and `role` is `both`. `tx` and `rx` are seen from the end that logs.
 
-- Server totals are per current peer address. At each 5 s tick and on connection close, a supplemental line requires at least 32 KiB of new source traffic in either direction combined or new `write_errors`. The `peer` report can lag; `bare` and `short` update on generation eviction.
-- Client: a TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
+```text
+event: open c=1a2b3c4d role=up local=192.0.2.7:50123 peer=203.0.113.5:27031 outer=0.16s quic=0.32s auth=0.15s
+trace: c=1a2b3c4d role=up win=5.0 tx=24.1 rx=0.3 sent=11900 recv=2100 tx_net=13800/410/395 … rtt=151 rtt_min=148 mode=probe_bw bw=25.0 pacing=25.0 … limit=window:12,pacing:88 worst=14:07:43.5,tx,9%,120/1330
+trace: detail c=1a2b3c4d role=up why=tx_loss at=14:07:43.5 from=14:07:38.0 step=0.5 tx=24.0,24.2,… tx_lost=… rtt=… limit=p,p,w,…
+event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=1822101 reason="timeout: no recent network activity"
+```
+
+`trace:` covers 5 s, aligned to the clock so that both ends and other records line up. An interval with less than 32 KiB in either direction gives no line, except for three after one with 256 KiB or more. All values are what the interval added:
+
+| Field | Meaning |
+|---|---|
+| `win` | length in seconds |
+| `tx`, `rx` | QUIC traffic in Mbit/s, without outer framing |
+| `sent`, `recv`, `lost` | QUIC packets; `lost` is what FEC did not repair |
+| `tx_net`, `rx_net` | with FEC: datagrams arrived/lost/rebuilt, counted by the receiving end. The peer reports `tx_net` every 2 s |
+| `tx_runs`, `rx_runs` | consecutive losses by length: 1, 2–3, 4–7, 8–15, 16–31, 32+ |
+| `tx_miss`, `rx_miss` | sources missing for good: no repair arrived / too few did |
+| `tx_kib`, `rx_kib` | UDP payload: sources/repairs/rest |
+| `rtt`, `rtt_min` | smoothed and minimum RTT in ms |
+| `mode` … `backoff` | the congestion controller at the end of the interval; rates in Mbit/s, `cwnd` and `inflight` in KiB |
+| `limit` | what this end's sending waited for, in percent of the time: `data` (nothing to send, or no flow control credit), `window`, `pacing`, `cap` (`max_mbps`) |
+| `worst` | the second with the highest loss: start, direction, share, lost/total |
+
+`trace: detail` gives one value per 0.5 s for the 10 s around a second with 10% loss or more (of 100 packets), a smoothed RTT above twice the minimum, or a `stall:`. At most one per connection in 30 s.
+
+`event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
+
+A client TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
 
 Run these local tests in the prepared source tree. They are not WAN benchmarks. Repeat without `-race` for performance comparisons.
 

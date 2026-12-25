@@ -332,7 +332,7 @@ def scenario(lab, options):
     # A new QUIC connection would mean a new socket there, and the end of the TCP session.
     check(len(target.udp_sources) == 1, f'the target saw the UDP session from {target.udp_sources}')
     check(tcp.gap < 3, f'the TCP session stood still for {tcp.gap:.1f} s')
-    fec = [line for line in server_log.splitlines() if 'fec' in line]
+    fec = [line for line in server_log.splitlines() if 'trace: c=' in line and ' rx_net=' in line]
     check(fec, 'the server logged no FEC counters')
     settled = percentile(tcp.times[before_quiet:], 0.5)
     check(settled < (SLOW * 2) / 1000, f'after the switch the median echo still takes {settled * 1000:.0f} ms')

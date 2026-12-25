@@ -462,6 +462,9 @@ func (s *pathSelector) logf(debug bool, format string, args ...any) {
 		return
 	}
 	message := "path selection: " + fmt.Sprintf(format, args...)
+	if s.watch != nil {
+		message += "; " + s.watch.label
+	}
 	if debug {
 		s.client.logger.Debug(message)
 	} else {

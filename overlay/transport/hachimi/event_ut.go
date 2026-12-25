@@ -1,0 +1,255 @@
+package hachimi
+
+// The events of a connection, with hachimi_trace:
+//
+//	event: open c=… role=… local=… peer=… outer=0.16s quic=0.32s auth=0.15s
+//	event: fail c=… role=… peer=… stage=quic after=15.0s rx=0 reason="…"
+//	event: close c=… role=… by=timeout life=93.1s sent=… received=… reason="…"
+//
+// The stages of a client: dial (no socket), outer (mambo's TCP handshake,
+// where this process sees it), quic, auth. outer is part of quic.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http/httptrace"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sagernet/quic-go"
+	quicCongestion "github.com/sagernet/quic-go/congestion"
+	"github.com/sagernet/sing/common"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+// outerConn is a socket with a handshake of its own, such as mambo.Conn.
+type outerConn interface {
+	Established() (after time.Duration, ok bool)
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.2fs", d.Seconds()) }
+
+// attempt times one connection of a client; nil without hachimi_trace.
+type attempt struct {
+	client *Client
+	label  string
+	start  time.Time
+	outer  outerConn
+	fec    *fecClientConn
+	shaken atomic.Int64 // when the QUIC handshake was done, from start
+}
+
+func (c *Client) newAttempt(split string) *attempt {
+	if !c.trace || c.logger == nil {
+		return nil
+	}
+	return &attempt{client: c, label: traceLabel(split), start: time.Now()}
+}
+
+func (a *attempt) dialed(conn net.Conn) {
+	if a != nil {
+		a.outer, _ = common.Cast[outerConn](conn)
+	}
+}
+
+// watch notes in ctx when the request leaves: http3 holds it back until the
+// handshake is complete.
+func (a *attempt) watch(ctx context.Context) context.Context {
+	if a == nil {
+		return ctx
+	}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaders: func() { a.shaken.CompareAndSwap(0, int64(time.Since(a.start))) },
+	})
+}
+
+func (a *attempt) opened(quicConn *quic.Conn) {
+	if a == nil {
+		return
+	}
+	line := fmt.Sprint("event: open ", a.label, " local=", quicConn.LocalAddr(), " peer=", quicConn.RemoteAddr())
+	if a.outer != nil {
+		if after, ok := a.outer.Established(); ok {
+			line += " outer=" + seconds(after)
+		}
+	}
+	shaken := time.Duration(a.shaken.Load())
+	a.client.logger.Info(line, " quic=", seconds(shaken), " auth=", seconds(time.Since(a.start)-shaken))
+}
+
+func (a *attempt) failed(stage string, err error) {
+	if a == nil {
+		return
+	}
+	if stage == "" {
+		stage = "quic"
+		if a.shaken.Load() != 0 {
+			stage = "auth"
+		} else if a.outer != nil {
+			if _, ok := a.outer.Established(); !ok {
+				stage = "outer"
+			}
+		}
+	}
+	line := fmt.Sprint("event: fail ", a.label, " peer=", a.client.serverAddr, " stage=", stage, " after=", seconds(time.Since(a.start)))
+	if a.fec != nil {
+		rx := a.fec.stats.rx.sample()
+		line += fmt.Sprint(" rx=", rx.source+rx.repair+rx.plain+rx.tally)
+	}
+	a.client.logger.Info(line, fmt.Sprintf(" reason=%q", err.Error()))
+}
+
+// closedBy says which side ended a connection, from its context's cause.
+func closedBy(err error) string {
+	var (
+		application *quic.ApplicationError
+		transport   *quic.TransportError
+		reset       *quic.StatelessResetError
+		idle        *quic.IdleTimeoutError
+	)
+	switch {
+	case errors.As(err, &application):
+		if !application.Remote {
+			return "local"
+		}
+		return "peer"
+	case errors.As(err, &transport):
+		if !transport.Remote {
+			return "local"
+		}
+		return "peer"
+	case errors.As(err, &reset):
+		return "peer"
+	case errors.As(err, &idle):
+		return "timeout"
+	default:
+		return "network"
+	}
+}
+
+// closing notes why this end closes the connection; the first reason counts.
+func (w *connWatch) closing(err error) {
+	if w != nil && err != nil {
+		w.reason.CompareAndSwap(nil, &err)
+	}
+}
+
+func (w *connWatch) closed(now time.Time) {
+	cause := context.Cause(w.quicConn.Context())
+	reason := cause
+	if noted := w.reason.Load(); noted != nil {
+		reason = *noted
+	}
+	stats := w.quicConn.ConnectionStats()
+	w.logger.Info("event: close ", w.label, " by=", closedBy(cause), fmt.Sprintf(" life=%.1fs", now.Sub(w.start).Seconds()),
+		" sent=", stats.BytesSent, " received=", stats.BytesReceived, fmt.Sprintf(" reason=%q", fmt.Sprint(reason)))
+}
+
+// ---- server ----
+
+// openWatch is called once the connection has authenticated.
+func (s *serverSession[U]) openWatch(split string, sender quicCongestion.CongestionControlEx) {
+	if !s.trace || s.logger == nil {
+		return
+	}
+	label := traceLabel(split)
+	s.logger.Info("event: open ", label, " peer=", s.quicConn.RemoteAddr(), " auth=", seconds(time.Since(s.accepted)))
+	s.watch = newConnWatch(s.logger, s.quicConn, sender, true, label, func() *FECStats {
+		if s.fecConn == nil {
+			return nil
+		}
+		// Per address: a migration changes it.
+		stats, _ := s.fecConn.PeerStats(s.quicConn.RemoteAddr())
+		return stats
+	})
+}
+
+// pairSlowAfter is how late the second stream of a TCP connection may be. The
+// connection starts, and is logged, only with both.
+const pairSlowAfter = time.Second
+
+func (w *connWatch) paired(waited time.Duration, format string, args ...any) {
+	if w != nil && waited >= pairSlowAfter {
+		w.logger.Info("stall: pair: ", fmt.Sprintf(format, args...), " ", seconds(waited), " later; ", w.label)
+	}
+}
+
+// targetWait is the server's half of the stall log: how long the target of a
+// TCP connection leaves what the client sent without an answer. With the
+// client's line for the same stream it tells a slow target from a slow
+// tunnel. nil without hachimi_trace.
+type targetWait struct {
+	watch       *connWatch
+	destination M.Socksaddr
+
+	access sync.Mutex
+	start  time.Time
+	dialed time.Duration // from start; zero until the target is connected
+	since  time.Time     // the last data for the target; zero: answered
+}
+
+func (w *connWatch) target(destination M.Socksaddr) *targetWait {
+	if w == nil {
+		return nil
+	}
+	return &targetWait{watch: w, destination: destination, start: time.Now()}
+}
+
+func (t *targetWait) connected() {
+	if t == nil {
+		return
+	}
+	t.access.Lock()
+	t.dialed = max(time.Since(t.start), 1)
+	t.access.Unlock()
+}
+
+func (t *targetWait) asked() {
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	t.access.Lock()
+	t.since = now
+	t.access.Unlock()
+}
+
+func (t *targetWait) answered() { t.end("answered %s after the last data for it") }
+func (t *targetWait) closed()   { t.end("closed %s after the last data for it, no answer") }
+
+func (t *targetWait) end(format string) {
+	if t == nil {
+		return
+	}
+	t.access.Lock()
+	since, dialed := t.since, t.dialed
+	t.since = time.Time{}
+	t.access.Unlock()
+	if since.IsZero() {
+		return
+	}
+	now := time.Now()
+	if now.Sub(since) < streamSlowAfter {
+		return
+	}
+	// One line a second: a client can leave many targets at once.
+	w := t.watch
+	last := w.targetLogged.Load()
+	if last != 0 && now.UnixNano()-last < int64(time.Second) || !w.targetLogged.CompareAndSwap(last, now.UnixNano()) {
+		w.targetSkipped.Add(1)
+		return
+	}
+	line := fmt.Sprintf(format, seconds(now.Sub(since)))
+	if dialed == 0 {
+		line += "; not connected"
+	} else {
+		line += "; connected in " + seconds(dialed)
+	}
+	if skipped := w.targetSkipped.Swap(0); skipped > 0 {
+		line += fmt.Sprintf("; %d more not logged", skipped)
+	}
+	w.logger.Info("stall: target ", t.destination, ": ", line, "; ", w.label)
+}
