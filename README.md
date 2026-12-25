@@ -66,7 +66,7 @@ Every build that passes the checks is a full release and becomes the latest one,
 |---|---|
 | `sing-box_linux_amd64.deb`, `…_arm64.deb` | Debian and Ubuntu. Replaces the official `sing-box` package (same name and layout), with `/usr/lib/libcronet.so` for the naive outbound |
 | `sing-box_linux_amd64.tar.gz`, `…_arm64.tar.gz` | Any Linux with glibc: `sing-box` and `libcronet.so`, no installation |
-| `sing-box_windows_amd64.zip`, `…_arm64.zip` | Windows: `sing-box.exe` and `libcronet.dll` (keep them together) |
+| `sing-box_windows_amd64.zip`, `…_arm64.zip` | Windows: `sing-box.exe`, `libcronet.dll` and `wintun.dll` (keep them together) |
 | `sing-box_android_arm64.apk` | Android: SFA with the patched core; updates itself from this repository |
 | `SFW_windows_amd64.exe`, `…_arm64.exe` | Windows: installer of SFW, upstream's native client, with the patched core |
 | `sing-box_darwin_amd64.tar.gz`, `…_arm64.tar.gz` | macOS 12 or later: a folder that installs itself as a service and updates its config and itself |

@@ -408,10 +408,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          # Same layout as the Linux archive: one directory, the .exe and the .dll side by side.
+          # Same layout as the Linux archive: one directory, the .exe and the .dlls side by side.
+          scripts/copy-wintun.sh work "${{ matrix.arch }}" bin
           name="sing-box_windows_${{ matrix.arch }}"
           mkdir "$name"
-          cp bin/sing-box.exe bin/libcronet.dll work/LICENSE "$name/"
+          cp bin/sing-box.exe bin/libcronet.dll bin/wintun.dll bin/LICENSE-wintun.txt work/LICENSE "$name/"
           zip -q -r "dist/$name.zip" "$name"
       - uses: actions/upload-artifact@v4
         with:

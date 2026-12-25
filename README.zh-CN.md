@@ -66,7 +66,7 @@ sing-box version 1.15.0-beta.5-ut
 |---|---|
 | `sing-box_linux_amd64.deb`、`…_arm64.deb` | Debian 和 Ubuntu。替换官方 `sing-box` 包（包名和布局相同），带 naive 出站要用的 `/usr/lib/libcronet.so` |
 | `sing-box_linux_amd64.tar.gz`、`…_arm64.tar.gz` | 任何 glibc 的 Linux：`sing-box` 和 `libcronet.so`，无需安装 |
-| `sing-box_windows_amd64.zip`、`…_arm64.zip` | Windows：`sing-box.exe` 和 `libcronet.dll`（放在一起） |
+| `sing-box_windows_amd64.zip`、`…_arm64.zip` | Windows：`sing-box.exe`、`libcronet.dll` 和 `wintun.dll`（放在一起） |
 | `sing-box_android_arm64.apk` | Android：带补丁内核的 SFA，从本仓库自动更新 |
 | `SFW_windows_amd64.exe`、`…_arm64.exe` | Windows：上游原生客户端 SFW 的安装包，带补丁内核 |
 | `sing-box_darwin_amd64.tar.gz`、`…_arm64.tar.gz` | macOS 12 及以上：一个文件夹，自己装成服务，自动更新配置和本体 |
