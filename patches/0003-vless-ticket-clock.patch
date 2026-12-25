@@ -1,0 +1,38 @@
+diff --git a/protocol/vless/encryption/client.go b/protocol/vless/encryption/client.go
+index 437c14a4f10f0e0dacb0185e48567ab11de0039e..ec999deb936bc04ea2ace60a8e3563366372e5e6 100644
+--- a/protocol/vless/encryption/client.go
++++ b/protocol/vless/encryption/client.go
+@@ -121,7 +121,7 @@ func (i *ClientInstance) Handshake(conn net.Conn) (*CommonConn, error) {
+ 
+ 	if i.Seconds > 0 {
+ 		i.RWLock.RLock()
+-		if time.Now().Before(i.Expire) {
++		if time.Now().Round(0).Before(i.Expire) { // ut: wall clock, see below
+ 			c.Client = i
+ 			c.UnitedKey = append(i.PfsKey, nfsKey...) // different unitedKey for each connection
+ 			nfsAEAD.Seal(clientHello[:ivAndRealysLength], nil, EncodeLength(32), nil)
+@@ -196,7 +196,10 @@ func (i *ClientInstance) Handshake(conn net.Conn) (*CommonConn, error) {
+ 
+ 	if i.Seconds > 0 && seconds > 0 {
+ 		i.RWLock.Lock()
+-		i.Expire = time.Now().Add(time.Duration(seconds) * time.Second)
++		// ut: the wall clock, by which the server drops its tickets. The monotonic
++		// one stands still while a phone sleeps: the ticket outlived the server's
++		// and the next 0-RTT connection failed (Xray-core #7692).
++		i.Expire = time.Now().Round(0).Add(time.Duration(seconds) * time.Second)
+ 		i.PfsKey = pfsKey
+ 		i.Ticket = encryptedTicket[:16]
+ 		i.RWLock.Unlock()
+diff --git a/protocol/vless/encryption/common.go b/protocol/vless/encryption/common.go
+index 285b67e377af5aa9ab6bbe8c74bf5b3d1e3ee198..f5eea114a44a04da53ff0a2e287bd7c5c974dc66 100644
+--- a/protocol/vless/encryption/common.go
++++ b/protocol/vless/encryption/common.go
+@@ -114,7 +114,7 @@ func (c *CommonConn) Read(b []byte) (int, error) {
+ 		if c.Client != nil && errors.Is(err, ErrInvalidHeader) { // client's 0-RTT
+ 			c.Client.RWLock.Lock()
+ 			if bytes.HasPrefix(c.UnitedKey, c.Client.PfsKey) {
+-				c.Client.Expire = time.Now() // expired
++				c.Client.Expire = time.Now().Round(0) // expired; ut: wall clock
+ 			}
+ 			c.Client.RWLock.Unlock()
+ 			return 0, E.New("new handshake needed")
