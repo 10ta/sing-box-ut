@@ -114,7 +114,7 @@ concurrency:
 
 env:
   # Pinned: Xray changes server defaults between releases. Bump after re-running the interop.
-  XRAY_VERSION: v26.11.9
+  XRAY_VERSION: v26.12.22
 
 jobs:
   resolve:

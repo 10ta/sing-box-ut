@@ -90,7 +90,7 @@ systemctl restart sing-box
 对接真实的 Xray 服务端验证构建（需要 curl 和 unzip，127.0.0.1 上的 1080、6501、6502、8000 端口空闲）：
 
 ```bash
-curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip
 unzip -q xray.zip xray -d xray-bin
 test/interop/run.sh ./sing-box xray-bin/xray
 ```

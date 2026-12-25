@@ -90,7 +90,7 @@ Use the binary as any sing-box: `sing-box run -c config.json`. The added outboun
 To verify a build against a real Xray server (needs curl and unzip, ports 1080, 6501, 6502 and 8000 free on 127.0.0.1):
 
 ```bash
-curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip
 unzip -q xray.zip xray -d xray-bin
 test/interop/run.sh ./sing-box xray-bin/xray
 ```
