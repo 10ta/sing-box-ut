@@ -110,7 +110,7 @@ func TestTracer(t *testing.T) {
 		txBytes: 125_000, sent: 100, lost: 1, received: 30, minRTT: 120 * time.Millisecond, rtt: 150 * time.Millisecond,
 		limits: congestion.Limits{congestion.LimitWindow: 400 * time.Millisecond, congestion.LimitPacing: 100 * time.Millisecond},
 	}
-	one(window(busy), "tx=2.0 rx=0.0 sent=1000 recv=300 lost=10", "rtt=150 rtt_min=120", "limit=window:80,pacing:20", "worst=", ",tx,1%,2/200")
+	one(window(busy), "tx=2.0 rx=0.0 sent=1000 recv=300 lost=10", "rtt=150 rtt_min=120", "limit=window:80,pacing:20", "worst=", ",tx,1%,1/100")
 	for range traceTail {
 		one(window(traceStep{}), "tx=0.0 rx=0.0 sent=0 recv=0")
 	}
