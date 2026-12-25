@@ -25,6 +25,7 @@ Run from the repository root.
 | Interop | `test/interop/run.sh ./sing-box xray-bin/xray` (ends with `PASS`; one case: add `stream-up:h3`) |
 | Client examples | `python3 test/check-examples.py ./sing-box` (ends with `PASS`) |
 | Pack a .deb | `scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut out.deb` |
+| Review what the reference projects changed (every 3 days) | the `upstream-review` skill in `.claude/skills/`; `scan.sh` there lists the new commits |
 | Would a new lx commit change the copied files? | `scripts/lx-diff.sh $(cat lx.ref) <new sha>` |
 | Preview the Telegram message / failure issue | `DRY_RUN=1 … scripts/notify-telegram.sh`, `DRY_RUN=1 … scripts/report-issue.sh` (variables listed in each script); the release notes' client paragraphs: `scripts/attach-clients.sh notes < file-names` |
 | Regenerate the last patch | edit files in `work/`, then `git -C work add -N . && git -C work diff > patches/0010-update-version.patch`. Overlay files edited in `work/` show up in that diff too: copy them back to `overlay/` and leave them out of the patch |
