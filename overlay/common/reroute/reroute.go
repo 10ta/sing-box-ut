@@ -1,11 +1,10 @@
 // Package reroute measures the route an outbound's connection takes against
 // fresh ones, and says when to move.
 //
-// Routers spread flows over parallel links by a hash of their addresses and
-// ports, so two sockets of one client to one server can cross different
-// links, and those links are not alike: measured from one machine to one
-// server at the same moment, source ports differed by 2 to 3 times in round
-// trip. An outbound that keeps one connection (hysteria2 multiplexes every
+// Where a network has several links side by side (ECMP), the addresses and
+// ports of a flow decide which of them it takes. So the source port matters:
+// from one machine to one server at the same moment, some ports had 2 to 3
+// times the round trip of others. An outbound that keeps one connection (hysteria2 multiplexes every
 // proxied connection over one QUIC connection) keeps whatever route its
 // socket drew until the connection closes. A check opens fresh connections,
 // on new sockets and so on routes of their own, measures them and the one in

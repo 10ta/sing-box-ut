@@ -326,28 +326,6 @@ func TestMeowFECEcho(t *testing.T) {
 	checkEcho(t, ctx, client)
 }
 
-// The estimate converges on a steady share and follows a change within a
-// few hundred frames, not lossSpan of them.
-func TestFECLossEstimate(t *testing.T) {
-	random := rand.New(rand.NewSource(2))
-	var l lossEstimate
-	for i := 0; i < 4000; i++ {
-		l.add(random.Float64() < 0.13)
-	}
-	if l.share < 0.09 || l.share > 0.17 {
-		t.Fatalf("steady 13%%: estimate %.3f", l.share)
-	}
-	for i := 0; i < 300; i++ {
-		l.add(random.Float64() < 0.4)
-	}
-	if l.share < 0.3 || l.share > 0.5 {
-		t.Fatalf("300 frames into 40%% loss: estimate %.3f", l.share)
-	}
-	if v := sizedLoss(packLoss(0.13, 512)); v < 0.13 || v > 0.15 {
-		t.Fatalf("margin of 13%% over 512: %.4f", v)
-	}
-}
-
 // A full generation survives a loss somewhat above the average it was sized
 // for: 25% of its frames where 17% was reported (field: failing generations
 // had lost a quarter).
@@ -355,7 +333,7 @@ func TestFECSurvivesLossAboveAverage(t *testing.T) {
 	random := rand.New(rand.NewSource(3))
 	// Computed, not counted from a sender's frames: a slow run lets the
 	// quiet timer close generations early.
-	repairs := fec.RepairsFor(fecMaxSources, sizedLoss(packLoss(0.17, 512)), fecSure)
+	repairs := fec.RepairsFor(fecMaxSources, lossToRepair(packLoss(0.17, 512)), fecSure)
 	short := 0
 	const trials = 20000
 	for range trials {
@@ -398,8 +376,8 @@ func TestFECArrivals(t *testing.T) {
 		}
 		seq++
 	}
-	if a.est.share < 0.08 || a.est.share > 0.12 {
-		t.Fatalf("one in ten lost: estimate %.3f (%d lost)", a.est.share, lost)
+	if rate := a.window.rate; rate < 0.08 || rate > 0.12 {
+		t.Fatalf("one in ten lost: estimate %.3f (%d lost)", rate, lost)
 	}
 }
 

@@ -37,7 +37,7 @@ export UT_REVIEWED=<状态文件>
 | hysteria | 无 | `core/` 的修复，包括没合并的 `fix/*` 分支 |
 | Xray | 无 | XHTTP、VLESS Encryption 的修复；`XRAY_VERSION` 要不要升 |
 
-许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。
+许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。照着对方的步骤、常量和命名改写也算搬：记下要解决的问题后合上源码，从公开文献和自己的数据另做一套；合并前对照一遍，结构或命名相近就重写。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。
 
 **预演下一个 tag**：上游 `testing` 分支领先于最近的 tag 时，用它准备一次树（只做 git 操作，不是编译），提前发现补丁冲突：
 
