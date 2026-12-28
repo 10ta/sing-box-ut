@@ -12,7 +12,7 @@ index 1450a51..e4f3f7f 100644
  
  type HysteriaRealmUser struct {
 diff --git a/protocol/hysteria2/outbound.go b/protocol/hysteria2/outbound.go
-index 8376810..6605404 100644
+index 25be859..f9909b4 100644
 --- a/protocol/hysteria2/outbound.go
 +++ b/protocol/hysteria2/outbound.go
 @@ -44,6 +44,8 @@ type Outbound struct {

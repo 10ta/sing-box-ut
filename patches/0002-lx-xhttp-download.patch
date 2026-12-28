@@ -616,10 +616,10 @@ index 0000000..9cdac4d
 +	}
 +}
 diff --git a/transport/v2rayxhttp/http1_test.go b/transport/v2rayxhttp/http1_test.go
-index ec99f19..31ea1cc 100644
+index 2e20ac5..9a7fe9b 100644
 --- a/transport/v2rayxhttp/http1_test.go
 +++ b/transport/v2rayxhttp/http1_test.go
-@@ -162,11 +162,19 @@ func TestHTTP1PacketUp(t *testing.T) {
+@@ -163,11 +163,19 @@ func TestHTTP1PacketUp(t *testing.T) {
  	if len(posts) != 3 {
  		t.Fatalf("saw %d upload POSTs, want 3", len(posts))
  	}

@@ -1,5 +1,5 @@
 diff --git a/daemon/started_service.go b/daemon/started_service.go
-index 5deb061..ea466c6 100644
+index 8f1c2ca..e45321c 100644
 --- a/daemon/started_service.go
 +++ b/daemon/started_service.go
 @@ -693,6 +693,7 @@ func (s *StartedService) readGroups() *Groups {

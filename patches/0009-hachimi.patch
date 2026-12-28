@@ -1,8 +1,8 @@
 diff --git a/constant/proxy.go b/constant/proxy.go
-index 5388c17..313504f 100644
+index cc1b400..d2fa672 100644
 --- a/constant/proxy.go
 +++ b/constant/proxy.go
-@@ -107,6 +107,8 @@ func ProxyDisplayName(proxyType string) string {
+@@ -108,6 +108,8 @@ func ProxyDisplayName(proxyType string) string {
  		return "TUIC"
  	case TypeHysteria2:
  		return "Hysteria2"
@@ -12,7 +12,7 @@ index 5388c17..313504f 100644
  		return "AnyTLS"
  	case TypeIKEv2Client:
 diff --git a/include/registry.go b/include/registry.go
-index 5131026..95fcfbc 100644
+index 786859e..9f93abd 100644
 --- a/include/registry.go
 +++ b/include/registry.go
 @@ -72,6 +72,7 @@ func InboundRegistry() *inbound.Registry {

@@ -1,5 +1,5 @@
 diff --git a/include/registry.go b/include/registry.go
-index 6738e41..5131026 100644
+index 28130a5..786859e 100644
 --- a/include/registry.go
 +++ b/include/registry.go
 @@ -89,6 +89,7 @@ func OutboundRegistry() *outbound.Registry {
@@ -22,7 +22,7 @@ index 9ae1ef7..7bcdec5 100644
 +	UTQuality *UTQualityOptions `json:"ut_quality,omitempty"` // ut: option/group_ut.go
  }
 diff --git a/protocol/group/urltest.go b/protocol/group/urltest.go
-index 9766803..2ca97c3 100644
+index 2bd5573..7078db0 100644
 --- a/protocol/group/urltest.go
 +++ b/protocol/group/urltest.go
 @@ -49,6 +49,8 @@ type URLTest struct {

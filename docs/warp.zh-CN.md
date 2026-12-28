@@ -64,7 +64,7 @@
   // 只对 version 3 生效（version 2 时忽略并打警告）。Xray：finalmask.quicParams。
   // 只改变客户端发出去的速度：提升上行，下行由 Cloudflare 那边控制
   "quic_params": {
-    // "" = quic-go 默认（Xray 默认 bbr）| bbr | brutal（Xray：force-brutal）
+    // "" = bbr，上游默认（同 Xray）| bbr | brutal（Xray：force-brutal）
     "congestion": "brutal",
     // brutal 必填：发送速率，单位 Mbps（Xray：brutalUp "60 mbps"）；填真实的上行带宽
     "up_mbps": 60,

@@ -13,7 +13,7 @@ index fa6d3d7..52d8f68 100644
  
  type MASQUEClientEndpointOptions _MASQUEClientEndpointOptions
 diff --git a/protocol/masque/client.go b/protocol/masque/client.go
-index bc551a3..346844d 100644
+index 7c96ff1..3fa1832 100644
 --- a/protocol/masque/client.go
 +++ b/protocol/masque/client.go
 @@ -77,6 +77,10 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
@@ -50,10 +50,10 @@ index 5930ae4..85900e5 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index c2cc73e..42c97ec 100644
+index 94b6253..5c1bade 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
-@@ -26,6 +26,7 @@ import (
+@@ -27,6 +27,7 @@ import (
  
  func init() {
  	NewHTTP3Client = newHTTP3Client
@@ -61,7 +61,7 @@ index c2cc73e..42c97ec 100644
  }
  
  type http3ClientImpl struct {
-@@ -44,12 +45,16 @@ type http3ClientImpl struct {
+@@ -45,12 +46,16 @@ type http3ClientImpl struct {
  	conn             *http3Conn
  	draining         map[*http3Conn]struct{}
  	dial             *dialOffer
@@ -78,7 +78,7 @@ index c2cc73e..42c97ec 100644
  }
  
  func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atomic.Bool) (http3Client, error) {
-@@ -122,7 +127,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -123,7 +128,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	var quicConn *quic.Conn
  	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
  	if err == nil {
@@ -87,16 +87,16 @@ index c2cc73e..42c97ec 100644
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -154,6 +159,8 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -156,6 +161,8 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	if c.rotationInterval > 0 {
  		c.conn.rotateAt = time.Now().Add(c.rotationInterval)
  	}
-+	c.conn.quicConn = quicConn // ut
++	c.conn.quicConn = quicConn                     // ut
 +	c.ut.Congestion.Install(quicConn, c.ut.Logger) // ut: after what upstream installs
  	return c.conn, nil
  }
  
-@@ -197,6 +204,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -199,6 +206,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  				if !conn.Settings().EnableExtendedConnect {
  					err = errHTTP3ExtendedConnectUnsupported
  				}
@@ -106,7 +106,7 @@ index c2cc73e..42c97ec 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -318,11 +328,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
+@@ -320,11 +330,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}

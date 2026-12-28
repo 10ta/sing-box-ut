@@ -36,7 +36,7 @@
   // version 3 only (ignored with a warning on 2). Xray: finalmask.quicParams.
   // Changes only what the client sends: speeds up the upload, the download is Cloudflare's to pace
   "quic_params": {
-    // "" = quic-go's default (Xray defaults to bbr) | bbr | brutal (Xray: force-brutal)
+    // "" = bbr, upstream's default (as Xray) | bbr | brutal (Xray: force-brutal)
     "congestion": "brutal",
     // brutal, required: send rate in Mbps (Xray: brutalUp "60 mbps"); the real upload bandwidth
     "up_mbps": 60,
