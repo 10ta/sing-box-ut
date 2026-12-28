@@ -30,9 +30,9 @@ package hachimi
 //     does: the first flights are the handshake, which somebody waits for,
 //     and the server's takes several packets for its certificates.
 //   - A generation closes at fecMaxSources sources or after fecQuiet
-//     without a packet to protect, and is sent the repairs that make it
-//     whole with probability fecSure (fecCertain for at most fecSmall bytes:
-//     a request). The share gets a margin (lossToRepair), as it is measured
+//     without a packet to protect. It gets so many repairs that it can be
+//     rebuilt with probability fecSure (fecCertain for at most fecSmall
+//     bytes: a request). The share gets a margin (lossToRepair), as it is measured
 //     and the loss of one generation strays from the average.
 //     tsubasa supplies a full stripe only to an even chance, because it
 //     repairs a shortfall itself and its rate control ignores random loss;
@@ -388,7 +388,7 @@ func (s *fecSender) loss() uint32 {
 	return fecUnknown
 }
 
-// closeLocked ends the open generation and returns its repairs.
+// closeLocked starts a new generation and makes the repairs of the last one.
 func (s *fecSender) closeLocked() [][]byte {
 	k := len(s.sources)
 	if k == 0 {
