@@ -31,22 +31,12 @@ func newHTTP3ClientUT(options ClientOptions, authorization string, closeIdle *at
 // ut: dialQUICUT dials the QUIC connection of an HTTP/3 client. With the
 // zero HTTP3UTOptions it is upstream's qtls.DialEarly. A connection ID length
 // needs a quic.Transport of our own (qtls has no knob for it); it lives as
-// long as the connection.
+// long as the connection. The congestion control follows in dialConn.
 func (c *http3ClientImpl) dialQUICUT(ctx context.Context, rawConn net.Conn) (*quic.Conn, error) {
-	var (
-		quicConn *quic.Conn
-		err      error
-	)
 	if c.ut.ConnectionIDLength == 0 {
-		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
-	} else {
-		quicConn, err = c.dialQUICTransportUT(ctx, rawConn)
+		return qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
 	}
-	if err != nil {
-		return nil, err
-	}
-	c.ut.Congestion.Install(quicConn, c.ut.Logger)
-	return quicConn, nil
+	return c.dialQUICTransportUT(ctx, rawConn)
 }
 
 func (c *http3ClientImpl) dialQUICTransportUT(ctx context.Context, rawConn net.Conn) (*quic.Conn, error) {

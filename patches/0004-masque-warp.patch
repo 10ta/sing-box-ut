@@ -87,15 +87,16 @@ index c2cc73e..42c97ec 100644
  		if err != nil {
  			rawConn.Close()
  		} else {
-@@ -154,6 +159,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
+@@ -154,6 +159,8 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
  	if c.rotationInterval > 0 {
  		c.conn.rotateAt = time.Now().Add(c.rotationInterval)
  	}
 +	c.conn.quicConn = quicConn // ut
++	c.ut.Congestion.Install(quicConn, c.ut.Logger) // ut: after what upstream installs
  	return c.conn, nil
  }
  
-@@ -197,6 +203,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
+@@ -197,6 +204,9 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
  				if !conn.Settings().EnableExtendedConnect {
  					err = errHTTP3ExtendedConnectUnsupported
  				}
@@ -105,7 +106,7 @@ index c2cc73e..42c97ec 100644
  			case <-conn.Context().Done():
  				err = E.Cause1(ErrHTTP3Unavailable, context.Cause(conn.Context()))
  			case <-ctx.Done():
-@@ -318,11 +327,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
+@@ -318,11 +328,11 @@ func (c *http3ClientImpl) OpenTunnel(ctx context.Context, request *ClientTunnelR
  	if err != nil {
  		return nil, err
  	}
