@@ -15,24 +15,25 @@ package hachimi
 //	tally  (0x04): the receiver's counters (fecTally), for the peer's trace
 //
 // Type bit 0x80 says a report follows the sequence: the loss the sender of
-// the frame measures on what it receives (share u16 of 65535, packets u16).
+// the frame measures on what it receives (share u16 of 65535, frames it is
+// worth u16).
 //
 // Repairs are sized by measured loss, as in streaming FEC that adapts to
 // the path (Tetrys, RFC 9407; Tambur, NSDI '23; the stripes of tsubasa):
 //   - Each end numbers every frame it sends; the receiver counts the
-//     numbers that never arrived (lossEstimate) and reports its share every
+//     numbers that never arrived (lossWindow) and reports their share every
 //     fecReportEvery frames, on the next frame it sends.
 //   - A sender sizes repairs by the peer's latest report. Before one, the
 //     loss this end measures on what it receives stands in, once it rests
-//     on lossRecent frames; a client also starts a new connection from the
+//     on lossGuessFrames; a client also starts a new connection from the
 //     last connection's figures (fecMemory). With none of these fecUnknown
 //     does: the first flights are the handshake, which somebody waits for,
 //     and the server's takes several packets for its certificates.
 //   - A generation closes at fecMaxSources sources or after fecQuiet
 //     without a packet to protect, and is sent the repairs that make it
 //     whole with probability fecSure (fecCertain for at most fecSmall bytes:
-//     a request). The share gets a margin of one standard error of its
-//     measurement, as the loss of one generation strays from the average.
+//     a request). The share gets a margin (lossToRepair), as it is measured
+//     and the loss of one generation strays from the average.
 //     tsubasa supplies a full stripe only to an even chance, because it
 //     repairs a shortfall itself and its rate control ignores random loss;
 //     here a generation that falls short waits a round trip for QUIC to
@@ -58,7 +59,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"math/bits"
 	"net"
 	"strconv"
@@ -107,7 +107,7 @@ const (
 
 // fecUnknown stands in for the loss of a path nobody has measured yet. It
 // serves for the first few dozen packets only.
-var fecUnknown = packLoss(0.2, lossHint)
+var fecUnknown = packLoss(0.2, lossGuessFrames)
 
 var errFECPacketSize = errors.New("meow fec: QUIC packet too large")
 
@@ -117,85 +117,7 @@ func configureMeowFEC(config *quic.Config, cc *congestion.Options) {
 	config.DisablePathMTUDiscovery = true
 }
 
-// ---- loss measurement ----
-
-const (
-	lossSpan   = 512 // frames the share is taken over
-	lossRecent = 64  // the last frames, counted apart to notice a change
-	lossHint   = 64  // frames a remembered share counts for
-)
-
-// lossEstimate is the share of frames lost lately: the mean over all of them
-// until lossSpan, then a running mean over about lossSpan. The last
-// lossRecent are also counted on their own; when their share is further from
-// the long one than three standard errors of a lossRecent sample, the path
-// has changed, and the estimate starts again from them once lossRecent more
-// frames are of the new path.
-type lossEstimate struct {
-	share  float64
-	seen   int
-	recent uint64 // a bit per frame of the last lossRecent, set when lost
-	filled int
-	settle int
-}
-
-func (l *lossEstimate) add(lost bool) {
-	x := 0.0
-	if lost {
-		x = 1
-	}
-	if l.seen < lossSpan {
-		l.seen++
-	}
-	l.share += (x - l.share) / float64(l.seen)
-	l.recent <<= 1
-	if lost {
-		l.recent |= 1
-	}
-	if l.filled < lossRecent {
-		l.filled++
-		return
-	}
-	recent := float64(bits.OnesCount64(l.recent)) / lossRecent
-	if l.settle > 0 {
-		l.settle--
-		if l.settle == 0 {
-			l.share, l.seen = recent, lossRecent
-		}
-		return
-	}
-	if l.seen <= lossRecent {
-		return
-	}
-	// A share of none or all has no spread of its own; take the nearest
-	// one a lossRecent sample can tell from it.
-	p := min(max(l.share, 1.0/lossRecent), 1-1.0/lossRecent)
-	if d := recent - l.share; d*d > 9*p*(1-p)/lossRecent {
-		l.share, l.seen, l.settle = recent, lossRecent, lossRecent
-	}
-}
-
-// A share and the frames it rests on, packed for a report: 0 says nothing.
-func packLoss(share float64, seen int) uint32 {
-	if seen <= 0 {
-		return 0
-	}
-	return uint32(math.Round(min(max(share, 0), 1)*65535))<<16 | uint32(min(seen, 65535))
-}
-
-func unpackLoss(v uint32) (share float64, seen int) {
-	return float64(v>>16) / 65535, int(v & 0xffff)
-}
-
-// sizedLoss is the share repairs are sized for: the reported one plus one
-// standard error of a share measured over so many frames.
-func sizedLoss(v uint32) float64 {
-	p, n := unpackLoss(v)
-	if n > 0 && p > 0 && p < 1 {
-		p += math.Sqrt(p * (1 - p) / float64(n))
-	}
-	return min(p, fecMaxLoss)
-}
+// ---- loss measurement (see fec_loss_ut.go) ----
 
 // fecArrivals counts the sequence numbers of one peer's frames that never
 // arrived. A number counts once fecReorder later ones have been seen.
@@ -204,7 +126,7 @@ type fecArrivals struct {
 	high    uint64 // the highest number seen, extended past 16 bits
 	next    uint64 // the lowest number not yet counted
 	arrived [4]uint64
-	est     lossEstimate
+	window  lossWindow
 	since   int // counted since the last report
 	run     int // numbers lost in a row up to next
 	tally   fecTally
@@ -276,7 +198,7 @@ func (a *fecArrivals) arrive(seq uint16) bool {
 		n -= 1 << 16
 	}
 	if n > a.high+4096 { // not the same sequence: start again
-		*a = fecArrivals{est: a.est, since: a.since, tally: a.tally}
+		*a = fecArrivals{window: a.window, since: a.since, tally: a.tally}
 		return a.arrive(seq)
 	}
 	if n < a.next {
@@ -290,7 +212,7 @@ func (a *fecArrivals) arrive(seq uint16) bool {
 	for a.next+fecReorder <= a.high {
 		word, mask := a.bit(a.next)
 		lost := *word&mask == 0
-		a.est.add(lost)
+		a.window.record(lost)
 		a.count(lost)
 		*word &^= mask
 		a.next++
@@ -460,7 +382,7 @@ func (s *fecSender) loss() uint32 {
 	if v := s.stats.told.Load(); v != 0 {
 		return v
 	}
-	if v := s.stats.measured.Load(); v&0xffff >= lossRecent {
+	if v := s.stats.measured.Load(); v&0xffff >= lossGuessFrames {
 		return v
 	}
 	return fecUnknown
@@ -476,7 +398,7 @@ func (s *fecSender) closeLocked() [][]byte {
 	if s.bytes <= fecSmall {
 		target = fecCertain
 	}
-	n := fec.RepairsFor(k, sizedLoss(s.loss()), target)
+	n := fec.RepairsFor(k, lossToRepair(s.loss()), target)
 	repairs := make([][]byte, 0, n)
 	for seed := 0; seed < n; seed++ {
 		coded := fec.Encode(s.sources, fec.Coefficients(s.gen, uint16(seed), k))
@@ -524,13 +446,13 @@ func newFECReceiver(stats *FECStats, memory *fecMemory) *fecReceiver {
 	if memory != nil {
 		if v := memory.down.Load(); v != 0 {
 			share, _ := unpackLoss(v)
-			r.arrivals.est.share, r.arrivals.est.seen = share, lossHint
-			stats.measured.Store(packLoss(share, lossHint))
+			r.arrivals.window.guess(share)
+			stats.measured.Store(packLoss(share, lossGuessFrames))
 			stats.reportDue.Store(true)
 		}
 		if v := memory.up.Load(); v != 0 {
 			share, _ := unpackLoss(v)
-			stats.told.Store(packLoss(share, lossHint))
+			stats.told.Store(packLoss(share, lossGuessFrames))
 		}
 	}
 	return r
@@ -613,7 +535,7 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 		body = body[fecReportSize:]
 	}
 	if r.arrivals.arrive(binary.BigEndian.Uint16(frame[1:])) {
-		v := packLoss(r.arrivals.est.share, r.arrivals.est.seen)
+		v := packLoss(r.arrivals.window.rate, r.arrivals.window.weight)
 		r.stats.measured.Store(v)
 		r.stats.reportDue.Store(true)
 		if r.memory != nil {
