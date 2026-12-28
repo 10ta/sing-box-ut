@@ -57,17 +57,17 @@ diff --git a/protocol/tailscale/environment.go b/protocol/tailscale/environment.
 index 7cd8ae1dc..edbd9d43a 100644
 --- a/protocol/tailscale/environment.go
 +++ b/protocol/tailscale/environment.go
-@@ -40,6 +40,10 @@ func newEnvironment(ctx context.Context, logger logger.ContextLogger, derpDialer
- 	udpDialer := directDialer
- 	var udpDetour N.Dialer
- 	if wireGuardOptions != nil {
-+		// ut: Tailscale's peers are many and run no Mimic
-+		if wireGuardOptions.Mambo {
-+			return tailscale.Environment{}, E.New("`mambo` is not supported by Tailscale")
-+		}
- 		if wireGuardOptions.Detour.Tag == "" {
- 			udpDialer, err = dialer.NewDefault(ctx, *wireGuardOptions)
- 		} else {
+@@ -29,6 +29,10 @@ func newEnvironment(ctx context.Context, logger logger.ContextLogger, derpDialer
+ 			return tailscale.Environment{}, err
+ 		}
+ 	}
++	// ut: Tailscale's peers are many and run no Mimic
++	if wireGuardOptions != nil && wireGuardOptions.Mambo {
++		return tailscale.Environment{}, E.New("`mambo` is not supported by Tailscale")
++	}
+ 	directDialer, err := dialer.NewDefault(ctx, option.DialerOptions{})
+ 	if err != nil {
+ 		return tailscale.Environment{}, err
 diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
 index 644d5bc26..663990da3 100644
 --- a/protocol/wireguard/endpoint.go
