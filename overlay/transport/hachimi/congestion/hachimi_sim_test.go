@@ -29,6 +29,7 @@ type simPath struct {
 	policerSize float64 // bucket depth, bytes
 	ackEvery    time.Duration
 	jitter      time.Duration // extra delay, a new value up to this every simJitterEvery
+	wakeLate    time.Duration // the sender's timer fires up to this much late
 
 	// Bulk until bulkUntil, then burstBytes every burstEvery; 0 = bulk only.
 	bulkUntil  time.Duration
@@ -150,6 +151,7 @@ type simulator struct {
 	tokensAt time.Duration
 
 	jitterRandom *rand.Rand
+	lateRandom   *rand.Rand
 	jitterUntil  time.Duration
 	jitterNow    time.Duration
 	lastArrival  time.Duration
@@ -195,6 +197,9 @@ func (s *simulator) trySend(index int) {
 			at := time.Duration(next - simEpoch)
 			if next.IsZero() || at <= s.now {
 				at = s.now + congestion.MinPacingDelay
+			}
+			if s.path.wakeLate > 0 {
+				at += time.Duration(s.lateRandom.Int63n(int64(s.path.wakeLate)))
 			}
 			f.sendPending = true
 			s.schedule(&simEvent{at: at, kind: simSend, flow: index})
@@ -403,6 +408,7 @@ func runSim(path simPath, duration time.Duration, makeCC []func() congestion.Con
 		tokens:   path.policerSize,
 
 		jitterRandom: rand.New(rand.NewSource(2)),
+		lateRandom:   rand.New(rand.NewSource(3)),
 	}
 	for _, newCC := range makeCC {
 		f := &simFlow{cc: newCC(), outstanding: make(map[congestion.PacketNumber]simSent)}
@@ -521,6 +527,20 @@ func TestHachimiSimRandomLoss(t *testing.T) {
 	logSim(t, "hachimi", r, path.rate)
 	if r.goodput < 0.80*path.rate {
 		t.Errorf("goodput %.1f%% of the bottleneck, want at least 80%%", r.goodput/path.rate*100)
+	}
+}
+
+// Timers up to 4 ms late and an ACK only every 20 ms, on a fast path: what the
+// pacer holds back while the sender sleeps must go out when it wakes. With
+// 2 ms worth of tokens the goodput was 24%, with 4 ms 96%.
+func TestHachimiSimLateTimers(t *testing.T) {
+	path := simPath{rate: mbps(200), buffer: mbps(200) * 0.1, oneWay: 30 * time.Millisecond, loss: 0.01, ackEvery: 20 * time.Millisecond, wakeLate: 4 * time.Millisecond}
+	duration := 10 * time.Second
+	logSim(t, "bbr", runSim(path, duration, []func() congestion.CongestionControlEx{newPlainBBR}), path.rate)
+	r := runSim(path, duration, []func() congestion.CongestionControlEx{newHachimiCC(nil)})
+	logSim(t, "hachimi", r, path.rate)
+	if r.goodput < 0.85*path.rate {
+		t.Errorf("goodput %.1f%% of the bottleneck, want at least 85%%", r.goodput/path.rate*100)
 	}
 }
 

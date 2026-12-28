@@ -44,3 +44,10 @@ func TestAckHeightKeepsItsRound(t *testing.T) {
 		t.Fatalf("height %d of round %d, want one of round 20", best.extraAcked, best.round)
 	}
 }
+
+// 1 Gbit/s for a minute is more than an int64 of bits times nanoseconds.
+func TestBytesFromBandwidthDoNotOverflow(t *testing.T) {
+	if got, want := bytesFromBandwidthAndTimeDelta(1_000_000_000, time.Minute), congestion.ByteCount(7_500_000_000); got != want {
+		t.Errorf("%d bytes, want %d", got, want)
+	}
+}
