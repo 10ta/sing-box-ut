@@ -141,9 +141,10 @@ func newConn(options Options, link link, clock func() time.Duration, tick time.D
 		ticker:       time.NewTicker(tick),
 		tick:         tick,
 	}
-	c.session = NewSession(clock(), uint16(min(c.limit, 0xffff)), rand.Uint32)
+	now := clock()
+	c.session = NewSession(now, uint16(min(c.limit, 0xffff)), rand.Uint32)
 	go c.receive()
-	go c.maintain()
+	go c.maintain(now)
 	return c, nil
 }
 
@@ -316,9 +317,10 @@ func (c *Conn) pace() {
 	}
 }
 
-func (c *Conn) maintain() {
+// maintain does what is due. last is when the connection was made: read here,
+// the clock would hide a sleep from before this goroutine first ran.
+func (c *Conn) maintain(last time.Duration) {
 	defer c.ticker.Stop()
-	last := c.clock()
 	for {
 		select {
 		case <-c.done:
