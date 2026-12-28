@@ -20,6 +20,8 @@ export UT_REVIEWED=<状态文件>
 .claude/skills/upstream-review/scan.sh git sing-quic show <sha> -- hysteria2   # 只读的 log、show、diff、ls-tree
 ```
 
+上游会重写分支，提交列表里的「新提交」可能早就有了。**先比净差异**，再看单个提交：`scan.sh git sing-quic diff <上次的 sha> <现在的 sha> -- congestion_meta2`。
+
 克隆不含文件内容：`show` 单个提交很快；`log -S`、`log -p` 会逐个下载文件，要几分钟，改在检出的目录里搜。
 
 ## 2. 分清会不会自动进来
@@ -36,6 +38,14 @@ export UT_REVIEWED=<状态文件>
 | Xray | 无 | XHTTP、VLESS Encryption 的修复；`XRAY_VERSION` 要不要升 |
 
 许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。
+
+**预演下一个 tag**：上游 `testing` 分支领先于最近的 tag 时，用它准备一次树（只做 git 操作，不是编译），提前发现补丁冲突：
+
+```bash
+UPSTREAM_REF=testing LX_REF=<完整的 40 位 sha> scripts/prepare.sh <系统盘上的临时目录>
+```
+
+能打上不等于没问题：再看补丁碰到的函数里上游新加了什么，会不会盖掉我们的设置。`*-client.ref` 有没有钉住当前 tag 的三个客户端提交，也在这一步查。
 
 ## 3. 逐条核对
 
@@ -65,7 +75,7 @@ export UT_REVIEWED=<状态文件>
 
 - **小修复**：移植已确认的缺陷修复，附一个旧代码会失败的测试。推 `test/<主题>`，CI 通过后合并。
 - **重要节点**（线上格式、quic-go 等共享依赖、丢包恢复、速率控制、选路）：先让模拟复现损失，再改。CI 通过后只报数字和判定，合不合并由用户定。
-- 本机不编译、不跑测试，由 CI 验证。
+- 本机不编译、不跑测试，由 CI 验证。临时树放 `/root/.cache`，不放 `/tmp`（内存盘，客户端源码能把它写满），用完删掉。
 - 改 lx 复制来的文件要做成 `patches/` 里的补丁；分叉代码用 `*_ut.go`，或标 `// hachimi:`。
 - 等下一个 tag 就会带进来的修复，除非现在就造成损失，否则不提前打补丁：tag 一到，补丁就会打不上，挡住自动更新。
 
