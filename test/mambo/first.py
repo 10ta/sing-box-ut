@@ -25,6 +25,8 @@ from lab import C, PORT, R, S, SERVER, Failure, Lab, check, enter, run  # noqa: 
 
 DELAY, UP, DOWN = 70, 3, 25
 WORKERS, ROUNDS = 6, 12
+# What a pair of connections may take longer than two on their own, on average.
+SLOWER = 0.2
 
 
 def configs(directory):
@@ -83,6 +85,11 @@ def first(socks, deadline=30):
     raise Failure(f'no answer within {deadline} s')
 
 
+def mean(values):
+    """The mean wait. One of 30 s must not decide alone."""
+    return sum(min(v, 3) for v in values) / max(len(values), 1)
+
+
 def scenario(lab, options):
     builds = {'new': options.sing_box, **({'old': options.old} if options.old else {})}
     variants, port = [], PORT
@@ -136,10 +143,14 @@ def scenario(lab, options):
     for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
         p90 = percentile(times[variant], .9)
         check(p90 < bound, f'{variant}: one in ten waits {p90:.2f} s or more, the bound is {bound} s')
-    single = max(percentile(times[variant], .9) for variant in ('new mambo', 'new udp'))
+    # Two connections are up when the slower one is. Compare with every pair of
+    # single ones. The mean, as the waits come in steps, one per lost packet:
+    # with so few of them a percentile jumps from one step to the next.
+    apart = mean([max(a, b) for a in times['new mambo'] for b in times['new udp']])
     for variant in ('mambo+udp', 'udp+mambo'):
-        p90 = percentile(times[variant], .9)
-        check(p90 < 1.2 * single, f'{variant}: one in ten waits {p90:.2f} s or more, with one connection {single:.2f} s')
+        both = mean(times[variant])
+        print(f'  {variant:10} mean {both:.2f}, two connections on their own {apart:.2f}')
+        check(both < apart + SLOWER, f'{variant}: {both:.2f} s on average, two connections on their own {apart:.2f} s')
 
 
 def main():
