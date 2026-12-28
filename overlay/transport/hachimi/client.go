@@ -674,7 +674,7 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 		}
 		c.wait.received(c.destination)
 	}
-	return n, qtls.WrapError(err)
+	return n, wrapDownloadError(err)
 }
 
 func (c *clientConn) Write(p []byte) (n int, err error) {

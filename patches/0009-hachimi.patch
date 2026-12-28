@@ -31,3 +31,17 @@ index 786859e..9f93abd 100644
  	registerTailcatOutbound(registry)
  	registerStubForRemovedOutbounds(registry)
  
+diff --git a/route/conn.go b/route/conn.go
+index a5356f4..34d0455 100644
+--- a/route/conn.go
++++ b/route/conn.go
+@@ -331,6 +331,9 @@ func (m *ConnectionManager) deleteURLTestHistory(chain []adapter.Outbound, err e
+ 
+ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, relay *bufio.ConnRelay) {
+ 	_, err := bufio.Copy(destination, source)
++	if direction {
++		interruptUT(destination, err) // ut: a download that broke off must not look complete
++	}
+ 	m.finishConnectionCopy(ctx, err, direction, relay)
+ }
+ 

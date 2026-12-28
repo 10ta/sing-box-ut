@@ -34,6 +34,7 @@ var _ quic.PacketCodec = (*meowCodec)(nil)
 
 func configureMeow(config *quic.Config, cc *congestion.Options, adaptive bool) {
 	cc.DatagramOverhead = meowOverhead
+	config.EnableStreamResetPartialDelivery = true // interrupt_ut.go
 	if adaptive {
 		// Preserve explicit, platform and path-selection PMTUD restrictions.
 		config.InitialPacketSize = meowMinPacket

@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/quic-go"
@@ -307,12 +308,13 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 			return err
 		}
 		s.watch.paired(time.Since(start), "after the request for %s its download stream came", destination)
-		pair := &splitServerConn{serverConn: serverConn{Stream: download}, upload: stream}
+		// Both connections of a pair come from one client: what one supports, the other does.
+		pair := &splitServerConn{serverConn: serverConn{Stream: download, quicConn: s.quicConn}, upload: stream}
 		pair.startup.init(download, s.congestion.StreamStartup)
 		pair.target = s.watch.target(destination)
 		conn = pair
 	} else {
-		single := &serverConn{Stream: stream}
+		single := &serverConn{Stream: stream, quicConn: s.quicConn}
 		single.startup.init(stream, s.congestion.StreamStartup)
 		single.target = s.watch.target(destination)
 		conn = single
@@ -349,6 +351,8 @@ func (s *serverSession[U]) closeWithError(err error) {
 
 type serverConn struct {
 	*quic.Stream
+	quicConn        *quic.Conn
+	interrupted     atomic.Bool // interrupt_ut.go
 	writeAccess     sync.Mutex
 	startup         streamStartup
 	responseWritten bool
@@ -422,6 +426,9 @@ func (c *serverConn) RemoteAddr() net.Addr {
 func (c *serverConn) Close() error {
 	c.target.closed()
 	c.Stream.CancelRead(0)
+	if c.interrupted.Load() {
+		return nil // the reset has ended the stream
+	}
 	err := c.Stream.Close()
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,
 	// but a past write deadline does; buffered data and the FIN are unaffected.

@@ -61,6 +61,11 @@ Client (`outbounds`):
 }
 ```
 
+## How TCP streams end
+
+- **Interrupted downloads**: when the target's connection breaks off, the data received so far is delivered first, and then the application sees a connection reset instead of a proper end, so half a file is not taken for a complete one. This needs `meow` and a version with this behavior on both ends, and `disable_chrome_parrot: true` on the client; otherwise the stream ends as if complete, as in hysteria2. The application's connection has to be a TCP connection of the system; the gVisor stack of TUN does not support it.
+- **Half-close**: an application that has sent its request and closed its sending direction still gets the whole response. Both ends need a version with this behavior; `obfs` and Chrome mode do not matter.
+
 ## Upload and download apart
 
 With `download` the client uses two connections, as the XHTTP transport does with its `download` object: the outbound's own server and dial options are those of the upload, `download` says where the other one goes. Either may run over plain UDP or over [`mambo`](mambo.md), in any combination, also the same for both.
