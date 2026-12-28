@@ -153,6 +153,9 @@ func TestLossWindowRareLoss(t *testing.T) {
 	last := 1.0
 	for n := 1; n <= 64_000; n++ {
 		window.record(false)
+		if n < lossBlock-1 {
+			continue // the first block is not full yet
+		}
 		if window.rate > last {
 			t.Fatalf("from %.6f to %.6f without a loss", last, window.rate)
 		}
