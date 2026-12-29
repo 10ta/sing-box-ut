@@ -8,6 +8,8 @@
 #                              downloaded APK and hands it to the system installer
 #   ApkInstaller.kt            upstream's, except that the package installer
 #                              method no longer stops the VPN first
+# and appends android/keep-rules.pro to the client's R8 rules, without which
+# the root and Shizuku installs fail in a release build.
 # Fails when an upstream file no longer has the signatures its replacement
 # implements: a change upstream is noticed here rather than as a Kotlin error,
 # or not at all.
@@ -16,13 +18,15 @@
 set -euo pipefail
 client=$(cd "$1" && pwd); repo=$2
 case "$repo" in */*) ;; *) echo "android-update: repository must be OWNER/NAME, got \"$repo\"" >&2; exit 1 ;; esac
-overlay="$(cd "$(dirname "$0")/.." && pwd)/android/overlay"
+android="$(cd "$(dirname "$0")/.." && pwd)/android"
+overlay=$android/overlay
+rules=app/proguard-rules.pro
 vendor=app/src/github/java/io/nekohasekai/sfa/vendor
 rel=$vendor/GitHubUpdateChecker.kt
 
 need() { # FILE SIGNATURE
   [ -f "$client/$1" ] || { echo "android-update: $client/$1 is gone; update android/overlay and this script" >&2; exit 1; }
-  grep -qF "$2" "$client/$1" || { echo "android-update: upstream's $1 no longer has \"$2\"; update android/overlay" >&2; exit 1; }
+  grep -qF -- "$2" "$client/$1" || { echo "android-update: upstream's $1 no longer has \"$2\"; update android/overlay" >&2; exit 1; }
 }
 need "$rel" 'fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo?'
 # The libbox calls the replacement makes, as upstream's checker makes them
@@ -52,8 +56,12 @@ need app/src/main/java/io/nekohasekai/sfa/database/Settings.kt 'var cachedApkPat
 # shellcheck disable=SC2016 # the literal ${applicationId} of the manifest
 need app/src/main/AndroidManifest.xml 'android:authorities="${applicationId}.cache"'
 need app/src/main/res/xml/cache_paths.xml '<cache-path'
+# The release build must read the rules file that is appended to.
+need app/build.gradle.kts '"proguard-rules.pro"'
+need "$rules" '-keep class'
 
 cp -R "$overlay/." "$client/"
+cat "$android/keep-rules.pro" >> "$client/$rules"
 sed -i "s|@UT_REPOSITORY@|$repo|" "$client/$rel"
 grep -q '@UT_REPOSITORY@' "$client/$rel" && { echo "android-update: placeholder left in $rel" >&2; exit 1; }
 echo "android-update: update check → https://github.com/$repo/releases; installs through the system installer"

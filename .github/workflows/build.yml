@@ -575,6 +575,10 @@ jobs:
           cat version.properties
           ./gradlew --no-daemon :app:assembleOtherRelease
           ls -la app/build/outputs/apk/other/release/
+          # Absent in releases older than the script (a backfill builds the release's commit).
+          if [ -f "$GITHUB_WORKSPACE/scripts/android-check-apk.sh" ]; then
+            "$GITHUB_WORKSPACE/scripts/android-check-apk.sh" . app/build/outputs/apk/other/release/*arm64-v8a*.apk
+          fi
           mkdir -p "$GITHUB_WORKSPACE/dist"
           suffix=; [ "${{ steps.signing.outputs.signed }}" = throwaway ] && suffix=_throwaway-key
           cp app/build/outputs/apk/other/release/*arm64-v8a*.apk "$GITHUB_WORKSPACE/dist/sing-box_android_arm64${suffix}.apk"
