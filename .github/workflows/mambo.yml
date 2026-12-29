@@ -160,6 +160,11 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'split' }}
         run: sudo timeout -s INT -k 30 300 python3 test/mambo/first.py dist/sing-box --clean
+      - name: What the handshakes of a new connection cost
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'split' }}
+        run: sudo timeout -s INT -k 30 300 python3 test/mambo/first.py dist/sing-box --cost
       - name: Upload and download apart, every combination
         env:
           REPORT: 1

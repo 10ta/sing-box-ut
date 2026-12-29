@@ -1,13 +1,13 @@
 """How long the first connection takes on a path that loses packets.
 
-usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--clean] [--mimic mimic]
+usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--clean | --cost] [--mimic mimic]
 
 Clients that have just started ask for one TCP echo through Hachimi with Meow
 and FEC, with "mambo", over plain UDP and with one of them for each direction;
 the time until the answer counts. The
 router adds a round trip of 140 ms and loses 3% of what goes up and 25% of what
-comes down; with --clean it loses nothing, and what a new connection costs the
-server is measured as well. "one port" shakes hands from a single
+comes down; with --clean it loses nothing. --cost measures instead what a new
+connection costs the server, without loss. "one port" shakes hands from a single
 source port, the others from several at once. --old measures another build,
 client and server, in the same run.
 """
@@ -120,13 +120,14 @@ def cost(server, variants, work):
         time.sleep(1)  # the last ports complete and close
         used[variant[0]] = cpu, up, down = [(b - a) / count for a, b in zip(before, spent(server))]
         lines.append(f'  {variant[0]:14} server CPU {cpu:.2f} ms, up {up / 1000:.1f} kB, down {down / 1000:.1f} kB ({count} times)')
-    for several, one in (('new mambo', 'mambo one port'), ('new udp', 'udp one port')):
-        cpu, up, down = (a - b for a, b in zip(used[several], used[one]))
-        lines.append(f'  {several}: the other ports cost {cpu:.2f} ms, {up / 1000:.1f} kB up, {down / 1000:.1f} kB down')
+    for carrier in ('mambo', 'udp'):
+        cpu, up, down = (a - b for a, b in zip(used[f'new {carrier}'], used[f'{carrier} one port']))
+        lines.append(f'  {carrier}: the other ports cost {cpu:.2f} ms, {up / 1000:.1f} kB up, {down / 1000:.1f} kB down')
         dear |= cpu > COST_CPU or up + down > COST_KB * 1000
     print(*lines, sep='\n')
-    # Again in the message, as the logs of all processes come between the two.
-    check(not dear, '\n'.join(['the other ports cost too much', *lines]))
+    if dear:
+        print(f'FAIL: more than {COST_CPU} ms or {COST_KB} kB')
+    return 1 if dear else 0
 
 
 def scenario(lab, options):
@@ -148,7 +149,7 @@ def scenario(lab, options):
                          ('udp one port', binary, port + 1, False, None, 1)]
         port += 2
     Target()
-    up, down = (0, 0) if options.clean else (UP, DOWN)
+    up, down = (0, 0) if options.clean or options.cost else (UP, DOWN)
     for device, loss in (('mbrs', up), ('mbrc', down)):
         run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', 'loss', f'{loss}%', ns=R)
 
@@ -180,6 +181,17 @@ def scenario(lab, options):
         for thread in threads:
             thread.join()
 
+    if options.cost:
+        def alone(variant):
+            done = {variant[0]: []}
+            side_by_side([variant], done, 5)
+            check(not errors, errors)
+            return len(done[variant[0]])
+        two = [('mambo two', builds['new'], PORT, True, None, 2), ('udp two', builds['new'], PORT + 1, False, None, 2)]
+        for v in two:
+            opened[v[0]], stages[v[0]] = [], []
+        return cost(new, [v for v in variants + two if '+' not in v[0]], alone)
+
     side_by_side(variants, times, ROUNDS)
 
     print(f'round trip {2 * DELAY} ms, loss {up}% up, {down}% down; seconds until the first answer')
@@ -209,14 +221,7 @@ def scenario(lab, options):
         both = mean(times[variant])
         print(f'  {variant:14} mean {both:.2f}, two connections on their own {apart:.2f}')
         check(both < apart + SLOWER, f'{variant}: {both:.2f} s on average, two connections on their own {apart:.2f} s')
-
-    def alone(variant):
-        done = {variant[0]: []}
-        side_by_side([variant], done, 5)
-        check(not errors, errors)
-        return len(done[variant[0]])
-    if options.clean:
-        cost(new, [v for v in variants if v[0] in ('new mambo', 'mambo one port', 'new udp', 'udp one port')], alone)
+    return 0
 
 
 def main():
@@ -224,11 +229,13 @@ def main():
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--old', type=os.path.abspath)
     parser.add_argument('--clean', action='store_true')
+    parser.add_argument('--cost', action='store_true')
     parser.add_argument('--mimic', default='mimic')
     options = parser.parse_args()
     with Lab(options.mimic) as lab:
         try:
-            scenario(lab, options)
+            if scenario(lab, options):
+                return 1
         except BaseException:
             lab.dump()
             print('FAIL')
