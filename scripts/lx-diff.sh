@@ -17,9 +17,9 @@ LX_BRANCH=${LX_BRANCH:-lx-1.15}
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 # Commits and trees only: enough to list files and compare their object ids.
-git clone -q --bare --filter=blob:none --single-branch --branch "$LX_BRANCH" "$LX_REPO" "$repo"
+"$root/scripts/retry.sh" git clone -q --bare --filter=blob:none --single-branch --branch "$LX_BRANCH" "$LX_REPO" "$repo"
 for sha in "$old" "$new"; do
-  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$repo" fetch -q --filter=blob:none origin "$sha"
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || "$root/scripts/retry.sh" git -C "$repo" fetch -q --filter=blob:none origin "$sha"
 done
 
 select_files() { # SHA -> selected paths; "!" + reason when the rules do not fit

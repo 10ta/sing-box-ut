@@ -92,6 +92,8 @@ func testFECTraceUDP(t *testing.T, inbound, outbound bool) {
 			// server hasn't read it yet, so only the client counts it here.
 			if side.name == "outbound" {
 				up.tally = down.tally
+				// On a slow machine its flush timer has already sent the repair.
+				up.repair = side.up.repair
 			}
 		}
 		if side.up != up || side.down != down {

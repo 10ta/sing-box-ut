@@ -23,12 +23,12 @@ on:
         type: string
         default: auto
 
-# What build.yml's jobs declare (release, promote, report); in mode "test"
-# those jobs are skipped, but a called workflow may not ask for more than this.
+# What build.yml's jobs declare: a called workflow may not ask for more than
+# this. In mode "test" only actions is used, to start macos.yml.
 permissions:
   contents: write
   issues: write
-  actions: read
+  actions: write
 
 jobs:
   build:

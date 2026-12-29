@@ -24,19 +24,25 @@
 #
 # Jobs: resolve, test, binaries (Linux .deb/.tar.gz, Windows .zip), interop
 # (against Xray), android (APK), windows-client-source + windows-client (SFW
-# installer), macos, dashboard, promote, release, attach-android and
-# attach-macos, report (a GitHub issue with the failure details), notify and
-# notify-late (Telegram).
-# Core checks = test + binaries + interop. No client blocks a release; the
-# update workflow backfills what is missing.
+# installer), macos-source + macos, dashboard, promote, release, attach-android
+# and attach-macos, report and report-clients (GitHub issues), notify and
+# notify-late (Telegram), verdict.
+#
+# Green means there is nothing to do, red means something has to be fixed; there
+# is no third kind, so no step may pass with a warning, repeat a failed test or
+# end in "|| true". verdict checks it for the run as a whole (ci-verdict.sh).
+# What decides whether a release goes out is another question: only the core
+# checks (test, binaries, interop) do. A client that fails leaves the release
+# without its file, the run red and an issue open (report-clients).
+#
 # Android takes twice as long as everything else, so the release does not wait
 # for it: it builds alongside, and attach-android adds the APK to the published
 # release. The app's update check passes over a release without an APK, so
 # phones are offered the previous one until then. A candidate's macOS packages
-# are attached the same way. A release build leaves macOS out: GitHub often has
-# no macOS runner free, gives the job up after 15 minutes and fails the run
-# (continue-on-error does not cover that). update.yml builds the macOS packages
-# right after the run, and daily while they are missing.
+# are attached the same way. A release build leaves macOS out: update.yml builds
+# those packages right after the run. GitHub often has no macOS runner free and
+# fails a job that waits for one, so scripts/macos-remote.sh builds them in runs
+# of their own (macos.yml); without a runner it leaves the package for later.
 # Artifacts named dist-* are what the release waits for, late-* what is attached.
 name: build
 
@@ -136,7 +142,7 @@ jobs:
       subject: ${{ steps.refs.outputs.subject }}
       body: ${{ steps.refs.outputs.body }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Resolve
@@ -227,7 +233,7 @@ jobs:
                 ! has '^(android/|android-client\.ref|patches/0009-mambo|overlay/(common/mambo|experimental/libbox)/|scripts/(android-|set-version|find-bump-commit))' || jobs+=" android"
                 # mambo is tried in the clients: the Windows service and the Android root process have the rights.
                 ! has '^(windows-client\.ref|patches/(0009-mambo|0010-)|overlay/common/(mambo|windivert)/|scripts/(windows-|set-version|find-bump-commit))' || jobs+=" sfw"
-                ! has '^(macos/|scripts/(package-macos|make-cronet-dylib)|test/macos-smoke)' || jobs+=" macos"
+                ! has '^(macos/|scripts/(package-macos|make-cronet-dylib|macos-remote)|test/macos-smoke|\.github/workflows/macos)' || jobs+=" macos"
                 ! has '^(dashboard/|desktop-client\.ref|scripts/(dashboard|desktop-client))' || jobs+=" dashboard"
               fi ;;
           esac
@@ -273,7 +279,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -284,7 +290,7 @@ jobs:
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: work/go.sum
@@ -301,56 +307,37 @@ jobs:
           # writes through unsafe.Pointer(uintptr(0)) on purpose.
           go vet -unsafeptr=false -tags "$tags" ./daemon/
           packages="$packages ./daemon/"
-          # Some of sing-box-lx's own tests are timing-sensitive and can fail
-          # once under load (seen: TestHTTP1PacketUp). A real failure fails twice.
-          # shellcheck disable=SC2086
           # The release linker flags: since alpha.14 test binaries that link
           # service/oomkiller need -checklinkname=0 like the release build.
           ldflags=$(cat release/LDFLAGS)
-          # Job logs need admin rights through the API, annotations are public:
-          # failures and the hachimi simulation's numbers go there.
-          annotate() { # LEVEL TITLE FILE
-            { grep -E -e '--- FAIL|^FAIL|panic:|race detected|_test\.go:[0-9]+:' "$3" || true; } | sed -n 1,120p |
-              sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' | sed "s/^/::$1 title=$2::/"
-          }
+          # Once: a test that passes only sometimes is broken and gets fixed.
           # shellcheck disable=SC2086
-          go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages 2>&1 | tee ../test-1.log || {
-            echo "::warning::tests failed once; running them again"
-            annotate warning "first test run" ../test-1.log
-            # shellcheck disable=SC2086
-            go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages 2>&1 | tee ../test-2.log || {
-              annotate error "tests failed twice" ../test-2.log
-              exit 1
-            }
+          go test -count=1 -race -tags "$tags" -ldflags "$ldflags" $packages 2>&1 | tee ../test.log || {
+            # Job logs need admin rights through the API, annotations are public.
+            # A data race with its stacks (functions and places), then the rest.
+            {
+              awk '/^WARNING: DATA RACE/ { on = 1; n++ } on && n <= 2 && !/^$/ { print } /^={18}/ { on = 0 }' ../test.log | sed -n 1,80p
+              grep -E -e '--- FAIL|^FAIL|panic:|race detected|_test\.go:[0-9]+:' ../test.log | sed -n 1,120p
+            } | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' | sed 's/^/::error title=tests failed::/'
+            exit 1
           }
+      # These also check their numbers against limits.
       - name: hachimi simulation numbers
-        if: always() && steps.go.outcome == 'success'
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: work
-        run: |
-          go test -count=1 -v -run 'TestHachimiSim|TestLimits' -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" \
-            ./transport/hachimi/congestion/ 2>&1 | tee ../sim.log || true
-          grep -E -e '--- (PASS|FAIL)|(hachimi_sim|limit_ut)_test\.go:[0-9]+:' ../sim.log |
-            sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' | sed 's/^/::notice title=hachimi simulation::/'
+        run: ../scripts/ci-numbers.sh "hachimi simulation" "hachimi_sim|limit_ut" 'TestHachimiSim|TestLimits' ./transport/hachimi/congestion/
       - name: hachimi fec numbers
-        if: always() && steps.go.outcome == 'success'
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: work
         env:
           HACHIMI_METER: "1"
-        run: |
-          go test -count=1 -v -run 'TestMeowFECLoss|TestMeowFECPort|TestFECFrames' -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" \
-            -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ 2>&1 | tee ../fec.log || true
-          grep -E -e '--- (PASS|FAIL)|fec_ut_test\.go:[0-9]+:' ../fec.log |
-            sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' | sed 's/^/::notice title=hachimi fec::/'
+        run: ../scripts/ci-numbers.sh "hachimi fec" fec_ut 'TestMeowFECLoss|TestMeowFECPort|TestFECFrames' ./transport/hachimi/
       - name: hachimi trace numbers
-        if: always() && steps.go.outcome == 'success'
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: work
         env:
           HACHIMI_METER: "1"
-        run: |
-          go test -count=1 -v -run 'TestTraceLoss|TestTraceCost' -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" \
-            -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ 2>&1 | tee ../trace.log || true
-          grep -E -e '--- (PASS|FAIL)|trace_ut_test\.go:[0-9]+:' ../trace.log |
-            sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' | sed 's/^/::notice title=hachimi trace::/'
+        run: ../scripts/ci-numbers.sh "hachimi trace" trace_ut 'TestTraceLoss|TestTraceCost' ./transport/hachimi/
 
   binaries:
     name: ${{ matrix.os }}/${{ matrix.arch }}
@@ -363,7 +350,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.resolve.outputs.targets) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -374,7 +361,7 @@ jobs:
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: work/go.sum
@@ -414,7 +401,7 @@ jobs:
           mkdir "$name"
           cp bin/sing-box.exe bin/libcronet.dll bin/wintun.dll bin/LICENSE-wintun.txt work/LICENSE "$name/"
           zip -q -r "dist/$name.zip" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
@@ -427,10 +414,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist-linux-amd64
           path: dist
@@ -442,7 +429,7 @@ jobs:
       - name: Fetch Xray
         run: |
           set -euo pipefail
-          curl -fsSL -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
+          curl -fsSL --retry 5 --retry-all-errors -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
           unzip -q xray.zip xray -d xray-bin && chmod +x xray-bin/xray
           xray-bin/xray version | sed -n 1p | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Interop
@@ -459,7 +446,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -484,7 +471,7 @@ jobs:
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: work/go.sum
@@ -492,7 +479,7 @@ jobs:
         id: ndk
         with:
           ndk-version: r28
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -503,7 +490,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.4.10/kotlin-compiler-2.4.10.zip -o kotlin.zip
+          curl -fsSL --retry 5 --retry-all-errors https://github.com/JetBrains/kotlin/releases/download/v2.4.10/kotlin-compiler-2.4.10.zip -o kotlin.zip
           echo '473dd66c7a3ef4b182065b3da670466c1bf2773a9dbb0ed8b33a39fe9d4f876d  kotlin.zip' | sha256sum -c -
           unzip -q kotlin.zip && rm kotlin.zip
           echo "$PWD/kotlinc/bin" >> "$GITHUB_PATH"
@@ -537,6 +524,7 @@ jobs:
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # The Android client ships upstream's own release.keystore; ours replaces it.
@@ -550,13 +538,18 @@ jobs:
             [ -n "$alias" ] || { echo "::error::the keystore has no private key entry"; exit 1; }
             echo "signed=release" >> "$GITHUB_OUTPUT"
           else
+            # The .json is only published with a real key: installed apps update
+            # from these releases, and an APK signed otherwise would not install.
+            real=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '[.[].assets[] | select(.name == "sing-box_android_arm64.json")] | length')
+            [ "$real" = 0 ] || { echo "::error::ANDROID_KEYSTORE_BASE64 is not set, but earlier releases are signed with a key of their own"; exit 1; }
             # No key configured: a throwaway key. Such an APK installs, but cannot
             # update an APK from another run (the signature differs every time).
             store_pass=throwaway; alias=throwaway; key_pass=throwaway
             keytool -genkeypair -keystore app/release.keystore -storepass "$store_pass" -keypass "$key_pass" \
               -alias "$alias" -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=sing-box-ut throwaway"
             echo "signed=throwaway" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway key"
+            echo "::notice::ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway key"
           fi
           printf 'KEYSTORE_PASS=%s\nALIAS_NAME=%s\nALIAS_PASS=%s\n' "$store_pass" "$alias" "$key_pass" > local.properties
       - name: Build APK
@@ -590,7 +583,7 @@ jobs:
           if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ] && [ -z "$suffix" ]; then
             printf '{"version_code": %s}\n' "$code" > "$GITHUB_WORKSPACE/dist/sing-box_android_arm64.json"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: late-android-arm64
           path: dist/*
@@ -612,7 +605,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -635,21 +628,21 @@ jobs:
       - name: Go version
         id: go
         run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache-dependency-path: work/go.sum
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
       - name: Build libbox and collect the Windows dependencies
         env:
           GOTOOLCHAIN: local
         run: make -C work/clients/windows libbox
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-client-source
           path: work/clients/windows
@@ -669,16 +662,21 @@ jobs:
           - { arch: amd64, client_arch: x64 }
           - { arch: arm64, client_arch: arm64 }
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-client-source
           path: clients/windows
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
       - name: Install packaging tools
         run: |
-          choco install make nsis -y --no-progress
+          foreach ($attempt in 1..4) {
+            choco install make nsis -y --no-progress
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 4) { exit 1 }
+            Start-Sleep -Seconds (20 * $attempt)
+          }
           "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
       - name: Publish client and service
         run: ./clients/windows/Build.ps1 -Architecture ${{ matrix.client_arch }}
@@ -704,7 +702,7 @@ jobs:
             Export-PfxCertificate -Cert $cert -FilePath $path `
               -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
             "signed=throwaway" >> $env:GITHUB_OUTPUT
-            Write-Output "::warning::WINDOWS_SIGNING_P12_BASE64 is not set: the Windows client is signed with a throwaway self-signed certificate"
+            Write-Output "::notice::WINDOWS_SIGNING_P12_BASE64 is not set: the Windows client is signed with a throwaway self-signed certificate"
           }
           @{ windows = @{ certificateFile = $path; certificatePassword = $password } } |
             ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8NoBOM clients/windows/signing.local.json
@@ -725,7 +723,7 @@ jobs:
           mkdir -p dist
           cp "${files[0]}" "dist/SFW_windows_${{ matrix.arch }}.exe"
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-windows-client-${{ matrix.arch }}
           path: dist/*
@@ -736,8 +734,8 @@ jobs:
   # a launchd service that updates its config and itself. Built on macOS with
   # the Go of upstream's legacy macOS build and MACOSX_DEPLOYMENT_TARGET 12.0,
   # so it runs on macOS 12 (upstream's Go 1.27 needs 13); the naive outbound
-  # loads libcronet.dylib, which needs 13. Never blocks a release; the daily
-  # update backfills it. The tree is prepared on Linux (prepare.sh uses GNU tools).
+  # loads libcronet.dylib, which needs 13. The tree is prepared on Linux
+  # (prepare.sh uses GNU tools), the package is built by macos.yml.
   macos-source:
     name: macOS source
     needs: resolve
@@ -745,7 +743,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -755,7 +753,7 @@ jobs:
         run: scripts/prepare.sh work
       - name: Pack the tree
         run: tar -czf macos-source.tar.gz --exclude=work/.git work
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-source
           path: macos-source.tar.gz
@@ -766,77 +764,38 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     needs: [resolve, macos-source]
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    # At most 6 waits of 10 minutes for a runner (test), then the build's 45.
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(needs.resolve.outputs.macos) }}
-    # One architecture can succeed alone, which needs.macos.result cannot tell.
+    # Per architecture "true", or "waiting" when GitHub had no runner.
     outputs:
       amd64: ${{ steps.built.outputs.amd64 }}
       arm64: ${{ steps.built.outputs.arm64 }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-source
-      - name: Unpack the tree
-        run: tar -xzf macos-source.tar.gz && rm macos-source.tar.gz
-      - name: Go for older macOS
-        # Upstream's Go for its macOS 10.13 build: its Go version with two
-        # patches (no macOS 13 minimum in the linker, the old x509 chain lookup).
-        run: |
-          set -euo pipefail
-          [ -f work/.github/setup_go_for_macos1013.sh ] || { echo "::error::upstream no longer has .github/setup_go_for_macos1013.sh; see its build_darwin job"; exit 1; }
-          scripts/ci-run.sh "Go for older macOS" bash work/.github/setup_go_for_macos1013.sh
-          echo "PATH=$HOME/go/go_osx/bin:$PATH" >> "$GITHUB_ENV"
-          echo "GOROOT=$HOME/go/go_osx" >> "$GITHUB_ENV"
+      # This workflow's own commit: a backfilled release can be older than the script.
+      - uses: actions/checkout@v7
+      - name: Build on macOS
+        id: built
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: Build
-        env:
-          GOOS: darwin
-          GOARCH: ${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.resolve.outputs.mode }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
           VERSION: ${{ needs.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-          go version
-          # ci-run.sh: a failure's last lines also go into a public annotation.
-          scripts/ci-run.sh "build sing-box" scripts/build.sh work bin/sing-box "$VERSION"
-          scripts/ci-run.sh "link libcronet.dylib" scripts/make-cronet-dylib.sh work "$GOARCH" bin/libcronet.dylib
-      - name: Minimum macOS version
-        run: |
-          set -euo pipefail
-          minos=$(otool -l bin/sing-box | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')
-          echo "sing-box: minos $minos"
-          echo "libcronet.dylib: minos $(otool -l bin/libcronet.dylib | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')"
-          major=${minos%%.*}
-          [ -n "$minos" ] && [ "$major" -le 12 ] || { echo "::error::sing-box needs macOS $minos; the package promises 12"; exit 1; }
-      - name: Test
-        # amd64 runs under Rosetta on the arm64 runner.
-        run: |
-          set -euo pipefail
-          scripts/ci-run.sh "sing-box version" bin/sing-box version
-          scripts/ci-run.sh "examples" python3 test/check-examples.py bin/sing-box
-          scripts/ci-run.sh "naive start" test/naive-start.sh bin/sing-box bin/libcronet.dylib
-      - name: Package
-        env:
-          VERSION: ${{ needs.resolve.outputs.version }}
-        run: scripts/ci-run.sh "package" scripts/package-macos.sh work bin "${{ matrix.arch }}" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_darwin_${{ matrix.arch }}.tar.gz"
-      - name: Install, update and roll back
-        run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_darwin_${{ matrix.arch }}.tar.gz" "${{ matrix.arch }}"
-      - uses: actions/upload-artifact@v4
+        run: scripts/macos-remote.sh "${{ matrix.arch }}" dist
+      - uses: actions/upload-artifact@v7
+        if: steps.built.outputs[matrix.arch] == 'true'
         with:
           name: late-darwin-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
-      - name: Record the package
-        id: built
-        run: echo "${{ matrix.arch }}=true" >> "$GITHUB_OUTPUT"
 
   dashboard:
     name: Dashboard
@@ -845,7 +804,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Prepare source
@@ -861,10 +820,10 @@ jobs:
         run: scripts/desktop-client.sh work
       - name: Patch the dashboard
         run: scripts/dashboard.sh work/clients/desktop/dashboard
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: work/clients/desktop/dashboard/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -887,7 +846,7 @@ jobs:
           # Flat zip: the api service's dashboard downloader takes it with or without a top folder.
           (cd work/clients/desktop/dashboard/dist && zip -qr "$GITHUB_WORKSPACE/dist/sing-box-dashboard.zip" .)
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-dashboard
           path: dist/*
@@ -905,7 +864,7 @@ jobs:
       promoted: ${{ steps.push.outputs.promoted }}
       sha: ${{ steps.push.outputs.sha }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: main
       - name: Commit the pins to main
@@ -921,7 +880,7 @@ jobs:
           if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then
             # main moved while the candidate was built. The next daily run starts
             # over from the new main; nothing is wrong.
-            echo "::warning::main moved since $BASE_SHA; not promoting"
+            echo "::notice::main moved since $BASE_SHA; not promoting"
             echo "promoted=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -929,7 +888,7 @@ jobs:
           echo "$LX_REF" > lx.ref
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "$SUBJECT" -m "$BODY" -- upstream.ref lx.ref
-          git push origin HEAD:main
+          scripts/retry.sh git push origin HEAD:main
           { echo "promoted=true"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
 
   release:
@@ -950,8 +909,8 @@ jobs:
       issues: write
     steps:
       # This workflow's own commit: a backfilled release can be older than the script.
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: dist
@@ -1004,7 +963,7 @@ jobs:
               echo "::error::publishing $TAG failed 5 times"
               exit 1
             fi
-            echo "::warning::publishing $TAG failed (attempt $attempt), retrying in $((attempt * 30))s"
+            echo "publishing $TAG failed (attempt $attempt), retrying in $((attempt * 30))s"
             sleep $((attempt * 30))
           done
       - name: Publish the dashboard branch
@@ -1025,7 +984,7 @@ jobs:
           git add -A
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -q -m "Dashboard of $TAG"
-          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/dashboard-pages
+          "$GITHUB_WORKSPACE/scripts/retry.sh" git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/dashboard-pages
           echo "dashboard-pages: $(git rev-parse HEAD) ($TAG)"
       - name: Close the failure issue of this update
         if: needs.resolve.outputs.mode == 'candidate'
@@ -1070,8 +1029,8 @@ jobs:
       group: attach-${{ needs.resolve.outputs.release_tag }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: late-android-*
           path: dist
@@ -1095,8 +1054,8 @@ jobs:
       group: attach-${{ needs.resolve.outputs.release_tag }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: late-darwin-*
           path: dist
@@ -1107,14 +1066,14 @@ jobs:
           TAG: ${{ needs.resolve.outputs.release_tag }}
         run: scripts/attach-clients.sh attach "$TAG" dist/*
 
+  # No release: the core checks, the promotion or publishing failed.
   report:
     name: Report the failure
-    needs: [resolve, test, binaries, interop, promote]
+    needs: [resolve, test, binaries, interop, promote, release]
+    # "cancelled" with the run itself not cancelled: the job ran out of time.
     if: >-
-      always() && needs.resolve.outputs.mode != 'backfill' && needs.resolve.outputs.mode != 'test' && (
-        needs.test.result == 'failure' || needs.binaries.result == 'failure'
-        || needs.interop.result == 'failure' || needs.promote.result == 'failure'
-      )
+      !cancelled() && contains(fromJSON('["release", "candidate"]'), inputs.mode || 'release') && (
+        contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1123,14 +1082,47 @@ jobs:
     outputs:
       issue_url: ${{ steps.issue.outputs.url }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
       - name: Open or update the issue
         id: issue
         env:
           GH_TOKEN: ${{ github.token }}
-          MODE: ${{ needs.resolve.outputs.mode }}
+          # Once promoted it is a failure of main, which update.yml does not retry.
+          MODE: ${{ needs.promote.outputs.promoted == 'true' && 'release' || inputs.mode || 'release' }}
+          BASE_SHA: ${{ needs.promote.outputs.sha || needs.resolve.outputs.source_sha || github.sha }}
+          UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
+          LX_REF: ${{ needs.resolve.outputs.lx_ref }}
+          SUBJECT: ${{ needs.resolve.outputs.subject || inputs.subject }}
+          BODY: ${{ needs.resolve.outputs.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/report-issue.sh
+
+  # A release without all its files: a client failed, or attaching it.
+  report-clients:
+    name: Report missing files
+    needs: [resolve, android, windows-client-source, windows-client, macos-source, macos, dashboard, release, attach-android, attach-macos]
+    if: >-
+      !cancelled() && needs.resolve.outputs.publish == 'true'
+      && (needs.resolve.outputs.mode == 'backfill' || needs.release.result == 'success')
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    outputs:
+      issue_url: ${{ steps.issue.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open or update the issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: incomplete
+          NEEDS: ${{ toJSON(needs) }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
           BASE_SHA: ${{ needs.resolve.outputs.source_sha }}
           UPSTREAM_REF: ${{ needs.resolve.outputs.upstream_ref }}
           LX_REF: ${{ needs.resolve.outputs.lx_ref }}
@@ -1142,11 +1134,12 @@ jobs:
   # The release, or why there is none: does not wait for the late packages.
   notify:
     name: Notify
-    needs: [resolve, test, binaries, interop, windows-client, dashboard, promote, release, report]
-    if: always() && needs.resolve.outputs.mode != 'backfill' && needs.resolve.outputs.mode != 'test'
+    needs: [resolve, test, binaries, interop, windows-client-source, windows-client, dashboard, promote, release, report]
+    # Not for a run that a newer push replaced.
+    if: ${{ !cancelled() && contains(fromJSON('["release", "candidate"]'), inputs.mode || 'release') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Telegram
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -1157,21 +1150,19 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: scripts/notify-telegram.sh
 
-  # A test run as a whole; after a release, the packages attached to it or
-  # that failed; a backfill only when it attached something.
+  # A test run as a whole; after a release or in a backfill, the packages
+  # attached to it and those that failed (nothing to say, nothing sent).
   notify-late:
     name: Notify (late packages)
-    needs: [resolve, test, binaries, interop, android, windows-client, macos, dashboard, promote, release, attach-android, attach-macos]
+    needs: [resolve, test, binaries, interop, android, windows-client-source, windows-client, macos-source, macos, dashboard, promote, release, attach-android, attach-macos, report-clients]
     if: >-
-      always() && (
-        needs.resolve.outputs.mode == 'test'
-        || (needs.resolve.outputs.mode == 'backfill'
-          && (needs.release.result == 'success' || needs.attach-android.result == 'success' || needs.attach-macos.result == 'success'))
-        || (needs.resolve.outputs.mode != 'backfill' && needs.release.result == 'success')
+      !cancelled() && (
+        contains(fromJSON('["test", "backfill"]'), inputs.mode)
+        || needs.release.result == 'success'
       )
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Telegram
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -1182,3 +1173,15 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NEEDS: ${{ toJSON(needs) }}
         run: scripts/notify-telegram.sh
+
+  verdict:
+    name: Result
+    needs: [resolve, test, binaries, interop, android, windows-client-source, windows-client, macos-source, macos, dashboard, promote, release, attach-android, attach-macos, report, report-clients, notify, notify-late]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Green only when there is nothing to do
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-verdict.sh

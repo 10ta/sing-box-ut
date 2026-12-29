@@ -17,13 +17,13 @@ client_notes() { # FILE_NAMES
   if grep -q '_android_arm64.*\.apk$' <<< "$names"; then
     echo "Android APK: included."
   else
-    echo "Android APK: not here yet. It takes longer to build than the rest and is attached a few minutes after the release; if its build fails, the update workflow tries again."
+    echo "Android APK: not here yet. It takes longer to build than the rest and is attached a few minutes after the release."
   fi
   echo
   if grep -q '^SFW_.*\.exe$' <<< "$names"; then
     echo "Windows client (SFW, \`SFW_*.exe\`): upstream's native client (sing-box-for-windows), its core is this build. Signed with a self-signed certificate unless the repository has one configured: Windows SmartScreen warns on first run."
   else
-    echo "Windows client (SFW): not built in this run (usually the Windows client has not caught up with this sing-box version yet). The daily update retries and attaches it here."
+    echo "Windows client (SFW): its build failed; it is attached here once that is fixed."
   fi
   echo
   for arch in amd64 arm64; do
@@ -34,7 +34,7 @@ client_notes() { # FILE_NAMES
   fi
   if [ "$macos" != " amd64 arm64" ]; then
     [ -z "$macos" ] || echo
-    echo "macOS packages not included yet are built separately and attached here; when GitHub has no macOS runner free, the daily update tries again."
+    echo "macOS packages not included yet are built separately and attached here; when GitHub has no macOS runner free, that is tried again every few hours."
   fi
 }
 
@@ -58,7 +58,7 @@ retry() { # COMMAND...: GitHub's API fails now and then
   for attempt in 1 2 3 4 5; do
     "$@" && return 0
     [ "$attempt" != 5 ] || break
-    echo "::warning::attempt $attempt failed, retrying in $((attempt * 15))s: ${*:1:3}" >&2
+    echo "attempt $attempt failed, retrying in $((attempt * 15))s: ${*:1:3}" >&2
     sleep $((attempt * 15))
   done
   echo "::error::failed 5 times: ${*:1:3}" >&2

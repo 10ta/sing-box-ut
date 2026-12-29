@@ -1,11 +1,17 @@
 # Daily update: tries a newer sing-box tag, then a newer sing-box-lx commit, on
 # top of main, and promotes what passes. See scripts/auto-update.sh for the
-# decision and build.yml for the candidate build.
+# decision and build.yml for the candidate build. Every few hours it only builds
+# macOS packages the newest release still lacks: GitHub may have had no runner.
+#
+# Green: up to date, or the next step went through. Red: something has to be
+# fixed. An update that failed keeps the daily run red until it is (blocked).
 name: update
+run-name: ${{ github.event.schedule == '47 */3 * * *' && 'macOS packages' || 'update' }}
 
 on:
   schedule:
     - cron: "17 4 * * *"
+    - cron: "47 */3 * * *" # macOS packages only; also named in run-name and Decide
   workflow_dispatch:
   # A fix pushed to main is built with the current pins only (build.yml,
   # release mode): it cannot close a failed update's issue. Once that build
@@ -21,7 +27,7 @@ on:
 permissions:
   contents: write
   issues: write
-  actions: read
+  actions: write # starts macos.yml
 
 concurrency:
   group: update
@@ -36,7 +42,7 @@ jobs:
   plan:
     name: Plan
     # Not after a cancelled build: a newer push replaced it and comes here itself.
-    if: github.event_name != 'workflow_run' || contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     outputs:
       action: ${{ steps.plan.outputs.action }}
@@ -47,8 +53,9 @@ jobs:
       body: ${{ steps.plan.outputs.body }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
       backfill: ${{ steps.plan.outputs.backfill }}
+      blocked: ${{ steps.plan.outputs.blocked }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: main
       - name: Gate
@@ -78,7 +85,9 @@ jobs:
         # The event is part of the test: when Gate is skipped its output is
         # null, which GitHub compares as the number 0.
         env:
-          BACKFILL_ONLY: ${{ github.event_name == 'workflow_run' && steps.gate.outputs.open == '0' && '1' || '' }}
+          BACKFILL_ONLY: >-
+            ${{ github.event.schedule == '47 */3 * * *' && 'macos'
+            || github.event_name == 'workflow_run' && steps.gate.outputs.open == '0' && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/auto-update.sh
 
@@ -107,10 +116,24 @@ jobs:
       backfill: ${{ needs.plan.outputs.backfill }}
     secrets: inherit
 
+  blocked:
+    name: Failed updates
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.blocked != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for a fix
+        env:
+          BLOCKED: ${{ needs.plan.outputs.blocked }}
+          ISSUES: ${{ github.server_url }}/${{ github.repository }}/issues?q=is%3Aopen+label%3Aauto-update
+        run: |
+          echo "::error title=Has to be fixed::$BLOCKED failed on this main and is not tried again until main changes or its issue is closed: $ISSUES"
+          exit 1
+
   plan-failed:
     name: Report a failed plan
     needs: plan
-    if: failure()
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.plan.result) }}
     runs-on: ubuntu-latest
     steps:
       - name: Telegram
@@ -125,6 +148,6 @@ jobs:
 
           检查上游和 lx 这一步出错了，今天没有尝试任何更新。
           🔗 <a href=\"$RUN_URL\">运行日志</a>"
-          curl -fsS -o /dev/null "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+          curl -fsS --retry 5 --retry-all-errors -o /dev/null "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TG_CHAT_ID}" --data-urlencode "parse_mode=HTML" \
             --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=${text}"

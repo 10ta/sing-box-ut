@@ -11,14 +11,18 @@
 #      package
 #        -> backfill: try to build what is missing and attach it
 #
-# A candidate that already failed on this exact main commit is skipped (its
-# open "auto-update" issue records the commit), so step 1 failing does not
-# block step 2. Fixing main, or closing the issue, makes it try again.
+# A candidate that already failed on this exact main commit is not built again
+# (its open "auto-update" issue records the commit), so step 1 failing does not
+# block step 2. It goes into the output "blocked", which keeps the daily run
+# red until it is fixed. Fixing main, or closing the issue, makes it try again.
+#
+# Step 3 also closes the issue "发布缺文件" (report-issue.sh) once the newest
+# release has the files it names.
 #
 # Runs in a checkout of main. Environment: GH_TOKEN, GITHUB_REPOSITORY,
 # GITHUB_OUTPUT, LX_BRANCH; optional UPSTREAM_REPO, LX_REPO, BACKFILL_ONLY=1
-# (only step 3).
-# Writes action=none|candidate|backfill and the inputs for build.yml to GITHUB_OUTPUT.
+# (only step 3) or BACKFILL_ONLY=macos (only its macOS packages).
+# Writes action=none|candidate|backfill, the inputs for build.yml and blocked to GITHUB_OUTPUT.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -41,23 +45,29 @@ failed_here() { # SUBJECT -> success if this change already failed on the curren
   [ -n "$base" ] && [ "$base" = "$main_sha" ]
 }
 
+blocked=
+block() { # SUBJECT
+  echo "auto-update: already failed on this main, waits for a fix: $1"
+  blocked+="${blocked:+; }$1"
+}
+finish() { output "blocked=$blocked" "$@"; exit 0; }
+
 candidate() { # UPSTREAM_REF LX_REF SUBJECT BODY
   echo "auto-update: candidate: $3"
-  output "action=candidate" "upstream_ref=$1" "lx_ref=$2" "base_sha=$main_sha" "subject=$3" \
+  finish "action=candidate" "upstream_ref=$1" "lx_ref=$2" "base_sha=$main_sha" "subject=$3" \
     "body<<UT_BODY_EOF" "$4" "UT_BODY_EOF"
-  exit 0
 }
 
-if [ "${BACKFILL_ONLY:-}" != 1 ]; then # steps 1 and 2
+if [ -z "${BACKFILL_ONLY:-}" ]; then # steps 1 and 2
 
 # 1. sing-box
-newest_upstream=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$UPSTREAM_REPO" 'v*' |
+newest_upstream=$(scripts/retry.sh git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$UPSTREAM_REPO" 'v*' |
   sed -n '1s#.*refs/tags/##p')
 [ -n "$newest_upstream" ] || { echo "auto-update: cannot list sing-box tags" >&2; exit 1; }
 if [ "$newest_upstream" != "$upstream_ref" ]; then
   subject="auto: upstream $upstream_ref → $newest_upstream"
   if failed_here "$subject"; then
-    echo "auto-update: skip, already failed on this main: $subject"
+    block "$subject"
   else
     candidate "$newest_upstream" "$lx_ref" "$subject" "sing-box: $upstream_ref → $newest_upstream
 sing-box-lx: unchanged ($lx_ref)"
@@ -67,7 +77,7 @@ else
 fi
 
 # 2. sing-box-lx
-newest_lx=$(git ls-remote "$LX_REPO" "refs/heads/$LX_BRANCH" | cut -f1)
+newest_lx=$(scripts/retry.sh git ls-remote "$LX_REPO" "refs/heads/$LX_BRANCH" | cut -f1)
 [ -n "$newest_lx" ] || { echo "auto-update: sing-box-lx has no branch $LX_BRANCH" >&2; exit 1; }
 if [ "$newest_lx" != "$lx_ref" ]; then
   diff=$(scripts/lx-diff.sh "$lx_ref" "$newest_lx")
@@ -75,18 +85,20 @@ if [ "$newest_lx" != "$lx_ref" ]; then
     echo "$newest_lx" > lx.ref
     git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
       commit -q -m "auto: lx ${lx_ref:0:12} → ${newest_lx:0:12} (copied files unchanged)" -- lx.ref
-    if git push -q origin HEAD:main; then
+    if scripts/retry.sh git push -q origin HEAD:main; then
       echo "auto-update: lx.ref → $newest_lx, copied files unchanged, no build"
       main_sha=$(git rev-parse HEAD)
       lx_ref=$newest_lx
     else
-      echo "::warning::could not push the lx.ref update (main moved?); tomorrow's run retries"
+      now=$(scripts/retry.sh git ls-remote origin refs/heads/main | cut -f1)
+      [ "$now" != "$main_sha" ] || { echo "::error::cannot push the lx.ref update to main"; exit 1; }
+      echo "auto-update: main moved meanwhile, the next run takes lx.ref along"
       git reset -q --hard "$main_sha"
     fi
   else
     subject="auto: lx ${lx_ref:0:12} → ${newest_lx:0:12}"
     if failed_here "$subject"; then
-      echo "auto-update: skip, already failed on this main: $subject"
+      block "$subject"
     else
       candidate "$upstream_ref" "$newest_lx" "$subject" "sing-box-lx $LX_BRANCH: $lx_ref → $newest_lx
 $(printf '%s\n' "$diff" | sed 1d)"
@@ -99,28 +111,45 @@ fi
 fi # BACKFILL_ONLY
 
 # 3. APK, Windows client and macOS packages of the newest release
-latest=$(gh release list --repo "$repo" --limit 1 --json tagName --jq '.[0].tagName // empty')
+# A build of main that still runs attaches its own; this workflow follows it.
+running=$(gh run list --repo "$repo" --workflow build.yml --branch main --limit 20 --json status \
+  --jq '[.[] | select(.status != "completed")] | length')
+if [ "$running" != 0 ]; then
+  echo "auto-update: a build of main is running, completing the release after it"
+  finish "action=none"
+fi
+latest=$(gh release list --repo "$repo" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
 if [ -n "$latest" ]; then
   assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
   missing=
   grep -q '\.apk$' <<< "$assets" || missing+=" apk"
-  # Only releases with the native Windows client's script (sing-box 1.15.0-beta.2
-  # and later): build.yml no longer has the old Electron client's jobs.
-  # (Asked of GitHub: this checkout is shallow and has no tags.)
-  if ! grep -q '^SFW_.*\.exe$' <<< "$assets" &&
-    gh api --silent "repos/$repo/contents/scripts/windows-client.sh?ref=$latest" 2>/dev/null; then
-    missing+=" sfw"
-  fi
+  for arch in amd64 arm64; do
+    grep -qx "SFW_windows_$arch.exe" <<< "$assets" || { missing+=" sfw"; break; }
+  done
   for arch in amd64 arm64; do
     grep -qx "sing-box_darwin_$arch.tar.gz" <<< "$assets" || missing+=" macos-$arch"
   done
+  # Settled: the newest release has every file the issue names.
+  lacks=$missing
+  grep -qx 'sing-box-dashboard.zip' <<< "$assets" || lacks+=" dashboard"
+  gh issue list --repo "$repo" --label auto-update --state open --limit 100 --json number,title,body \
+    --jq '.[] | select(.title == "发布缺文件") | "\(.number) \(.body | capture("<!-- ut-parts: (?<p>[a-z0-9 -]*) -->").p)"' |
+    while read -r number parts; do
+      for part in $parts; do
+        case " $lacks " in *" $part "*) continue 2 ;; esac
+      done
+      gh issue close "$number" --repo "$repo" --comment "$latest has all of: $parts."
+    done
+  if [ "${BACKFILL_ONLY:-}" = macos ]; then
+    missing=$(tr ' ' '\n' <<< "$missing" | { grep '^macos-' || true; } | tr '\n' ' ')
+    missing=${missing% }
+  fi
   missing=${missing# }
   if [ -n "$missing" ]; then
-    echo "auto-update: $latest lacks: $missing; trying to build it"
-    output "action=backfill" "release_tag=$latest" "backfill=$missing"
-    exit 0
+    echo "auto-update: $latest lacks: $missing; building it"
+    finish "action=backfill" "release_tag=$latest" "backfill=$missing"
   fi
 fi
 
 echo "auto-update: nothing to do"
-output "action=none"
+finish "action=none"
