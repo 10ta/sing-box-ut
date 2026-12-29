@@ -16,6 +16,7 @@ func TestProbeRTTWaitsForItsOwnRound(t *testing.T) {
 	b := newHachimiCC(nil)().(*bbrSender)
 	now := monotime.Time(int64(time.Hour))
 	b.mode = bbrModeProbeRtt
+	b.minRtt = 300 * time.Millisecond // PROBE_RTT needs one to have expired
 	b.lastSentPacket, b.currentRoundTripEnd = 50, 40
 	b.maybeEnterOrExitProbeRtt(now, false, false)
 	if b.exitProbeRttAt.IsZero() {
