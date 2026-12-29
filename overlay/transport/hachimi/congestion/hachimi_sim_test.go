@@ -638,6 +638,85 @@ func TestHachimiSimSlowdown(t *testing.T) {
 	}
 }
 
+// A steady download, 60 s: every 10 s BBR measures min_rtt anew, and with its
+// window of four packets nothing arrives for most of a second (field test: ten
+// times in two minutes). Half a BDP must keep the data coming and still empty
+// the queue, or the new min_rtt would include it.
+func TestHachimiSimMinRTTProbe(t *testing.T) {
+	const (
+		settled = 15 * time.Second
+		bin     = 500 * time.Millisecond
+	)
+	type outcome struct {
+		simResult
+		lowest float64       // bytes per second in the slowest bin
+		minRtt time.Duration // highest estimate outside of PROBE_RTT
+		probes int
+	}
+	run := func(path simPath, gain float64) outcome {
+		o := outcome{lowest: math.Inf(1)}
+		var b *bbrSender
+		var binStart, acked congestion.ByteCount
+		binEnd := settled
+		probing := false
+		path.onAck = func(now time.Duration) {
+			if now < settled {
+				acked = b.sampler.TotalBytesAcked()
+				binStart = acked
+				return
+			}
+			for now >= binEnd {
+				if binEnd > settled {
+					o.lowest = min(o.lowest, float64(acked-binStart)/bin.Seconds())
+				}
+				binStart = acked
+				binEnd += bin
+			}
+			acked = b.sampler.TotalBytesAcked()
+			if b.mode != bbrModeProbeRtt {
+				o.minRtt = max(o.minRtt, b.minRtt)
+			} else if !probing {
+				o.probes++
+			}
+			probing = b.mode == bbrModeProbeRtt
+		}
+		o.simResult = runSim(path, 60*time.Second, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+			b = NewSender(simPacketSize, Options{}).(*bbrSender)
+			b.h.p.probeRttGain = gain
+			return b
+		}})
+		return o
+	}
+	for _, c := range []struct {
+		name string
+		path simPath
+	}{
+		{"loss", simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.15}},
+		{"queue", simPath{rate: mbps(40), buffer: mbps(40) * 1, oneWay: 120 * time.Millisecond, ackEvery: 20 * time.Millisecond}},
+	} {
+		show := func(name string, o outcome) {
+			logSim(t, c.name+" "+name, o.simResult, c.path.rate)
+			t.Logf("%s %s: slowest half second %.1f Mbit/s, %d probes, min_rtt at most %v", c.name, name, o.lowest*8/1e6, o.probes, o.minRtt.Round(time.Millisecond))
+		}
+		before := run(c.path, 0)
+		show("4 packets", before)
+		after := run(c.path, defaultProbeRttGain)
+		show("half BDP", after)
+		if after.probes < 3 {
+			t.Errorf("%s: %d probes in 45 s, want at least 3", c.name, after.probes)
+		}
+		if after.lowest < 0.25*c.path.rate {
+			t.Errorf("%s: %.1f Mbit/s in the slowest half second, want at least a quarter of the path", c.name, after.lowest*8/1e6)
+		}
+		if after.goodput < before.goodput {
+			t.Errorf("%s: goodput %.1f Mbit/s, less than %.1f with BBR's window", c.name, after.goodput*8/1e6, before.goodput*8/1e6)
+		}
+		if limit := 2*c.path.oneWay + c.path.ackEvery + 5*time.Millisecond; after.minRtt > limit {
+			t.Errorf("%s: min_rtt %v, want at most %v: the queue was not empty", c.name, after.minRtt, limit)
+		}
+	}
+}
+
 // Two connections share one max_rate of 10 Mbit/s on a 100 Mbit/s path.
 func TestHachimiSimMaxRate(t *testing.T) {
 	path := simPath{rate: mbps(100), buffer: mbps(100) * 0.1, oneWay: 20 * time.Millisecond}
