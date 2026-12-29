@@ -1,12 +1,15 @@
 """How long the first connection takes on a path that loses packets.
 
-usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--mimic mimic]
+usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--clean] [--mimic mimic]
 
 Clients that have just started ask for one TCP echo through Hachimi with Meow
 and FEC, with "mambo", over plain UDP and with one of them for each direction;
 the time until the answer counts. The
 router adds a round trip of 140 ms and loses 3% of what goes up and 25% of what
-comes down. --old measures another build, client and server, in the same run.
+comes down; with --clean it loses nothing, and what a new connection costs the
+server is measured as well. "one port" shakes hands from a single
+source port, the others from several at once. --old measures another build,
+client and server, in the same run.
 """
 import argparse
 import json
@@ -24,9 +27,14 @@ from e2e import TARGET, Target, percentile, receive  # noqa: E402
 from lab import C, PORT, R, S, SERVER, Failure, Lab, check, enter, run  # noqa: E402
 
 DELAY, UP, DOWN = 70, 3, 25
-WORKERS, ROUNDS = 6, 12
+WORKERS, ROUNDS = 6, 30
 # What a pair of connections may take longer than two on their own, on average.
 SLOWER = 0.2
+# What the other ports may cost the server for each new connection, its CPU in
+# ms and the traffic both ways in kB.
+COST_CPU, COST_KB = 10, 60
+# As long as a small page: a shorter answer than 128 bytes has no repairs.
+QUESTION = os.urandom(1000)
 
 
 def configs(directory):
@@ -49,14 +57,15 @@ def configs(directory):
             'outbounds': [{'type': 'direct', 'tag': 'direct'}],
         }
 
-    def client(port, mambo, socks, download=None):
+    def client(port, mambo, socks, download=None, ports=None):
         return {
             'log': {'level': 'debug', 'timestamp': True},
             'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': socks}],
             'outbounds': [{
-                'type': 'hachimi', 'tag': 'out', 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
+                'type': 'hachimi', 'tag': 'out', 'hachimi_trace': True, 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
                 **({'download': download} if download else {}),
                 'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
+                **({'handshake_ports': ports} if ports else {}),
                 'path_selection': {'enabled': True, 'candidates': 3},
                 'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert, 'handshake_timeout': '5s'},
             }],
@@ -77,8 +86,8 @@ def first(socks, deadline=30):
                 receive(s, 2)
                 s.sendall(b'\5\1\0\1' + socket.inet_aton('127.0.0.1') + struct.pack('!H', TARGET))
                 receive(s, 10)
-                s.sendall(b'E\nhello')
-                if receive(s, 5) == b'hello':
+                s.sendall(b'E\n' + QUESTION)
+                if receive(s, len(QUESTION)) == QUESTION:
                     return time.monotonic() - start
             except (OSError, Failure):
                 time.sleep(0.05)
@@ -90,6 +99,34 @@ def mean(values):
     return sum(min(v, 3) for v in values) / max(len(values), 1)
 
 
+def spent(process):
+    """What the server has used: CPU in ms, bytes to and from it."""
+    tasks = f'/proc/{process.process.pid}/task'
+    cpu = 0
+    for task in os.listdir(tasks):
+        with open(f'{tasks}/{task}/schedstat') as f:
+            cpu += int(f.read().split()[0])
+    link = json.loads(run('ip', '-s', '-j', 'link', 'show', 'dev', 'mbrs', ns=R))[0]['stats64']
+    return cpu / 1e6, link['tx']['bytes'], link['rx']['bytes']
+
+
+def cost(server, variants, work):
+    """One variant at a time, so that all the server does is for it."""
+    print('for each new connection, with its one request:')
+    used = {}
+    for variant in variants:
+        time.sleep(1)
+        before = spent(server)
+        count = work(variant)
+        time.sleep(1)  # the last ports complete and close
+        used[variant[0]] = cpu, up, down = [(b - a) / count for a, b in zip(before, spent(server))]
+        print(f'  {variant[0]:14} server CPU {cpu:.2f} ms, up {up / 1000:.1f} kB, down {down / 1000:.1f} kB ({count} times)')
+    for several, one in (('new mambo', 'mambo one port'), ('new udp', 'udp one port')):
+        cpu, up, down = (a - b for a, b in zip(used[several], used[one]))
+        print(f'  {several}: the other ports cost {cpu:.2f} ms, {(up + down) / 1000:.1f} kB')
+        check(cpu < COST_CPU and up + down < COST_KB * 1000, f'{several}: the other ports cost too much')
+
+
 def scenario(lab, options):
     builds = {'new': options.sing_box, **({'old': options.old} if options.old else {})}
     variants, port = [], PORT
@@ -99,46 +136,65 @@ def scenario(lab, options):
         path = os.path.join(lab.dir, f'server-{name}.json')
         with open(path, 'w') as f:
             json.dump(server((port, port + 1)), f)
-        lab.start(f'server-{name}', [binary, '--disable-color', 'run', '-c', path], S, 'sing-box started')
+        process = lab.start(f'server-{name}', [binary, '--disable-color', 'run', '-c', path], S, 'sing-box started')
         variants += [(f'{name} mambo', binary, port, True), (f'{name} udp', binary, port + 1, False)]
         if name == 'new':
+            new = process
             variants += [('mambo+udp', binary, port, True, {'server_port': port + 1}),
-                         ('udp+mambo', binary, port + 1, False, {'server_port': port, 'mambo': True})]
+                         ('udp+mambo', binary, port + 1, False, {'server_port': port, 'mambo': True}),
+                         ('mambo one port', binary, port, True, None, 1),
+                         ('udp one port', binary, port + 1, False, None, 1)]
         port += 2
     Target()
-    for device, loss in (('mbrs', UP), ('mbrc', DOWN)):
+    up, down = (0, 0) if options.clean else (UP, DOWN)
+    for device, loss in (('mbrs', up), ('mbrc', down)):
         run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', 'loss', f'{loss}%', ns=R)
 
-    times, opened, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
+    times, opened, stages, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
 
-    def work(n, variant, binary, port, mambo, download=None):
+    def work(n, times, rounds, variant, binary, port, mambo, download=None, ports=None):
         socks = 1100 + n
         path = os.path.join(lab.dir, f'client-{n}.json')
         with open(path, 'w') as f:
-            json.dump(client(port, mambo, socks, download), f)
-        for i in range(ROUNDS):
+            json.dump(client(port, mambo, socks, download, ports), f)
+        for i in range(rounds):
             try:
                 process = lab.start(f'client-{n}', [binary, '--disable-color', 'run', '-c', path], C, 'sing-box started')
                 times[variant].append(first(socks))
-                opened[variant] += re.findall(r'established in ([\d.]+m?s)', process.log())[:1]
+                log = process.log()
+                opened[variant] += re.findall(r'established in ([\d.]+m?s)', log)[:1]
+                if found := re.findall(r'event: open .*? quic=([\d.]+)s auth=([\d.]+)s(?: port=(\d))?', log):
+                    quic, auth = max(float(f[0]) for f in found), max(float(f[1]) for f in found)
+                    stages[variant].append((quic, auth, times[variant][-1] - quic - auth, found[0][2]))
                 process.stop()
             except Exception as error:
                 errors.append(f'{variant}: {error!r}')
 
-    threads = [threading.Thread(target=work, args=(k * WORKERS + w, *variant)) for k, variant in enumerate(variants) for w in range(WORKERS)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    def side_by_side(variants, times, rounds):
+        threads = [threading.Thread(target=work, args=(k * WORKERS + w, times, rounds, *variant))
+                   for k, variant in enumerate(variants) for w in range(WORKERS)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
-    print(f'round trip {2 * DELAY} ms, loss {UP}% up, {DOWN}% down; seconds until the first answer')
+    side_by_side(variants, times, ROUNDS)
+
+    print(f'round trip {2 * DELAY} ms, loss {up}% up, {down}% down; seconds until the first answer')
     for variant, values in times.items():
         line = ' '.join(f'p{p} {percentile(values, p / 100):.2f}' for p in (25, 50, 75, 90, 95))
         slow = sum(v > 2 for v in values)
-        print(f'  {variant:10} {len(values)} times: {line} max {max(values, default=0):.2f}; {slow} above 2 s')
+        print(f'  {variant:14} {len(values)} times: {line} max {max(values, default=0):.2f}; {slow} above 2 s')
         if opened[variant]:
             outer = [float(v[:-2]) / 1000 if v.endswith('ms') else float(v[:-1]) for v in opened[variant]]
-            print(f'  {"":10} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
+            print(f'  {"":14} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
+        for i, stage in enumerate(('QUIC handshake', 'authentication', 'the rest')):
+            part = [s[i] for s in stages[variant]]
+            print(f'  {"":14} {stage}: p50 {percentile(part, .5):.2f} p90 {percentile(part, .9):.2f} p95 {percentile(part, .95):.2f}, '
+                  f'mean {sum(part) / max(len(part), 1):.3f}')
+        ports = [s[3] for s in stages[variant] if s[3]]
+        if ports:
+            print(f'  {"":14} port used: ' + ', '.join(f'{p}: {ports.count(p)}' for p in sorted(set(ports))))
     check(not errors, errors)
     for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
         p90 = percentile(times[variant], .9)
@@ -149,14 +205,23 @@ def scenario(lab, options):
     apart = mean([max(a, b) for a in times['new mambo'] for b in times['new udp']])
     for variant in ('mambo+udp', 'udp+mambo'):
         both = mean(times[variant])
-        print(f'  {variant:10} mean {both:.2f}, two connections on their own {apart:.2f}')
+        print(f'  {variant:14} mean {both:.2f}, two connections on their own {apart:.2f}')
         check(both < apart + SLOWER, f'{variant}: {both:.2f} s on average, two connections on their own {apart:.2f} s')
+
+    def alone(variant):
+        done = {variant[0]: []}
+        side_by_side([variant], done, 5)
+        check(not errors, errors)
+        return len(done[variant[0]])
+    if options.clean:
+        cost(new, [v for v in variants if v[0] in ('new mambo', 'mambo one port', 'new udp', 'udp one port')], alone)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--old', type=os.path.abspath)
+    parser.add_argument('--clean', action='store_true')
     parser.add_argument('--mimic', default='mimic')
     options = parser.parse_args()
     with Lab(options.mimic) as lab:
