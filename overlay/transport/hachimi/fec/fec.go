@@ -6,6 +6,7 @@
 package fec
 
 import (
+	"bytes"
 	"errors"
 	"math"
 )
@@ -191,6 +192,16 @@ func (d *Decoder) AddRepair(k int, coeffs, coded []byte) (map[int][]byte, error)
 	}
 	d.checkDone()
 	if d.done {
+		return nil, nil
+	}
+	// A repair held already adds nothing, however often it comes: networks
+	// duplicate datagrams, and anyone who saw one can send it again.
+	for _, r := range d.repairs {
+		if bytes.Equal(r.coeffs, coeffs) {
+			return nil, nil
+		}
+	}
+	if len(d.repairs) >= MaxRepairs {
 		return nil, nil
 	}
 	d.repairs = append(d.repairs, repair{coeffs, coded})

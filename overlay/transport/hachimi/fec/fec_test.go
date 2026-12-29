@@ -111,6 +111,52 @@ func TestMismatch(t *testing.T) {
 	}
 }
 
+// A repair that comes again and again takes no more room or work, and the
+// generation is still rebuilt once enough others have come.
+func TestRepeatedRepair(t *testing.T) {
+	src := sources(rand.New(rand.NewPCG(3, 4)), 4)
+	d := NewDecoder()
+	for range 1000 {
+		c := Coefficients(7, 0, len(src))
+		if _, err := d.AddRepair(len(src), c, Encode(src, c)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(d.repairs); n != 1 {
+		t.Fatalf("holds %d copies of one repair", n)
+	}
+	got := map[int][]byte{}
+	for seed := uint16(1); seed < 16 && !d.Done(); seed++ {
+		c := Coefficients(7, seed, len(src))
+		rebuilt, err := d.AddRepair(len(src), c, Encode(src, c))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, b := range rebuilt {
+			got[i] = b
+		}
+	}
+	for i := range src {
+		if !bytes.Equal(got[i], src[i]) {
+			t.Fatalf("source %d wrong", i)
+		}
+	}
+}
+
+// Repairs of a generation that can not be solved are bounded, whatever a peer
+// sends.
+func TestRepairsBounded(t *testing.T) {
+	d := NewDecoder()
+	for seed := range uint16(1000) {
+		if _, err := d.AddRepair(MaxSources, Coefficients(1, seed, MaxSources), make([]byte, 10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(d.repairs); n > MaxRepairs {
+		t.Fatalf("holds %d repairs, at most %d wanted", n, MaxRepairs)
+	}
+}
+
 // RepairsFor sizes a generation's repairs.
 func TestRepairsFor(t *testing.T) {
 	if RepairsFor(64, 0, 0.97) != 0 {
