@@ -27,7 +27,7 @@ import (
 // everything that logs through one accepts that.
 func TestTraceOff(t *testing.T) {
 	t.Setenv("HACHIMI_TRACE", "1")
-	watch := newConnWatch(log.NewNOPFactory().Logger(), nil, nil, false, "", nil)
+	watch := newConnWatch(log.NewNOPFactory().Logger(), nil, nil, false, "", nil, nil)
 	if watch != nil {
 		t.Fatal("connection watched without hachimi_trace")
 	}
@@ -244,6 +244,38 @@ func TestEventsSplit(t *testing.T) {
 	}
 	if len(serverLogs.matching(`event: close .* by=peer`)) == 0 {
 		t.Error("the server does not say that the client closed")
+	}
+}
+
+// A connection may end before its second sample: its lines have the FEC bytes
+// from the start on, on both ends.
+func TestTraceFromStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serverLogs, clientLogs := newTestLogger(t), newTestLogger(t)
+	server := startLoggedService(t, ctx, fecMode, sizeHandler{}, nil, "127.0.0.1:0", 100, false, serverLogs, true)
+	client := startClient(t, tracedOptions(t, ctx, fecMode, server, clientLogs))
+	const size = 100 << 10
+	if _, err := fecDownload(ctx, client, size); err != nil {
+		t.Fatal(err)
+	}
+	client.CloseWithError(io.EOF)
+	for _, end := range []struct {
+		logs  *testLogger
+		field string
+	}{{clientLogs, "rx_kib"}, {serverLogs, "tx_kib"}} {
+		end.logs.await(t, `event: close `, 1) // after the last trace line
+		kib := 0
+		for _, line := range end.logs.matching(`trace: c=.* ` + end.field + `=(\d+)/(\d+)/(\d+)`) {
+			for _, text := range line[1:] {
+				n, _ := strconv.Atoi(text)
+				kib += n
+			}
+		}
+		// Where the clock splits the download, a small part gives no line.
+		if kib < (size-traceMinBytes)>>10 {
+			t.Errorf("%s adds up to %d KiB, the download alone is %d", end.field, kib, size>>10)
+		}
 	}
 }
 

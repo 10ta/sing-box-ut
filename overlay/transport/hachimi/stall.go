@@ -75,13 +75,15 @@ type senderBox struct {
 }
 
 // newConnWatch returns nil without hachimi_trace or a logger; every method
-// that callers use unchecked accepts nil.
-func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool, label string, stats func() *FECStats) *connWatch {
+// that callers use unchecked accepts nil. The FEC counters come from path, the
+// client's socket (see tracePath), or from stats, the server's.
+func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool, label string, path any, stats func() *FECStats) *connWatch {
 	if !trace || log == nil {
 		return nil
 	}
 	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr), label: label, stats: stats}
 	w.setSender(sender)
+	w.tracePath(path) // before the first sample, which the next is compared with
 	w.sample(time.Now())
 	go w.run()
 	return w

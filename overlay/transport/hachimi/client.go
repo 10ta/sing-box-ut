@@ -399,9 +399,8 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 		closeIdle:   &c.closeIdle,
 	}
 	if attempt != nil {
-		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, nil)
+		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, rawConn, nil)
 	}
-	conn.watch.tracePath(rawConn)
 	if c.pathSelection.Enabled {
 		conn.activity = new(pathActivity)
 		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})

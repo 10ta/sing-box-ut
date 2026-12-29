@@ -157,7 +157,7 @@ func (s *serverSession[U]) openWatch(split string, sender quicCongestion.Congest
 	}
 	label := traceLabel(split)
 	s.logger.Info("event: open ", label, " peer=", s.quicConn.RemoteAddr(), " auth=", seconds(time.Since(s.accepted)))
-	s.watch = newConnWatch(s.logger, s.quicConn, sender, true, label, func() *FECStats {
+	s.watch = newConnWatch(s.logger, s.quicConn, sender, true, label, nil, func() *FECStats {
 		if s.fecConn == nil {
 			return nil
 		}
