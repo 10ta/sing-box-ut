@@ -37,6 +37,8 @@ type simPath struct {
 	burstBytes congestion.ByteCount
 
 	onAck func(now time.Duration)
+
+	seed int64 // added to the seeds of the random sources
 }
 
 // The delay holds for a few rounds, like a radio or a busy router.
@@ -402,13 +404,13 @@ func (s *simulator) tick() {
 func runSim(path simPath, duration time.Duration, makeCC []func() congestion.CongestionControlEx) simResult {
 	s := &simulator{
 		path:     path,
-		random:   rand.New(rand.NewSource(1)),
+		random:   rand.New(rand.NewSource(1 + path.seed)),
 		warmup:   duration / 4,
 		lateFrom: duration * 2 / 3,
 		tokens:   path.policerSize,
 
-		jitterRandom: rand.New(rand.NewSource(2)),
-		lateRandom:   rand.New(rand.NewSource(3)),
+		jitterRandom: rand.New(rand.NewSource(2 + path.seed)),
+		lateRandom:   rand.New(rand.NewSource(3 + path.seed)),
 	}
 	for _, newCC := range makeCC {
 		f := &simFlow{cc: newCC(), outstanding: make(map[congestion.PacketNumber]simSent)}
@@ -635,6 +637,120 @@ func TestHachimiSimSlowdown(t *testing.T) {
 	}
 	if r.goodput < 0.8*path.policerRate {
 		t.Errorf("goodput %.1f%% of the policer rate, want at least 80%%", r.goodput/path.policerRate*100)
+	}
+}
+
+// A steady download, 60 s: every 10 s BBR measures min_rtt anew, and with its
+// window of four packets nothing arrives for most of a second (field test: ten
+// times in two minutes). Half a BDP must keep the data coming and still empty
+// the queue, or the new min_rtt would include it and the brake would act late.
+func TestHachimiSimMinRTTProbe(t *testing.T) {
+	const (
+		settled = 15 * time.Second
+		bin     = 500 * time.Millisecond
+		watch   = 1500 * time.Millisecond // a probe and the refill after it
+	)
+	type outcome struct {
+		goodput  float64
+		queueP90 time.Duration
+		share    float64       // of the estimate, in the slowest bin of any probe
+		minRtt   time.Duration // highest outside of PROBE_RTT
+		probes   int           // fewest in one run
+		estimate float64       // lowest at the start of a probe, bytes per second
+	}
+	run := func(path simPath, gain float64) outcome {
+		o := outcome{share: math.Inf(1), estimate: math.Inf(1)}
+		var b *bbrSender
+		var binStart, acked congestion.ByteCount
+		var probeAt time.Duration
+		var estimate float64
+		binEnd := settled
+		path.onAck = func(now time.Duration) {
+			for now >= binEnd {
+				if probeAt > 0 && binEnd > probeAt && binEnd-bin < probeAt+watch {
+					o.share = min(o.share, float64(acked-binStart)/bin.Seconds()/estimate)
+				}
+				binStart = acked
+				binEnd += bin
+			}
+			acked = b.sampler.TotalBytesAcked()
+			if now < settled {
+				return
+			}
+			if b.mode != bbrModeProbeRtt {
+				o.minRtt = max(o.minRtt, b.minRtt)
+			} else if probeAt == 0 || now-probeAt > 5*time.Second {
+				probeAt = now
+				estimate = float64(b.bandwidthEstimate()) / float64(BytesPerSecond)
+				o.estimate = min(o.estimate, estimate)
+				o.probes++
+			}
+		}
+		r := runSim(path, 60*time.Second, []func() congestion.CongestionControlEx{func() congestion.CongestionControlEx {
+			b = NewSender(simPacketSize, Options{}).(*bbrSender)
+			b.h.p.probeRttGain = gain
+			return b
+		}})
+		o.goodput, o.queueP90 = r.goodput, r.queueP90
+		return o
+	}
+	// Means of goodput and queue, the worst of the rest. One run at a time:
+	// the tests next to this one measure time.
+	runs := func(path simPath, gain float64, count int) outcome {
+		results := make([]outcome, count)
+		for i := range results {
+			path.seed = int64(i) * 10
+			results[i] = run(path, gain)
+		}
+		sum := results[0]
+		for _, o := range results[1:] {
+			sum.goodput += o.goodput
+			sum.queueP90 += o.queueP90
+			sum.share = min(sum.share, o.share)
+			sum.minRtt = max(sum.minRtt, o.minRtt)
+			sum.probes = min(sum.probes, o.probes)
+			sum.estimate = min(sum.estimate, o.estimate)
+		}
+		sum.goodput /= float64(count)
+		sum.queueP90 /= time.Duration(count)
+		return sum
+	}
+	for _, c := range []struct {
+		name     string
+		runs     int
+		probes   int           // at least; jitter finds a new minimum without them
+		queueP90 time.Duration // at most
+		path     simPath
+	}{
+		{"repaired", 2, 3, 75 * time.Millisecond, simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.01}},
+		{"loss", 2, 3, 75 * time.Millisecond, simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.15}},
+		{"queue", 1, 3, 75 * time.Millisecond, simPath{rate: mbps(40), buffer: mbps(40) * 1, oneWay: 120 * time.Millisecond, ackEvery: 20 * time.Millisecond}},
+		{"jitter", 4, 1, 110 * time.Millisecond, simPath{rate: mbps(40), buffer: mbps(40) * 0.2, oneWay: 47 * time.Millisecond, loss: 0.01, jitter: 45 * time.Millisecond}},
+	} {
+		show := func(name string, o outcome) {
+			t.Logf("%-8s %-9s goodput %4.1f Mbit/s, queue p90 %v, slowest half second of a probe %3.0f%% of the estimate (at least %.1f Mbit/s), min_rtt at most %v, %d probes",
+				c.name, name, o.goodput*8/1e6, o.queueP90.Round(time.Millisecond), o.share*100, o.estimate*8/1e6, o.minRtt.Round(time.Millisecond), o.probes)
+		}
+		before := runs(c.path, 0, c.runs)
+		show("4 packets", before)
+		after := runs(c.path, defaultProbeRttGain, c.runs)
+		show("half BDP", after)
+		if after.probes < c.probes {
+			t.Errorf("%s: %d probes in 45 s, want at least %d", c.name, after.probes, c.probes)
+		}
+		if after.share < 0.25 {
+			t.Errorf("%s: %.0f%% of the estimate in the slowest half second of a probe, want at least 25%%", c.name, after.share*100)
+		}
+		if after.goodput < 0.98*before.goodput {
+			t.Errorf("%s: goodput %.1f Mbit/s, less than %.1f with BBR's window", c.name, after.goodput*8/1e6, before.goodput*8/1e6)
+		}
+		// Not against BBR's window: the fuller link has the longer queue.
+		if after.queueP90 > c.queueP90 {
+			t.Errorf("%s: queue p90 %v, want at most %v", c.name, after.queueP90, c.queueP90)
+		}
+		if limit := 2*c.path.oneWay + c.path.ackEvery + c.path.jitter + 5*time.Millisecond; after.minRtt > limit {
+			t.Errorf("%s: min_rtt %v, want at most %v: the queue was not empty", c.name, after.minRtt, limit)
+		}
 	}
 }
 

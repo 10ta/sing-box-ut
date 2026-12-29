@@ -696,7 +696,7 @@ func (b *bbrSender) getTargetCongestionWindow(gain float64) congestion.ByteCount
 
 // The target congestion window during PROBE_RTT.
 func (b *bbrSender) probeRttCongestionWindow() congestion.ByteCount {
-	return b.minCongestionWindow
+	return Max(b.minCongestionWindow, b.probeRttWindowUT()) // hachimi: half a BDP
 }
 
 func (b *bbrSender) maybeUpdateMinRtt(now monotime.Time, sampleMinRtt time.Duration) bool {

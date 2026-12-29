@@ -31,6 +31,9 @@ package congestion
 //     reports only pauses, so it misses retransmissions after a short
 //     response; one such sample replaced the whole estimate once the filter's
 //     older ones had expired.
+//  7. PROBE_RTT: to measure min_rtt anew, every 10 s, BBR lets the pipe run
+//     empty, which stops a download for two round trips. Half a BDP in flight
+//     empties the queue as well and keeps the data coming (as BBRv2).
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -87,6 +90,7 @@ type params struct {
 	lossMaxRate      float64
 	kneeMinExtraLoss float64
 	kneeMaxBackoff   int
+	probeRttGain     float64 // PROBE_RTT window, BDP; 0 = BBR's four packets
 	brake            bool
 	lossCompensation bool
 	knee             bool
@@ -110,6 +114,7 @@ func (o Options) params() params {
 		lossMaxRate:      pick(t.LossMaxRate, defaultLossMaxRate),
 		kneeMinExtraLoss: pick(t.KneeMinExtraLoss, defaultKneeMinExtraLoss),
 		kneeMaxBackoff:   pick(t.KneeMaxBackoff, defaultKneeMaxBackoff),
+		probeRttGain:     defaultProbeRttGain,
 		brake:            !t.DisableBrake,
 		lossCompensation: !t.DisableLossCompensation,
 		knee:             !t.DisableKnee,
@@ -174,6 +179,7 @@ const (
 	defaultKneeMinExtraLoss = 0.05
 	defaultLossMaxRate      = 0.25
 	defaultAckHeightMaxBDP  = 0.25
+	defaultProbeRttGain     = 0.5
 	kneeMinProbe            = 20
 	kneeMinCruise           = 50
 	lossMinPackets          = 50
@@ -316,6 +322,19 @@ func (b *bbrSender) pipeUnfilledUT(now monotime.Time, bytesInFlight congestion.B
 		b.h.pipeFilled = false
 	}
 	return !b.h.pipeFilled
+}
+
+// probeRttWindowUT is what PROBE_RTT keeps in flight, 0 for BBR's minimum. It
+// never allows more than the sender had outside of PROBE_RTT.
+func (b *bbrSender) probeRttWindowUT() congestion.ByteCount {
+	if !b.h.enabled || b.h.p.probeRttGain == 0 {
+		return 0
+	}
+	window := min(b.getTargetCongestionWindow(b.h.p.probeRttGain), b.congestionWindow)
+	if b.InRecovery() {
+		window = min(window, b.recoveryWindow)
+	}
+	return window
 }
 
 // onPacketSentUT tags the packet with its pacing phase and charges the
