@@ -112,19 +112,21 @@ def spent(process):
 
 def cost(server, variants, work):
     """One variant at a time, so that all the server does is for it."""
-    print('for each new connection, with its one request:')
-    used = {}
+    lines, used, dear = ['for each new connection, with its one request:'], {}, False
     for variant in variants:
         time.sleep(1)
         before = spent(server)
         count = work(variant)
         time.sleep(1)  # the last ports complete and close
         used[variant[0]] = cpu, up, down = [(b - a) / count for a, b in zip(before, spent(server))]
-        print(f'  {variant[0]:14} server CPU {cpu:.2f} ms, up {up / 1000:.1f} kB, down {down / 1000:.1f} kB ({count} times)')
+        lines.append(f'  {variant[0]:14} server CPU {cpu:.2f} ms, up {up / 1000:.1f} kB, down {down / 1000:.1f} kB ({count} times)')
     for several, one in (('new mambo', 'mambo one port'), ('new udp', 'udp one port')):
         cpu, up, down = (a - b for a, b in zip(used[several], used[one]))
-        print(f'  {several}: the other ports cost {cpu:.2f} ms, {(up + down) / 1000:.1f} kB')
-        check(cpu < COST_CPU and up + down < COST_KB * 1000, f'{several}: the other ports cost too much')
+        lines.append(f'  {several}: the other ports cost {cpu:.2f} ms, {up / 1000:.1f} kB up, {down / 1000:.1f} kB down')
+        dear |= cpu > COST_CPU or up + down > COST_KB * 1000
+    print(*lines, sep='\n')
+    # Again in the message, as the logs of all processes come between the two.
+    check(not dear, '\n'.join(['the other ports cost too much', *lines]))
 
 
 def scenario(lab, options):
