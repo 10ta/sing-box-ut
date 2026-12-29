@@ -333,7 +333,9 @@ func TestPathSelectionFresh(t *testing.T) {
 		// The server has room for the next candidates only 5 s after the
 		// first ones fell silent.
 		{"first candidates slow too", []time.Duration{115 * ms, 118 * ms, 112 * ms, 120 * ms, 45 * ms}, 15 * time.Second},
-		{"nothing clearly better", []time.Duration{50 * ms, 45 * ms, 47 * ms, 115 * ms}, 0},
+		// Long routes: 15 % of the round trip is 45 ms, which a busy machine
+		// does not add to the current route alone.
+		{"nothing clearly better", []time.Duration{150 * ms, 145 * ms, 147 * ms, 215 * ms}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
