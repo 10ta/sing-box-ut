@@ -150,7 +150,7 @@ func (r *Rebuilder) place(n uint32) bool {
 		r.newest += uint32(skipped)
 		r.first = r.newest + 1 - Span
 	}
-	for r.newest != n {
+	for int32(n-r.newest) > 0 {
 		r.moveUp()
 	}
 	return true

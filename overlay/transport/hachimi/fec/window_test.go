@@ -213,6 +213,23 @@ func TestRebuilderLongRun(t *testing.T) {
 	}
 }
 
+// A source or a repair overtaken by later ones finds its place.
+func TestRebuilderOrder(t *testing.T) {
+	var held Sources
+	for n := range uint32(4) {
+		held.Put(n, []byte{byte(n), 7})
+	}
+	var rebuilder Rebuilder
+	rebuilder.Source(3, []byte{3, 7})
+	rebuilder.Source(1, []byte{1, 7})
+	if got := rebuilder.Repair(2, 3, 9, held.AppendRepair(nil, 2, 3, 9)); got != nil {
+		t.Fatalf("rebuilt %v, two are missing", got)
+	}
+	if got := rebuilder.Source(0, []byte{0, 7}); len(got) != 1 || !bytes.Equal(got[0], []byte{2, 7}) {
+		t.Fatalf("rebuilt %v, want source 2", got)
+	}
+}
+
 // A repair of something else, or too short, does no harm.
 func TestRebuilderBadRepair(t *testing.T) {
 	var rebuilder Rebuilder
