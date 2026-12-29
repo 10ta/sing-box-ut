@@ -276,6 +276,7 @@ func (s *pathSocket) SetWriteDeadline(t time.Time) error { return s.conn.SetWrit
 type pathSamples struct {
 	rtt  []time.Duration // 0 = lost
 	next int
+	seen time.Duration // the last reading addReading was given
 }
 
 func (w *pathSamples) add(rtt time.Duration) {
@@ -285,6 +286,19 @@ func (w *pathSamples) add(rtt time.Duration) {
 	}
 	w.rtt[w.next] = rtt
 	w.next = (w.next + 1) % pathWindow
+}
+
+// addReading takes the connection's latest RTT, which is read once per round
+// and stays the same while nothing is acknowledged. A repeated reading only
+// fills up to pathCurrentMin samples: counted every round, a single outlier
+// on a nearly idle connection would become the median and move it to another
+// path. After a reset it still belongs to the path before.
+func (w *pathSamples) addReading(rtt time.Duration) {
+	if answered := w.answered(); rtt == w.seen && (answered == 0 || answered >= pathCurrentMin) {
+		return
+	}
+	w.seen = rtt
+	w.add(rtt)
 }
 
 func (w *pathSamples) reset() {
@@ -589,7 +603,7 @@ func (s *pathSelector) round(now time.Time) {
 	// A connection that has not switched has only ever had the RTT of the
 	// path it is on: its first samples need not wait for full rounds.
 	if stats.LatestRTT > 0 && (full || s.switches == 0 && s.curSamples.answered() < pathCurrentMin) {
-		s.curSamples.add(stats.LatestRTT)
+		s.curSamples.addReading(stats.LatestRTT)
 	}
 	if full {
 		s.curSent = appendWindow(s.curSent, sent)
