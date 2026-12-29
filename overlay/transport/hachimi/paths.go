@@ -75,6 +75,10 @@ type PathSelectionOptions struct {
 	Candidates    int
 	ProbeInterval time.Duration
 	Margin        time.Duration
+
+	// HandshakePorts is how many source ports a new connection shakes hands
+	// from at once (handshake_ut.go). Default 1.
+	HandshakePorts int
 }
 
 func (o *PathSelectionOptions) normalize(chromeParrot bool) error {
@@ -105,6 +109,12 @@ func (o *PathSelectionOptions) normalize(chromeParrot bool) error {
 	}
 	if o.Margin < 0 || o.Margin > time.Second {
 		return E.New("path_selection: margin must be between 0 and 1s")
+	}
+	if o.HandshakePorts == 0 {
+		o.HandshakePorts = 1
+	}
+	if o.HandshakePorts < 1 || o.HandshakePorts > maxHandshakePorts {
+		return E.New("path_selection: handshake_ports must be between 1 and ", maxHandshakePorts)
 	}
 	return nil
 }

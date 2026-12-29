@@ -90,6 +90,7 @@ The route from a client to the same server port can depend on the client's sourc
 
 - Measuring: while the connection carries traffic, one probe per candidate every `probe_interval` (about 1.2 KB each way); each round checks for TCP or UDP application I/O, including one-way uploads and small messages. A new candidate is probed every 100 ms until it has the samples it needs, so that a slow handshake route is left within a few seconds. Probing pauses after 30 s without application traffic and resumes the round after I/O returns. Probes, ACKs and keepalives do not count. The last 20 probes of each candidate count: median RTT, and an unanswered probe (within twice the median, at least 300 ms) as loss. The current path is measured from the connection's own RTT and loss.
 - Switching: a candidate whose median RTT, plus 10 ms for each % of probe loss above the current path's loss, beats the current path by 15 % and at least `margin`, in 3 evaluations in a row (one per round). After a switch the client starts a fresh congestion controller; a previously probed path remains a candidate, except for the initial handshake path.
+- Handshake: a new connection shakes hands from `handshake_ports` source ports, 10 ms apart, and uses the one that completes first. One lost handshake packet then no longer means waiting for a timeout, and the first to answer is usually a fast route. Only that one authenticates; the others close. Each extra port costs about 1.3 KB up, the server's certificate down (a few KB) and a TLS handshake on the server.
 - Re-drawing: a candidate clearly worse than the best path after 20 probes is replaced by a new source port, at most every 10 s, doubling up to 5 min, reset by a switch. On the same schedule, once every candidate has 8 answers and none beats the current path, all but the best are replaced as well: otherwise a connection whose candidates are all as slow as itself would stay there. The server has room for a new port about 5 s after the old one falls silent.
 - Logged at info: each switch, and a summary every minute while active; every round at debug.
 
@@ -99,6 +100,7 @@ The route from a client to the same server port can depend on the client's sourc
 | `candidates` | `1` / `3` | The default Chrome parrot allows just 1. With `disable_chrome_parrot: true`, the default is 3 and the range is 1–3. |
 | `probe_interval` | `1s` | time between probes of each candidate (100ms–1m) |
 | `margin` | `20ms` | least RTT gain before a switch (0–1s) |
+| `handshake_ports` | `3` | source ports a new connection shakes hands from at once (1–4); `1` turns it off |
 
 Not with `server_ports` (port hopping), and client only. With it on, the connection runs without ECN and path MTU discovery (quic-go keeps a connection's ECN choice across migration, and candidate sockets cannot mark ECN or set DF), so packets stay at the initial size for that mode (1200 inner bytes on an adaptive Meow client).
 
@@ -106,7 +108,7 @@ Not with `server_ports` (port hopping), and client only. With it on, the connect
 {
   "type": "hachimi",
   "password": "<PASSWORD>",
-  "path_selection": { "enabled": true, "candidates": 1, "probe_interval": "1s", "margin": "20ms" },
+  "path_selection": { "enabled": true, "candidates": 1, "probe_interval": "1s", "margin": "20ms", "handshake_ports": 3 },
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
@@ -154,7 +156,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 
 `trace: detail` gives one value per 0.5 s for the 10 s around a second with 10% loss or more (of 100 packets), a smoothed RTT above twice the minimum, or a `stall:`. At most one per connection in 30 s.
 
-`event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
+`event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. With several `handshake_ports`, `port=2/3` in `event: open` is the one in use, times count from the first, and a failure is logged once, when all have failed. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
 
 A client TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
 

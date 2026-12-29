@@ -192,10 +192,15 @@ func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSele
 	if options == nil {
 		return hachimi.PathSelectionOptions{}
 	}
+	handshakePorts := options.HandshakePorts
+	if handshakePorts == 0 {
+		handshakePorts = hachimi.DefaultHandshakePorts
+	}
 	return hachimi.PathSelectionOptions{
-		Enabled:       options.Enabled,
-		Candidates:    options.Candidates,
-		ProbeInterval: time.Duration(options.ProbeInterval),
-		Margin:        time.Duration(options.Margin),
+		Enabled:        options.Enabled,
+		Candidates:     options.Candidates,
+		ProbeInterval:  time.Duration(options.ProbeInterval),
+		Margin:         time.Duration(options.Margin),
+		HandshakePorts: handshakePorts,
 	}
 }

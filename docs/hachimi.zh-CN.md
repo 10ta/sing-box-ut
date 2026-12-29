@@ -90,6 +90,7 @@
 
 - 测量：连接有流量时，每个候选每 `probe_interval` 探测一次（来回各约 1.2 KB）；按轮检查 TCP 和 UDP 的业务收发，单向上传和小包也算；新候选每 100 ms 探测一次，直到样本够用，好让落在慢线路上的握手几秒内换走；连续 30 s 无业务后暂停，恢复收发后下一轮再测。探测、ACK 和保活不算业务。每个候选只算最近 20 次探测：RTT 取中位数，没回应的（超过 2 倍中位数，至少 300 ms）算丢包。当前路径用连接自己的 RTT 和丢包。
 - 切换：候选的中位 RTT，加上探测丢包比当前路径每高 1 % 记 10 ms，比当前路径好 15 % 且至少 `margin`，并且连续 3 次评估（每轮一次）都成立。切换后客户端换一个新的拥塞控制器；已探测的旧路径留作候选，初始握手路径除外。
+- 握手：新连接从 `handshake_ports` 个源端口各发起一次握手，彼此错开 10 ms，用最先完成的那个。这样丢一个握手包不必再等超时，最先回应的通常也是快的线路。只有这一条去认证，其余关闭。每多一个端口，多花约 1.3 KB 上行、一份服务端证书的下行（几 KB），以及服务端一次 TLS 握手。
 - 重抽：一个候选测满 20 次后仍明显不如最好的路径，就换一个新源端口；重抽最多每 10 s 一次，每次翻倍到 5 min，切换后归零。所有候选都有 8 次回应、却没有一个比当前路径好时，也按同样的间隔重抽，只留最好的一个；否则候选和当前路径一样慢的连接会一直停在那里。旧端口静默约 5 s 后，服务端才有位置给新端口。
 - 日志：每次切换和有流量时每分钟一次摘要记在 info 级别；每轮记在 debug。
 
@@ -99,6 +100,7 @@
 | `candidates` | `1` / `3` | 默认开启 Chrome 模式，只能用 1 个候选。设置 `disable_chrome_parrot: true` 后默认 3 个，可选 1–3 个 |
 | `probe_interval` | `1s` | 每个候选两次探测的间隔（100ms–1m） |
 | `margin` | `20ms` | 切换至少要省的 RTT（0–1s） |
+| `handshake_ports` | `3` | 新连接同时从几个源端口握手（1–4）；`1` 为关闭 |
 
 不能和 `server_ports`（端口跳跃）同用，只用于客户端。开启后连接不用 ECN 和路径 MTU 探测（quic-go 迁移后沿用连接最初的 ECN 设定，而候选 socket 不能打 ECN 标记、不能设 DF），包长保持该模式的初始值；Meow 自适应模式下客户端固定为内层 1200 字节。
 
@@ -106,7 +108,7 @@
 {
   "type": "hachimi",
   "password": "<PASSWORD>",
-  "path_selection": { "enabled": true, "candidates": 1, "probe_interval": "1s", "margin": "20ms" },
+  "path_selection": { "enabled": true, "candidates": 1, "probe_interval": "1s", "margin": "20ms", "handshake_ports": 3 },
   "tls": { "enabled": true, "server_name": "example.com" }
 }
 ```
@@ -154,7 +156,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 
 某一秒丢包达到 10%（至少 100 个包）、平滑 RTT 超过最小值两倍或出现 `stall:` 时，`trace: detail` 按每 0.5 秒一个值列出前后共 10 秒。每条连接 30 秒内最多一次。
 
-`event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
+`event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`handshake_ports` 多于 1 时，`event: open` 里的 `port=2/3` 是用上的那个端口，时间从第一个端口发起时算；全部失败才记一次失败。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
 
 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
 

@@ -1,12 +1,14 @@
 """How long the first connection takes on a path that loses packets.
 
-usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--mimic mimic]
+usage: sudo python3 test/mambo/first.py SING_BOX [--old OTHER_SING_BOX] [--clean] [--mimic mimic]
 
 Clients that have just started ask for one TCP echo through Hachimi with Meow
 and FEC, with "mambo", over plain UDP and with one of them for each direction;
 the time until the answer counts. The
 router adds a round trip of 140 ms and loses 3% of what goes up and 25% of what
-comes down. --old measures another build, client and server, in the same run.
+comes down; with --clean it loses nothing. "one port" shakes hands from a single
+source port, the others from several at once. --old measures another build,
+client and server, in the same run.
 """
 import argparse
 import json
@@ -49,7 +51,7 @@ def configs(directory):
             'outbounds': [{'type': 'direct', 'tag': 'direct'}],
         }
 
-    def client(port, mambo, socks, download=None):
+    def client(port, mambo, socks, download=None, ports=None):
         return {
             'log': {'level': 'debug', 'timestamp': True},
             'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': socks}],
@@ -57,7 +59,7 @@ def configs(directory):
                 'type': 'hachimi', 'tag': 'out', 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
                 **({'download': download} if download else {}),
                 'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
-                'path_selection': {'enabled': True, 'candidates': 3},
+                'path_selection': {'enabled': True, 'candidates': 3, **({'handshake_ports': ports} if ports else {})},
                 'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert, 'handshake_timeout': '5s'},
             }],
         }
@@ -103,19 +105,22 @@ def scenario(lab, options):
         variants += [(f'{name} mambo', binary, port, True), (f'{name} udp', binary, port + 1, False)]
         if name == 'new':
             variants += [('mambo+udp', binary, port, True, {'server_port': port + 1}),
-                         ('udp+mambo', binary, port + 1, False, {'server_port': port, 'mambo': True})]
+                         ('udp+mambo', binary, port + 1, False, {'server_port': port, 'mambo': True}),
+                         ('mambo one port', binary, port, True, None, 1),
+                         ('udp one port', binary, port + 1, False, None, 1)]
         port += 2
     Target()
-    for device, loss in (('mbrs', UP), ('mbrc', DOWN)):
+    up, down = (0, 0) if options.clean else (UP, DOWN)
+    for device, loss in (('mbrs', up), ('mbrc', down)):
         run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', 'loss', f'{loss}%', ns=R)
 
     times, opened, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
 
-    def work(n, variant, binary, port, mambo, download=None):
+    def work(n, variant, binary, port, mambo, download=None, ports=None):
         socks = 1100 + n
         path = os.path.join(lab.dir, f'client-{n}.json')
         with open(path, 'w') as f:
-            json.dump(client(port, mambo, socks, download), f)
+            json.dump(client(port, mambo, socks, download, ports), f)
         for i in range(ROUNDS):
             try:
                 process = lab.start(f'client-{n}', [binary, '--disable-color', 'run', '-c', path], C, 'sing-box started')
@@ -131,14 +136,14 @@ def scenario(lab, options):
     for thread in threads:
         thread.join()
 
-    print(f'round trip {2 * DELAY} ms, loss {UP}% up, {DOWN}% down; seconds until the first answer')
+    print(f'round trip {2 * DELAY} ms, loss {up}% up, {down}% down; seconds until the first answer')
     for variant, values in times.items():
         line = ' '.join(f'p{p} {percentile(values, p / 100):.2f}' for p in (25, 50, 75, 90, 95))
         slow = sum(v > 2 for v in values)
-        print(f'  {variant:10} {len(values)} times: {line} max {max(values, default=0):.2f}; {slow} above 2 s')
+        print(f'  {variant:14} {len(values)} times: {line} max {max(values, default=0):.2f}; {slow} above 2 s')
         if opened[variant]:
             outer = [float(v[:-2]) / 1000 if v.endswith('ms') else float(v[:-1]) for v in opened[variant]]
-            print(f'  {"":10} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
+            print(f'  {"":14} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
     check(not errors, errors)
     for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
         p90 = percentile(times[variant], .9)
@@ -149,7 +154,7 @@ def scenario(lab, options):
     apart = mean([max(a, b) for a in times['new mambo'] for b in times['new udp']])
     for variant in ('mambo+udp', 'udp+mambo'):
         both = mean(times[variant])
-        print(f'  {variant:10} mean {both:.2f}, two connections on their own {apart:.2f}')
+        print(f'  {variant:14} mean {both:.2f}, two connections on their own {apart:.2f}')
         check(both < apart + SLOWER, f'{variant}: {both:.2f} s on average, two connections on their own {apart:.2f} s')
 
 
@@ -157,6 +162,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--old', type=os.path.abspath)
+    parser.add_argument('--clean', action='store_true')
     parser.add_argument('--mimic', default='mimic')
     options = parser.parse_args()
     with Lab(options.mimic) as lab:
