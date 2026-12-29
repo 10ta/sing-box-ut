@@ -87,6 +87,22 @@ def logged(log, name):
     return sums
 
 
+def by_connection(name, log, address, field, wire):
+    """Holds each connection's trace lines against its port in the capture. A
+    connection whose end is not in the log may lack its last lines there."""
+    ports = {c: int(port) for c, port in re.findall(rf'event: open (c=\w+) .*?{address}=\S+:(\d+) ', log)}
+    closed = set(re.findall(r'event: close (c=\w+) ', log))
+    groups = {True: [], False: []}
+    for c, port in ports.items():
+        lines = '\n'.join(line for line in log.splitlines() if f'trace: {c} ' in line)
+        groups[c in closed].append((sum(logged(lines, field)), wire.get(port, 0) / 1024, c, lines.count('\n') + bool(lines)))
+    for ended, rows in groups.items():
+        if rows:
+            print(f'{name} {field}, {len(rows)} connections {"with" if ended else "WITHOUT"} their end in the log: '
+                  f'{sum(r[0] for r in rows)} of {sum(r[1] for r in rows):.0f} KiB on the wire; the least complete: '
+                  + ', '.join(f'{r[0]}/{r[1]:.0f} in {r[3]} lines' for r in sorted(rows, key=lambda r: r[0] / max(r[1], 1))[:6]))
+
+
 def scenario(lab, options, carrier):
     if carrier == 'mambo':
         lab.original('server')
@@ -166,6 +182,12 @@ def scenario(lab, options, carrier):
           f'server tx {logged(server_log, "tx_kib")} rx {logged(server_log, "rx_kib")}, client tx {logged(logs, "tx_kib")} rx {logged(logs, "rx_kib")}')
     print(f'datagrams down {frames}; server tx_net {logged(server_log, "tx_net")} client rx_net {logged(logs, "rx_net")} (arrived/lost/rebuilt); '
           f'{bare} packets without payload')
+    wire = {}
+    for _, down, port, _, length in packets:
+        if down and port in mains:
+            wire[port] = wire.get(port, 0) + length
+    by_connection('client', logs, 'local', 'rx_kib', wire)
+    by_connection('server', server_log, 'peer', 'tx_kib', wire)
     for name, log in (('client', logs), ('server', server_log)):
         # Is it only the end of a connection? Then the next line is its close.
         lines = [line for line in log.splitlines() if 'trace: c=' in line or 'event: close' in line]
