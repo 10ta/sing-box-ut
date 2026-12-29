@@ -1,0 +1,47 @@
+# Temporary, for test/hachimi-fec-window only: windows against generations.
+name: fec-window
+on:
+  push:
+    branches: [test/hachimi-fec-window]
+concurrency:
+  group: fec-window
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  meter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["4", "17", "20.7", "13 in clumps"]
+        seed: [1, 2]
+        include: [{ part: datagrams, seed: 1 }]
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/prepare.sh work
+      - id: go
+        run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache-dependency-path: work/go.sum
+      - name: Measure
+        working-directory: work
+        env:
+          HACHIMI_METER: "1"
+          HACHIMI_WINDOW_LOSS: ${{ matrix.part }}
+          HACHIMI_WINDOW_ROUNDS: "6"
+          HACHIMI_WINDOW_SEED: ${{ matrix.seed }}
+          PART: ${{ matrix.part }}
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          tests=TestFECWindowMeter; [ "$PART" != datagrams ] || tests=TestFECWindowDatagrams
+          ../scripts/ci-numbers.sh "$PART" fec_window_ut "$tests" ./transport/hachimi/
+      - name: Cost of the code
+        if: ${{ !cancelled() && matrix.part == 'datagrams' }}
+        working-directory: work
+        run: |
+          go test -run '^$' -bench . -count 3 ./transport/hachimi/fec/ | tee bench.txt
+          sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g;s/^/::notice title=bench::/' bench.txt

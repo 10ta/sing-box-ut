@@ -294,25 +294,36 @@ const MaxRepairs = 64
 // probability loss is whole with probability at least target: at most r of
 // the k+r datagrams lost. Capped at MaxRepairs.
 func RepairsFor(k int, loss, target float64) int {
+	return repairsFor(k, loss, target, MaxRepairs)
+}
+
+// RepairsInClumps is RepairsFor on a path that loses clump times as unevenly
+// as one with independent losses (the ratio of the variances): as if datagrams
+// were lost or not in bundles of that size. Capped at limit.
+func RepairsInClumps(k int, loss, clump, target float64, limit int) int {
+	if clump <= 1 || k <= 1 {
+		return repairsFor(k, loss, target, limit)
+	}
+	bundles := max(1, int(math.Round(float64(k)/clump)))
+	size := min(clump, float64(k)) // fewer datagrams than one bundle
+	return min(limit, int(math.Ceil(size*float64(repairsFor(bundles, loss, target, limit)))))
+}
+
+func repairsFor(k int, loss, target float64, limit int) int {
 	if k <= 0 || loss <= 0 {
 		return 0
 	}
 	loss = min(loss, 0.8)
-	if math.Pow(1-loss, float64(k)) >= target {
-		return 0
-	}
-	for r := 1; r <= MaxRepairs; r++ {
-		n := k + r
-		// P(X <= r) for X ~ Binomial(n, loss), summed term by term.
-		term := math.Pow(1-loss, float64(n)) // P(X = 0)
-		cdf := term
-		for x := 1; x <= r; x++ {
-			term *= float64(n-x+1) / float64(x) * loss / (1 - loss)
-			cdf += term
-		}
-		if cdf >= target {
+	// Whole with r repairs: at most r datagrams are lost before k arrive. The
+	// chance that exactly n are, summed over n.
+	term := math.Pow(1-loss, float64(k))
+	whole := term
+	for r := 0; r < limit; r++ {
+		if whole >= target {
 			return r
 		}
+		term *= loss * float64(k+r) / float64(r+1)
+		whole += term
 	}
-	return MaxRepairs
+	return limit
 }

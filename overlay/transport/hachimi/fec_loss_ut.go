@@ -46,6 +46,7 @@ type lossWindow struct {
 
 	rate   float64 // the estimate, renewed with each full block
 	weight int     // independent frames it is worth
+	spread float64 // the last clump
 }
 
 // guess starts the window from a rate known from elsewhere. It gives way to
@@ -80,6 +81,7 @@ func (w *lossWindow) record(lost bool) {
 	w.open, w.openLost = 0, 0
 
 	clump := w.clump()
+	w.spread = clump
 	if oldest := w.change(clump); oldest > 0 {
 		w.drop(oldest)
 	}

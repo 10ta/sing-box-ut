@@ -1,25 +1,29 @@
 package hachimi
 
 // Meow FEC (experimental, "fec": true in obfs on both ends): a layer between
-// QUIC and the socket that sends each QUIC packet as a source of a
-// generation and, when the generation closes, repairs that let the far end
-// rebuild lost packets without a round trip (package fec). It does the Meow
-// encryption itself, so QUIC runs without a PacketCodec on top of it.
+// QUIC and the socket that sends repairs along with QUIC's packets, from which
+// the far end rebuilds lost ones without a round trip (package fec). It does
+// the Meow encryption itself, so QUIC runs without a PacketCodec on top of it.
 //
 // Frames, inside the Meow AEAD:
 //
-//	type u8 | sequence u16 | [report u32] | body
-//	source (0x01): generation u32 | index u8 | QUIC packet
-//	repair (0x02): generation u32 | k u8 | seed u16 | coded symbol
-//	plain  (0x03): QUIC packet, in no generation
-//	tally  (0x04): the receiver's counters (fecTally), for the peer's trace
+//	type u8 | sequence u16 | [report u32 [clump u8]] | body
+//	source        (0x01): generation u32 | index u8 | QUIC packet
+//	repair        (0x02): generation u32 | k u8 | seed u16 | coded symbol
+//	plain         (0x03): QUIC packet, not protected
+//	tally         (0x04): the receiver's counters (fecTally), for the peer's
+//	                      trace | abilities u32, a bit each; 1: reads windows
+//	window source (0x05): number u32 | QUIC packet
+//	window repair (0x06): number u32 of the newest source covered | how many
+//	                      are covered u8 | seed u16 | coded symbol
 //
 // Type bit 0x80 says a report follows the sequence: the loss the sender of
 // the frame measures on what it receives (share u16 of 65535, frames it is
-// worth u16).
+// worth u16). Bit 0x40, only on window sources: the report ends with how
+// unevenly the losses come (clump, in sixteenths).
 //
 // Repairs are sized by measured loss, as in streaming FEC that adapts to
-// the path (Tetrys, RFC 9407; Tambur, NSDI '23; the stripes of tsubasa):
+// the path (Tetrys, RFC 9407; Tambur, NSDI '23):
 //   - Each end numbers every frame it sends; the receiver counts the
 //     numbers that never arrived (lossWindow) and reports their share every
 //     fecReportEvery frames, on the next frame it sends.
@@ -29,31 +33,32 @@ package hachimi
 //     last connection's figures (fecMemory). With none of these fecUnknown
 //     does: the first flights are the handshake, which somebody waits for,
 //     and the server's takes several packets for its certificates.
-//   - A generation closes at fecMaxSources sources or after fecQuiet
-//     without a packet to protect. It gets so many repairs that it can be
-//     rebuilt with probability fecSure (fecCertain for at most fecSmall
-//     bytes: a request). The share gets a margin (lossToRepair), as it is measured
-//     and the loss of one generation strays from the average.
-//     tsubasa supplies a full stripe only to an even chance, because it
-//     repairs a shortfall itself and its rate control ignores random loss;
-//     here a generation that falls short waits a round trip for QUIC to
-//     retransmit, and 1 MB is some 13 generations, each of which can stall it.
-//   - Packets shorter than fecMinProtected are sent plain. Below QUIC the
-//     frames are encrypted, so size is the only sign of an acknowledgment-
-//     only packet: acknowledgments repeat and are not worth repairs.
+//   - The share gets a margin (lossToRepair), as it is measured. Repairs then
+//     make up for the losses with probability fecSure: where they do not, QUIC
+//     waits a round trip to send again.
 //   - With path selection every path is a FEC stream of its own, with its
-//     own numbers, generations and loss: the client has a fecClientConn per
+//     own numbers, sources and loss: the client has a fecClientConn per
 //     socket, the server a fecPeer per source address.
+//
+// Which packets a repair covers and when it is sent, see fec_window_ut.go. An
+// end uses windows as soon as it knows that the peer reads them: from the
+// tally, which answers the first frame that arrives, or from the peer's own
+// window frames. Until then, and with a peer from before windows, it groups
+// packets into generations:
+//   - A generation closes at fecMaxSources sources or after fecQuiet
+//     without a packet to protect, and all its repairs follow. One of at most
+//     fecSmallGroup bytes, a request, is made fecCertain.
+//   - Packets shorter than fecSmall are sent plain. Below QUIC the frames are
+//     encrypted, so size is the only sign of an acknowledgment-only packet.
 //
 // Repairs count towards max_mbps: they go at once, and data then waits until
 // they are paid for (congestion.RateLimiter.Repair).
 //
 // Known gaps (see protocol/NOTES.md): repairs bypass the congestion
-// controller, which without max_mbps sees them only as a smaller path; QUIC still declares a rebuilt packet lost when
-// three later ones are acknowledged first; generations are at most 64
-// packets, not a round trip of them; path probes on candidate paths get
-// repairs like data; no port hopping or adaptive MTU with fec; generation
-// numbers do not wrap.
+// controller, which without max_mbps sees them only as a smaller path; QUIC
+// still declares a rebuilt packet lost when three later ones are acknowledged
+// first; path probes on candidate paths get repairs like data; no port
+// hopping or adaptive MTU with fec; generation numbers do not wrap.
 
 import (
 	"container/list"
@@ -73,27 +78,31 @@ import (
 )
 
 const (
-	fecSourceFrame = 0x01
-	fecRepairFrame = 0x02
-	fecPlainFrame  = 0x03
-	fecTallyFrame  = 0x04
-	fecReportFlag  = 0x80
+	fecSourceFrame  = 0x01
+	fecRepairFrame  = 0x02
+	fecPlainFrame   = 0x03
+	fecTallyFrame   = 0x04
+	fecWindowSource = 0x05
+	fecWindowRepair = 0x06
+	fecReportFlag   = 0x80
+	fecClumpFlag    = 0x40
 
 	fecPrefix     = 1 + 2 // type, sequence
 	fecReportSize = 4
+	fecClumpSize  = 1
 	fecSourceBody = 4 + 1     // generation, index
 	fecRepairBody = 4 + 1 + 2 // generation, k, seed
-	// The largest QUIC packet: as a source with a report, and as a repair
-	// symbol (2-byte length prefix), it fits Meow's inner limit.
+	// The largest QUIC packet: as a source with a report, of either kind, and
+	// as a repair symbol (2-byte length prefix), it fits Meow's inner limit.
 	fecMaxPacket = meowMaxPacket - (fecPrefix + fecReportSize + fecSourceBody)
 
-	fecMinProtected = 128
-	fecMaxSources   = 64
-	fecQuiet        = 2 * time.Millisecond
-	fecSure         = 0.995
-	fecCertain      = 0.999
-	fecSmall        = 512
-	fecMaxLoss      = 0.8
+	fecSmall      = 128 // bytes; less may be an acknowledgment
+	fecQuiet      = 2 * time.Millisecond
+	fecSure       = 0.995
+	fecMaxLoss    = 0.8
+	fecMaxSources = 64
+	fecSmallGroup = 512
+	fecCertain    = 0.999
 
 	fecReportEvery = 16
 	// How often, at most, a receiver tells its peer its counters.
@@ -114,7 +123,17 @@ const (
 // serves for the first few dozen packets only.
 var fecUnknown = packLoss(0.2, lossGuessFrames)
 
+// fecBeforeWindows makes new ends like those from before windows, for tests.
+var fecBeforeWindows atomic.Bool
+
 var errFECPacketSize = errors.New("meow fec: QUIC packet too large")
+
+// fecKind is a frame's type without the flags.
+func fecKind(tag byte) byte { return tag &^ (fecReportFlag | fecClumpFlag) }
+
+func fecIsRepair(tag byte) bool {
+	return fecKind(tag) == fecRepairFrame || fecKind(tag) == fecWindowRepair
+}
 
 func configureMeowFEC(config *quic.Config, cc *congestion.Options) {
 	cc.DatagramOverhead = meowOverhead + fecPrefix + fecSourceBody
@@ -158,6 +177,9 @@ func (t *fecTally) fields() []*uint32 {
 	}
 	return append(f, &t.rebuilt, &t.bare, &t.shortGenerations, &t.shortMissing)
 }
+
+// fecTallySize is what append writes.
+const fecTallySize = 4 * 13
 
 func (t *fecTally) append(b []byte) []byte {
 	for _, v := range t.fields() {
@@ -253,6 +275,7 @@ type fecMemory struct{ down, up atomic.Uint32 }
 // FECStats counts one end's frames and holds its loss figures.
 type FECStats struct {
 	trace bool // immutable for the lifetime of this path
+	old   bool // likewise: neither uses windows nor says it reads them
 
 	SourcesSent, RepairsSent, PlainSent, SourcesReceived, RepairsReceived, Rebuilt, Generations atomic.Uint64
 
@@ -262,6 +285,10 @@ type FECStats struct {
 	measured  atomic.Uint32 // packed loss of what this end receives
 	told      atomic.Uint32 // packed loss of what it sends, as the peer reported
 	reportDue atomic.Bool
+
+	measuredClump atomic.Uint32 // of the loss measured, as packClump
+	toldClump     atomic.Uint32
+	windows       atomic.Bool // the peer reads windows
 
 	received atomic.Pointer[fecTally] // of what this end receives
 	peer     atomic.Pointer[fecTally] // of what it sends, as the peer said
@@ -287,8 +314,7 @@ func (s *FECStats) String() string {
 
 // ---- sender ----
 
-// fecSender numbers one peer's frames and groups its packets into
-// generations.
+// fecSender numbers one peer's frames and sends the repairs of its packets.
 type fecSender struct {
 	write func(frame []byte) error // encrypts and sends one frame
 	stats *FECStats
@@ -296,9 +322,11 @@ type fecSender struct {
 	mu      sync.Mutex
 	seq     uint16
 	gen     uint32
-	sources [][]byte
+	sources [][]byte // of the open generation
 	bytes   int
+	window  *fecWindow // nil: generations
 	timer   *time.Timer
+	soon    bool // the timer waits for the end of data
 	closed  bool
 }
 
@@ -310,65 +338,106 @@ func newFECSender(write func([]byte) error, stats *FECStats) *fecSender {
 }
 
 func (s *fecSender) send(p []byte) error {
-	protect := len(p) >= fecMinProtected
-	report := s.stats.reportDue.Swap(false)
-	body := fecPrefix
-	if report {
-		body += fecReportSize
-	}
-	header := body
-	if protect {
-		header += fecSourceBody
-	}
-	frame := make([]byte, header+len(p))
-	frame[0] = fecPlainFrame
-	if protect {
-		frame[0] = fecSourceFrame
-	}
-	if report {
-		frame[0] |= fecReportFlag
-		binary.BigEndian.PutUint32(frame[fecPrefix:], s.stats.measured.Load())
-	}
-	copy(frame[header:], p)
-	var repairs [][]byte
 	s.mu.Lock()
-	binary.BigEndian.PutUint16(frame[1:], s.seq)
-	s.seq++
-	if protect {
-		binary.BigEndian.PutUint32(frame[body:], s.gen)
-		frame[body+4] = byte(len(s.sources))
-		s.sources = append(s.sources, frame[header:])
-		s.bytes += len(p)
-		if len(s.sources) >= fecMaxSources {
-			repairs = s.closeLocked()
-		} else if !s.closed {
-			s.timer.Reset(fecQuiet)
-		}
+	var repairs [][]byte
+	if s.window == nil && !s.stats.old && s.stats.windows.Load() {
+		repairs = s.closeLocked()
+		s.window = new(fecWindow)
+	}
+	var frame []byte
+	if s.window == nil {
+		frame, repairs = s.groupLocked(p)
+	} else {
+		now := time.Now()
+		frame = append(binary.BigEndian.AppendUint32(s.headLocked(fecWindowSource, fecWindowBody+len(p)), s.window.put(p, now)), p...)
+		repairs = append(repairs, s.dueLocked(now, false)...)
+		s.waitLocked(len(p) < fecSmall)
+		s.stats.SourcesSent.Add(1)
 	}
 	s.mu.Unlock()
-	if protect {
-		s.stats.SourcesSent.Add(1)
-	} else {
-		s.stats.PlainSent.Add(1)
-	}
 	err := s.write(frame)
 	s.sendRepairs(repairs)
 	return err
 }
 
-// sendTally tells the peer this end's counters.
-func (s *fecSender) sendTally(t *fecTally) {
-	frame := t.append(append(make([]byte, 0, 64), fecTallyFrame, 0, 0))
-	s.mu.Lock()
+// headLocked starts the next frame, with room for a body. A report that is
+// due goes with a packet: a repair has no room for it.
+func (s *fecSender) headLocked(kind byte, body int) []byte {
+	frame := make([]byte, fecPrefix, fecPrefix+fecReportSize+fecClumpSize+body)
 	binary.BigEndian.PutUint16(frame[1:], s.seq)
 	s.seq++
+	if kind != fecTallyFrame && !fecIsRepair(kind) && s.stats.reportDue.Swap(false) {
+		frame = binary.BigEndian.AppendUint32(frame, s.stats.measured.Load())
+		if kind == fecWindowSource {
+			kind |= fecClumpFlag
+			frame = append(frame, byte(s.stats.measuredClump.Load()))
+		}
+		kind |= fecReportFlag
+	}
+	frame[0] = kind
+	return frame
+}
+
+// groupLocked makes a packet a source of the open generation, or plain.
+func (s *fecSender) groupLocked(p []byte) (frame []byte, repairs [][]byte) {
+	if len(p) < fecSmall {
+		s.stats.PlainSent.Add(1)
+		return append(s.headLocked(fecPlainFrame, len(p)), p...), nil
+	}
+	s.stats.SourcesSent.Add(1)
+	frame = binary.BigEndian.AppendUint32(s.headLocked(fecSourceFrame, fecSourceBody+len(p)), s.gen)
+	frame = append(append(frame, byte(len(s.sources))), p...)
+	s.sources = append(s.sources, frame[len(frame)-len(p):])
+	s.bytes += len(p)
+	if len(s.sources) >= fecMaxSources {
+		return frame, s.closeLocked()
+	}
+	s.waitLocked(false)
+	return frame, nil
+}
+
+// waitLocked sets the timer that says nothing follows. A small packet does not
+// put off the end of the data before it.
+func (s *fecSender) waitLocked(small bool) {
+	if s.closed || small && s.soon {
+		return
+	}
+	s.soon = !small
+	if small {
+		s.timer.Reset(fecSmallTime)
+	} else {
+		s.timer.Reset(fecQuiet)
+	}
+}
+
+// dueLocked makes the repairs that windows want now.
+func (s *fecSender) dueLocked(now time.Time, end bool) (repairs [][]byte) {
+	n, count := s.window.missing(now, s.loss(), unpackClump(byte(s.stats.toldClump.Load())), end)
+	for range n {
+		repairs = append(repairs, s.window.append(s.headLocked(fecWindowRepair, fecRepairBody+fec.SymbolSize(fecMaxPacket)), count))
+	}
+	return repairs
+}
+
+// sendTally tells the peer this end's counters and what it can read.
+func (s *fecSender) sendTally(t *fecTally) {
+	s.mu.Lock()
+	frame := t.append(s.headLocked(fecTallyFrame, fecTallySize+fecAbilitiesSize))
 	s.mu.Unlock()
+	if !s.stats.old {
+		frame = binary.BigEndian.AppendUint32(frame, fecReadsWindows)
+	}
 	_ = s.write(frame)
 }
 
+// flush runs when nothing followed for a while.
 func (s *fecSender) flush() {
 	s.mu.Lock()
 	repairs := s.closeLocked()
+	s.soon = false
+	if s.window != nil && !s.closed {
+		repairs = append(repairs, s.dueLocked(time.Now(), true)...)
+	}
 	s.mu.Unlock()
 	s.sendRepairs(repairs)
 }
@@ -400,7 +469,7 @@ func (s *fecSender) closeLocked() [][]byte {
 		return nil
 	}
 	target := fecSure
-	if s.bytes <= fecSmall {
+	if s.bytes <= fecSmallGroup {
 		target = fecCertain
 	}
 	n := fec.RepairsFor(k, lossToRepair(s.loss()), target)
@@ -433,8 +502,8 @@ func (s *fecSender) close() {
 
 // ---- receiver ----
 
-// fecReceiver decodes one peer's generations and measures its loss. Not
-// safe for concurrent use.
+// fecReceiver decodes one peer's repairs and measures its loss. Not safe for
+// concurrent use.
 type fecReceiver struct {
 	stats    *FECStats
 	memory   *fecMemory // nil on the server
@@ -444,6 +513,7 @@ type fecReceiver struct {
 	fresh    bool      // anything but a tally arrived since
 	gens     map[uint32]*fec.Decoder
 	order    []uint32
+	window   *fec.Rebuilder // nil until the peer uses windows
 }
 
 func newFECReceiver(stats *FECStats, memory *fecMemory) *fecReceiver {
@@ -505,21 +575,32 @@ func (r *fecReceiver) dueTally(now time.Time) *fecTally {
 		return nil
 	}
 	r.tallied, r.fresh = now, false
-	t := r.arrivals.tally
-	t.rebuilt = uint32(r.stats.Rebuilt.Load())
+	t := r.tally()
 	r.stats.received.Store(&t)
 	return &t
 }
 
+// tally returns the counters so far.
+func (r *fecReceiver) tally() fecTally {
+	t := r.arrivals.tally
+	t.rebuilt = uint32(r.stats.Rebuilt.Load())
+	if w := r.window; w != nil {
+		t.bare += w.Bare
+		t.shortMissing += w.Short
+		t.shortGenerations += w.Runs
+	}
+	return t
+}
+
 // receive takes one decrypted frame and returns the QUIC packet it carries
 // (nil for a repair or a bad frame) and the packets it let the receiver
-// rebuild. Returned slices are copies.
+// rebuild. The packet is part of the frame; those rebuilt are copies.
 func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	if len(frame) <= fecPrefix {
 		return nil, nil
 	}
-	kind := frame[0] &^ fecReportFlag
-	if kind < fecSourceFrame || kind > fecTallyFrame {
+	kind := fecKind(frame[0])
+	if kind < fecSourceFrame || kind > fecWindowRepair {
 		return nil, nil
 	}
 	if r.stats.trace {
@@ -538,10 +619,18 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 			}
 		}
 		body = body[fecReportSize:]
+		if frame[0]&fecClumpFlag != 0 {
+			if len(body) < fecClumpSize {
+				return nil, nil
+			}
+			r.stats.toldClump.Store(uint32(body[0]))
+			body = body[fecClumpSize:]
+		}
 	}
 	if r.arrivals.arrive(binary.BigEndian.Uint16(frame[1:])) {
 		v := packLoss(r.arrivals.window.rate, r.arrivals.window.weight)
 		r.stats.measured.Store(v)
+		r.stats.measuredClump.Store(uint32(packClump(r.arrivals.window.spread)))
 		r.stats.reportDue.Store(true)
 		if r.memory != nil {
 			r.memory.down.Store(v)
@@ -551,13 +640,16 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	case fecTallyFrame:
 		if t := new(fecTally); t.parse(body) {
 			r.stats.peer.Store(t)
+			if abilities := body[fecTallySize:]; len(abilities) >= fecAbilitiesSize && binary.BigEndian.Uint32(abilities)&fecReadsWindows != 0 {
+				r.stats.windows.Store(true)
+			}
 		}
 		return nil, nil
 	case fecPlainFrame:
 		if len(body) == 0 {
 			return nil, nil
 		}
-		return append([]byte(nil), body...), nil
+		return body, nil
 	case fecSourceFrame:
 		if len(body) <= fecSourceBody {
 			return nil, nil
@@ -569,6 +661,23 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 			rebuilt = r.collect(got)
 		}
 		return packet, rebuilt
+	case fecWindowSource:
+		if len(body) <= fecWindowBody {
+			return nil, nil
+		}
+		r.stats.SourcesReceived.Add(1)
+		packet = body[fecWindowBody:]
+		rebuilt = r.rebuilder().Source(binary.BigEndian.Uint32(body), packet)
+		r.stats.Rebuilt.Add(uint64(len(rebuilt)))
+		return packet, rebuilt
+	case fecWindowRepair:
+		if len(body) <= fecRepairBody+2 {
+			return nil, nil
+		}
+		r.stats.RepairsReceived.Add(1)
+		rebuilt = r.rebuilder().Repair(binary.BigEndian.Uint32(body), int(body[4]), binary.BigEndian.Uint16(body[5:]), body[fecRepairBody:])
+		r.stats.Rebuilt.Add(uint64(len(rebuilt)))
+		return nil, rebuilt
 	default:
 		if len(body) <= fecRepairBody+2 {
 			return nil, nil
@@ -584,6 +693,16 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 		got, _ := d.AddRepair(k, fec.Coefficients(gen, binary.BigEndian.Uint16(body[5:]), k), coded)
 		return nil, r.collect(got)
 	}
+}
+
+// rebuilder returns the state for the peer's windows. Who sends them reads
+// them too.
+func (r *fecReceiver) rebuilder() *fec.Rebuilder {
+	if r.window == nil {
+		r.window = new(fec.Rebuilder)
+		r.stats.windows.Store(true)
+	}
+	return r.window
 }
 
 func (r *fecReceiver) collect(got map[int][]byte) [][]byte {
@@ -617,14 +736,14 @@ func newFECClientConn(conn net.Conn, password string, memory *fecMemory, trace b
 	raisePathBuffers(conn)
 	header := ipUDPHeader(conn.RemoteAddr())
 	c := &fecClientConn{Conn: conn, codec: newMeowCodec(password, false), buf: make([]byte, meowMaxDatagram+64)}
-	c.stats.trace = trace
+	c.stats.trace, c.stats.old = trace, fecBeforeWindows.Load()
 	c.sender = newFECSender(func(frame []byte) error {
 		return c.codec.Encode(frame, func(d []byte) error {
 			n, err := conn.Write(d)
 			if c.stats.trace {
 				c.stats.wrote(frame[0], len(d), n, err)
 			}
-			if frame[0]&^fecReportFlag == fecRepairFrame && err == nil {
+			if fecIsRepair(frame[0]) && err == nil {
 				c.limiter.Repair(uint64(len(d)) + header)
 			}
 			return err
@@ -681,6 +800,7 @@ type fecServerConn struct {
 	net.PacketConn
 	codec *meowCodec
 	trace bool
+	old   bool // see FECStats
 
 	limiter *congestion.RateLimiter // repairs are charged to it; nil: no cap
 
@@ -709,7 +829,7 @@ type fecPending struct {
 
 func newFECServerConn(conn net.PacketConn, password string, trace bool) *fecServerConn {
 	raisePathBuffers(conn)
-	return &fecServerConn{PacketConn: conn, trace: trace, codec: newMeowCodec(password, true), peers: make(map[string]*fecPeer), buf: make([]byte, meowMaxDatagram+64)}
+	return &fecServerConn{PacketConn: conn, trace: trace, old: fecBeforeWindows.Load(), codec: newMeowCodec(password, true), peers: make(map[string]*fecPeer), buf: make([]byte, meowMaxDatagram+64)}
 }
 
 // peer returns the state of an address; answer says that QUIC sends to it.
@@ -729,7 +849,7 @@ func (c *fecServerConn) peer(addr net.Addr, answer bool) *fecPeer {
 	p, ok := c.peers[key]
 	if !ok {
 		p = &fecPeer{key: key}
-		p.stats.trace = c.trace
+		p.stats.trace, p.stats.old = c.trace, c.old
 		header := ipUDPHeader(addr)
 		p.sender = newFECSender(func(frame []byte) error {
 			return c.codec.Encode(frame, func(d []byte) error {
@@ -737,7 +857,7 @@ func (c *fecServerConn) peer(addr net.Addr, answer bool) *fecPeer {
 				if p.stats.trace {
 					p.stats.wrote(frame[0], len(d), n, err)
 				}
-				if frame[0]&^fecReportFlag == fecRepairFrame && err == nil {
+				if fecIsRepair(frame[0]) && err == nil {
 					c.limiter.Repair(uint64(len(d)) + header)
 				}
 				return err

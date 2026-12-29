@@ -9,11 +9,11 @@ import (
 
 // UDP payload bytes, including Meow and piggybacked reports. Each socket
 // (server: each peer address) has its own totals. Never count rebuilt data
-// as a second arrival. Source, repair, plain and tally are wire types 1..4.
-type fecBytes [fecTallyFrame + 1]atomic.Uint64
+// as a second arrival. By wire type; a source or repair is one of either kind.
+type fecBytes [fecWindowRepair + 1]atomic.Uint64
 
 func (b *fecBytes) add(tag byte, n int) {
-	if kind := tag &^ fecReportFlag; kind >= fecSourceFrame && kind <= fecTallyFrame {
+	if kind := fecKind(tag); kind >= fecSourceFrame && kind <= fecWindowRepair {
 		b[kind].Add(uint64(n))
 	}
 }
@@ -29,7 +29,12 @@ func (s *FECStats) wrote(tag byte, size, n int, err error) {
 type fecByteSample struct{ source, repair, plain, tally uint64 }
 
 func (b *fecBytes) sample() fecByteSample {
-	return fecByteSample{b[fecSourceFrame].Load(), b[fecRepairFrame].Load(), b[fecPlainFrame].Load(), b[fecTallyFrame].Load()}
+	return fecByteSample{
+		source: b[fecSourceFrame].Load() + b[fecWindowSource].Load(),
+		repair: b[fecRepairFrame].Load() + b[fecWindowRepair].Load(),
+		plain:  b[fecPlainFrame].Load(),
+		tally:  b[fecTallyFrame].Load(),
+	}
 }
 
 func (b fecByteSample) String() string {
@@ -65,8 +70,7 @@ func (t fecTally) plus(other fecTally) fecTally {
 func (r *fecReceiver) show(now time.Time) {
 	if r.stats.trace && now.Sub(r.shown) >= fecShowEvery {
 		r.shown = now
-		t := r.arrivals.tally
-		t.rebuilt = uint32(r.stats.Rebuilt.Load())
+		t := r.tally()
 		r.stats.received.Store(&t)
 	}
 }
