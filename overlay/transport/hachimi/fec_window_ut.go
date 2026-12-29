@@ -11,7 +11,10 @@ package hachimi
 //
 //   - In a steady flow that puts single repairs between the packets, as many
 //     as the path loses and a margin over the hundreds of packets that share
-//     them. A shortfall is made up by the repairs that follow.
+//     them. At most one repair follows a packet: when the measured loss jumps,
+//     the rule wants a hundred more for the packets already sent. All at once
+//     they overflow the port, which raises the loss measured and calls for
+//     still more.
 //   - A packet that nothing has followed when its time is up was the last one.
 //     Then the losses are taken to come together as they did so far
 //     (lossWindow.clump): a shortfall now waits a round trip for QUIC. To take
@@ -94,8 +97,8 @@ func (w *fecWindow) reach(now time.Time) (count int) {
 	return count
 }
 
-// missing returns how many repairs the rule wants now and how many sources
-// each covers. end: nothing follows.
+// missing returns how many repairs to send now and how many sources each
+// covers. end: nothing follows.
 func (w *fecWindow) missing(now time.Time, report uint32, clump float64, end bool) (repairs, count int) {
 	need := &w.flowing
 	if end {
@@ -110,6 +113,9 @@ func (w *fecWindow) missing(now time.Time, report uint32, clump float64, end boo
 	for k := later + 1; k <= count; k++ {
 		since := int(w.repairs - w.sent[(w.next-uint32(k))%fec.Span].repairs)
 		repairs = max(repairs, need.of(k-later)-since)
+		if repairs > 0 && !end {
+			return 1, count
+		}
 	}
 	return repairs, count
 }

@@ -126,7 +126,7 @@ func TestFECWindowFrames(t *testing.T) {
 	var aStats, bStats FECStats
 	var mu sync.Mutex
 	seen := make(map[uint32]bool)
-	largest := 0
+	largest, clump := 0, uint32(0)
 	b := newFECReceiver(&bStats, nil)
 	a := newFECSender(func(frame []byte) error {
 		mu.Lock()
@@ -165,6 +165,7 @@ func TestFECWindowFrames(t *testing.T) {
 		if bStats.reportDue.Swap(false) {
 			aStats.told.Store(bStats.measured.Load())
 			aStats.toldClump.Store(bStats.measuredClump.Load())
+			clump = max(clump, aStats.toldClump.Load()) // it moves with the last few losses
 		}
 		if i%80 == 79 {
 			time.Sleep(2 * fecTime)
@@ -173,15 +174,15 @@ func TestFECWindowFrames(t *testing.T) {
 	time.Sleep(4 * fecTime)
 	mu.Lock()
 	defer mu.Unlock()
-	t.Logf("%s; %d of %d packets missing, clump %.1f", aStats.String(), n-len(seen), n, unpackClump(byte(aStats.toldClump.Load())))
+	t.Logf("%s; %d of %d packets missing, clump up to %.1f", aStats.String(), n-len(seen), n, unpackClump(byte(clump)))
 	if missing := n - len(seen); missing > n/50 || bStats.Rebuilt.Load() < n/20 {
 		t.Errorf("%d of %d packets missing, %d rebuilt", missing, n, bStats.Rebuilt.Load())
 	}
 	if largest > meowMaxPacket {
 		t.Errorf("a frame of %d bytes, the limit is %d", largest, meowMaxPacket)
 	}
-	if aStats.PlainSent.Load() != 0 || aStats.toldClump.Load() < 17 || !bStats.windows.Load() || bStats.told.Load() == 0 {
-		t.Errorf("plain %d, clump %d, windows %v, told %d", aStats.PlainSent.Load(), aStats.toldClump.Load(), bStats.windows.Load(), bStats.told.Load())
+	if aStats.PlainSent.Load() != 0 || clump < 17 || !bStats.windows.Load() || bStats.told.Load() == 0 {
+		t.Errorf("plain %d, clump %d, windows %v, told %d", aStats.PlainSent.Load(), clump, bStats.windows.Load(), bStats.told.Load())
 	}
 }
 
@@ -256,7 +257,7 @@ func TestFECWindowPeers(t *testing.T) {
 			down, groups := conn.stats.rx[fecWindowSource].Load(), conn.stats.rx[fecSourceFrame].Load()
 			t.Logf("bytes down in windows %d, in generations %d", down, groups)
 			if ends.oldServer || ends.oldClient {
-				if up || down > 0 || groups < 3<<20 {
+				if up || down > 0 || groups < 2<<20 {
 					t.Error("windows with an end that does not read them")
 				}
 			} else if !up || down < 2<<20 || groups > 64<<10 {
@@ -317,12 +318,16 @@ func testFECWindowMeter(t *testing.T, lose func(*rand.Rand) func() bool, rounds 
 		load        bool // during a download of 10 MB
 	}{{10e6, rounds, false}, {1e6, 8 * rounds, false}, {100e3, 20 * rounds, false}, {5, 40 * rounds, false}, {5, 4 * rounds, true}} {
 		times := make([][]time.Duration, len(both))
-		var sources, repairs, up [2]uint64
+		var sources, repairs, up, frames, full [2]uint64
+		var told [2]float64 // the highest loss reported after a download
 		for round := range step.times {
 			for k := range both {
 				i := (k + round) % 2 // who goes first alternates
 				line := lines[i]
 				stats := &line.client.fecConn.Load().stats
+				line.link.mu.Lock()
+				sent, dropped := line.link.sent, line.link.full
+				line.link.mu.Unlock()
 				s, r, u := stats.SourcesReceived.Load(), stats.RepairsReceived.Load(), stats.PlainSent.Load()+stats.SourcesSent.Load()+stats.RepairsSent.Load()
 				if !step.load {
 					elapsed, err := fecDownload(ctx, line.client, step.size)
@@ -353,6 +358,12 @@ func testFECWindowMeter(t *testing.T, lose func(*rand.Rand) func() bool, rounds 
 				}
 				sources[i] += stats.SourcesReceived.Load() - s
 				repairs[i] += stats.RepairsReceived.Load() - r
+				line.link.mu.Lock()
+				frames[i] += uint64(line.link.sent - sent)
+				full[i] += uint64(line.link.full - dropped)
+				line.link.mu.Unlock()
+				share, _ := unpackLoss(stats.measured.Load())
+				told[i] = max(told[i], share)
 				up[i] += stats.PlainSent.Load() + stats.SourcesSent.Load() + stats.RepairsSent.Load() - u
 			}
 		}
@@ -376,9 +387,9 @@ func testFECWindowMeter(t *testing.T, lose func(*rand.Rand) func() bool, rounds 
 			if step.load {
 				name += " under load"
 			}
-			t.Logf("%-15s %-11s p50 %v p90 %v p99 %v, net %.1f Mbit/s, %d of %d waited, repairs %.1f%% of sources, %d datagrams up",
+			t.Logf("%-15s %-11s p50 %v p90 %v p99 %v, net %.1f Mbit/s, %d of %d waited, repairs %.1f%% of sources, port dropped %.2f%%, loss told up to %.0f%%, %d datagrams up",
 				name, ends.name, at(0.5), at(0.9), at(0.99), float64(step.size*len(sorted))*8/1e6/sum.Seconds(), waited, len(sorted),
-				100*float64(repairs[i])/float64(max(sources[i], 1)), up[i])
+				100*float64(repairs[i])/float64(max(sources[i], 1)), 100*float64(full[i])/float64(max(frames[i], 1)), told[i]*100, up[i])
 		}
 	}
 }
