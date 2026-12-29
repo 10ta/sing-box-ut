@@ -251,7 +251,7 @@ type ledger struct {
 
 func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss float64) *ledger {
 	t.Helper()
-	l := &ledger{watch: new(atomic.Pointer[connWatch]), serverLogs: newTestLogger(t), clientLogs: newTestLogger(t)}
+	l := &ledger{watch: new(atomic.Pointer[connWatch]), serverLogs: new(testLogger), clientLogs: new(testLogger)}
 	server := startLoggedService(t, ctx, fecMode, ledgerHandler{watch: l.watch}, nil, "127.0.0.1:0", 100, false, l.serverLogs, true)
 	l.relay = startLedgerRelay(t, server, fecMode.meow, delay, loss)
 	l.options = tracedOptions(t, ctx, fecMode, M.SocksaddrFromNet(l.relay.listener.LocalAddr()), l.clientLogs)
@@ -299,23 +299,16 @@ func (s *ledgerState) balanced() bool {
 	return s.clientTx == s.conn.up.in && s.serverRx == s.conn.up.out && s.serverTx == s.conn.down.in && s.clientRx == s.conn.down.out
 }
 
-// settle waits until the connection's path is silent and all four counters
-// agree with the wire, or two seconds.
-func (l *ledger) settle(client *Client, first int) ledgerState {
-	last := l.state(client, first)
-	quiet := time.Now()
-	for deadline := quiet.Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		next := l.state(client, first)
-		if next.conn != last.conn {
-			last, quiet = next, time.Now()
-			continue
-		}
-		last = next
-		if next.balanced() && time.Since(quiet) > 2*l.relay.delay+60*time.Millisecond {
-			break
+// settle waits at least that long, and then until no datagram is under way on
+// the connection's path: all four counters agree with the wire. The path need
+// not fall silent: it carries the acknowledgments of the probes of others.
+func (l *ledger) settle(client *Client, first int, atLeast time.Duration) (s ledgerState) {
+	time.Sleep(atLeast)
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		if s = l.state(client, first); s.balanced() || time.Now().After(deadline) {
+			return s
 		}
 	}
-	return last
 }
 
 type ledgerSample struct {
@@ -357,7 +350,7 @@ func (l *ledger) download(ctx context.Context, client *Client, first, size int, 
 			return s, fmt.Errorf("byte %d corrupted", i)
 		}
 	}
-	after := l.settle(client, first)
+	after := l.settle(client, first, 2*l.relay.delay+100*time.Millisecond) // late repairs, acknowledgments
 	s.balanced = after.balanced()
 	s.window = ledgerState{
 		after.clientTx.since(before.clientTx), after.clientRx.since(before.clientRx),
@@ -517,7 +510,7 @@ func testDownloadLedger(t *testing.T, loss float64) {
 	for range rounds {
 		for _, size := range sizes {
 			time.Sleep(1100 * time.Millisecond) // fec_close: at most one a second
-			one(fmt.Sprint("warm ", size), client, first, size, l.settle(client, first))
+			one(fmt.Sprint("warm ", size), client, first, size, l.settle(client, first, 0))
 		}
 	}
 	client.CloseWithError(io.EOF)

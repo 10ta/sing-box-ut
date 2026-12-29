@@ -165,7 +165,14 @@ def scenario(lab, options, carrier):
     print(f'KiB on the handshake paths: captured down {payload[True] >> 10} up {payload[False] >> 10}; in the trace lines (src/rep/rest) '
           f'server tx {logged(server_log, "tx_kib")} rx {logged(server_log, "rx_kib")}, client tx {logged(logs, "tx_kib")} rx {logged(logs, "rx_kib")}')
     print(f'datagrams down {frames}; server tx_net {logged(server_log, "tx_net")} client rx_net {logged(logs, "rx_net")} (arrived/lost/rebuilt); '
-          f'{bare} packets without payload; {len(re.findall("write_errors", logs + server_log))} lines with write errors')
+          f'{bare} packets without payload')
+    for name, log in (('client', logs), ('server', server_log)):
+        # Is it only the end of a connection? Then the next line is its close.
+        lines = [line for line in log.splitlines() if 'trace: c=' in line or 'event: close' in line]
+        found = [i for i, line in enumerate(lines) if 'write_errors' in line]
+        last = sum(any('event: close' in line and re.search(r'c=\w+', lines[i])[0] in line for line in lines[i + 1:i + 2]) for i in found)
+        print(f'{name}: {len(found)} trace lines with write errors, {last} of them the last of their connection'
+              + (': ' + lines[found[0]][-300:] if found else ''))
     closes = [sum(map(int, f)) for f in re.findall(r'fec_close .* rx=(\d+)/(\d+)/(\d+)/(\d+) ', logs)]
     print(f'fec_close: {len(closes)} lines, {sum(closes) >> 10} KiB received')
     check(not failed, failed)
