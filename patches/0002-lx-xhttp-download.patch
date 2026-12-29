@@ -46,10 +46,10 @@ index 0000000..5f84a0c
 +	V2RayXHTTPOptions
 +}
 diff --git a/transport/v2rayxhttp/client.go b/transport/v2rayxhttp/client.go
-index 73baa5b..3975cd3 100644
+index c2f7bc0..086b998 100644
 --- a/transport/v2rayxhttp/client.go
 +++ b/transport/v2rayxhttp/client.go
-@@ -82,6 +82,9 @@ type Client struct {
+@@ -84,6 +84,9 @@ type Client struct {
  	// serverName is the TLS server name, the subject of the REUSED `tls` stage a
  	// connection test records for a pooled transport (lx: SPEC 139).
  	serverName string
@@ -59,7 +59,7 @@ index 73baa5b..3975cd3 100644
  }
  
  // NewClient builds an XHTTP client transport. The tlsConfig (possibly Reality)
-@@ -98,6 +101,15 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
+@@ -100,6 +103,15 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
  	default:
  		return nil, E.New("v2ray-xhttp: unknown mode: ", mode)
  	}
@@ -75,7 +75,7 @@ index 73baa5b..3975cd3 100644
  
  	paddingRange, err := parseRangeOr(options.XPaddingBytes, "x_padding_bytes", intRange{100, 1000})
  	if err != nil {
-@@ -237,7 +249,17 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
+@@ -239,7 +251,17 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
  		}
  	}
  
@@ -93,7 +93,7 @@ index 73baa5b..3975cd3 100644
  		ctx:            ctx,
  		serverAddr:     serverAddr,
  		xmux:           xmux,
-@@ -310,6 +332,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
+@@ -312,6 +334,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
  
  func (c *Client) Close() error {
  	c.xmux.Close()
@@ -104,7 +104,7 @@ index 73baa5b..3975cd3 100644
  }
  
 diff --git a/transport/v2rayxhttp/conn.go b/transport/v2rayxhttp/conn.go
-index fb04335..bfddc91 100644
+index a973f5b..3460306 100644
 --- a/transport/v2rayxhttp/conn.go
 +++ b/transport/v2rayxhttp/conn.go
 @@ -184,7 +184,14 @@ func (c *Client) dialStreamUp(ctx context.Context, sessionID string, xmuxClient
@@ -133,7 +133,7 @@ index fb04335..bfddc91 100644
  		trace.response(downResp, err) // lx: SPEC 139
  		if err != nil {
  			conn.fail(E.Cause(err, "open download"))
-@@ -272,13 +280,20 @@ func (c *Client) dialPacketUp(ctx context.Context, sessionID string, xmuxClient
+@@ -282,13 +290,20 @@ func (c *Client) dialPacketUp(ctx context.Context, sessionID string, xmuxClient
  	_ = ctx
  	connCtx, connCancel := context.WithCancel(sniffGuardRequestContext(ctx, trace.requestContext(c.transportContext()))) // lx: SPEC 139, 060 — the trace and the sniff guard attempt, not the dial's cancellation
  	// Download stream: GET with the session id but no seq (downlink).
@@ -156,7 +156,7 @@ index fb04335..bfddc91 100644
  		trace.response(downResp, err) // lx: SPEC 139
  		if err != nil {
  			conn.fail(E.Cause(err, "open download"))
-@@ -465,12 +480,12 @@ type connBreaker struct {
+@@ -484,12 +499,12 @@ type connBreaker struct {
  func (b *connBreaker) noteRead(err error) {
  	if err == nil {
  		if !b.readOK.Swap(true) {
@@ -645,10 +645,10 @@ index 2e20ac5..9a7fe9b 100644
  
  // TestHTTP1StreamModes: every long request (download GET, streamed POST) is
 diff --git a/transport/v2rayxhttp/xmux.go b/transport/v2rayxhttp/xmux.go
-index b3b4615..d5e0696 100644
+index 4a92202..56050cb 100644
 --- a/transport/v2rayxhttp/xmux.go
 +++ b/transport/v2rayxhttp/xmux.go
-@@ -206,6 +206,9 @@ func (c *xmuxClient) roundTrip(request *http.Request) (*http.Response, error) {
+@@ -215,6 +215,9 @@ func (c *xmuxClient) exchange(request *http.Request) (*http.Response, error) {
  type xmuxRelease struct {
  	client *xmuxClient
  	once   sync.Once
@@ -658,7 +658,7 @@ index b3b4615..d5e0696 100644
  }
  
  func newXmuxRelease(client *xmuxClient) *xmuxRelease {
-@@ -213,12 +216,15 @@ func newXmuxRelease(client *xmuxClient) *xmuxRelease {
+@@ -222,12 +225,15 @@ func newXmuxRelease(client *xmuxClient) *xmuxRelease {
  }
  
  func (r *xmuxRelease) release() {
@@ -677,4 +677,4 @@ index b3b4615..d5e0696 100644
 +	r.next.release() // ut: nil-safe, idempotent through its own once
  }
  
- // roundTrip issues a request over the held connection. packetConn keeps its
+ // exchange issues a request over the held connection. packetConn keeps its
