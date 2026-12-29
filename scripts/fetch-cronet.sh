@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 git init -q "$tmp"
 git -C "$tmp" remote add origin https://github.com/sagernet/cronet-go.git
 git -C "$tmp" sparse-checkout set --no-cone "/$path"
-git -C "$tmp" fetch -q --depth=1 --filter=blob:none origin "$version"
+"$(dirname "$0")/retry.sh" git -C "$tmp" fetch -q --depth=1 --filter=blob:none origin "$version"
 git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ -f "$tmp/$path" ] || { echo "fetch-cronet: $path not found at cronet-go $version" >&2; exit 1; }
 mkdir -p "$out"

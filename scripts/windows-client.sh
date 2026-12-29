@@ -18,26 +18,27 @@
 #
 # usage: scripts/windows-client.sh TREE
 set -euo pipefail
+retry=$(cd "$(dirname "$0")" && pwd)/retry.sh
 tree=$(cd "$1" && pwd)
 version=$(sed -n 's/^UPSTREAM_REF=v\{0,1\}//p' "$tree/.ut-refs")
 [ -n "$version" ] || { echo "windows-client: no UPSTREAM_REF in $tree/.ut-refs" >&2; exit 1; }
 grep -q 'clients/windows' "$tree/.gitmodules" 2>/dev/null ||
   { echo "windows-client: sing-box $version has no clients/windows (the native client starts with 1.15.0-beta.2)" >&2; exit 1; }
 
-git -C "$tree" submodule update --init --depth 1 clients/windows
+"$retry" git -C "$tree" submodule update --init --depth 1 clients/windows
 client="$tree/clients/windows"
 pinned=$(git -C "$client" rev-parse HEAD)
 
 want="Bump version $version"
 ref=$(awk -v v="$version" '$1 == v { print $2; exit }' "$(dirname "$0")/../windows-client.ref" 2>/dev/null || true)
 if [ -n "$ref" ]; then
-  git -C "$client" fetch -q --depth 1 origin "$ref"
+  "$retry" git -C "$client" fetch -q --depth 1 origin "$ref"
   git -C "$client" -c advice.detachedHead=false checkout -q "$ref"
   subject=$(git -C "$client" log -1 --format=%s)
   echo "windows-client: windows-client.ref commit for $version: $ref ($subject)"
-  [ "$subject" = "$want" ] || echo "::warning::windows-client.ref: $ref is \"$subject\", not \"$want\""
+  [ "$subject" = "$want" ] || { echo "::error::windows-client.ref: $ref is \"$subject\", not \"$want\"" >&2; exit 1; }
 else
-  git -C "$client" fetch -q --depth 300 origin dev
+  "$retry" git -C "$client" fetch -q --depth 300 origin dev
   match=$(git -C "$client" log --format='%H %s' FETCH_HEAD |
     awk -v want="$want" '{ hash = $1; sub(/^[^ ]+ /, ""); if ($0 == want && found == "") found = hash } END { print found }')
   if [ -n "$match" ]; then

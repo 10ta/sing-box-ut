@@ -25,11 +25,11 @@ lx=$(mktemp -d)
 trap 'rm -rf "$lx"' EXIT
 
 echo "prepare: upstream $UPSTREAM_REF"
-git -c advice.detachedHead=false clone -q --depth 1 --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" "$out"
+"$root/scripts/retry.sh" git -c advice.detachedHead=false clone -q --depth 1 --branch "$UPSTREAM_REF" "$UPSTREAM_REPO" "$out"
 
 echo "prepare: lx $LX_REF"
 git init -q "$lx"
-git -C "$lx" fetch -q --depth 1 "$LX_REPO" "$LX_REF"
+"$root/scripts/retry.sh" git -C "$lx" fetch -q --depth 1 "$LX_REPO" "$LX_REF"
 git -C "$lx" checkout -q FETCH_HEAD
 lx_sha=$(git -C "$lx" rev-parse HEAD)
 
@@ -92,7 +92,7 @@ apply_3way() { # PATCH LAST
     echo "prepare: fetching the base versions (upstream $base_upstream, lx $base_lx) for a 3-way merge"
     git -C "$out" fetch -q --depth 1 "$UPSTREAM_REPO" "refs/tags/$base_upstream" ||
       git -C "$out" fetch -q --depth 1 "$UPSTREAM_REPO" "$base_upstream"
-    git -C "$out" fetch -q --depth 1 "$LX_REPO" "$base_lx"
+    "$root/scripts/retry.sh" git -C "$out" fetch -q --depth 1 "$LX_REPO" "$base_lx"
     base_fetched=1
   fi
   # --3way works on the index too: stage everything first, and for the last
@@ -108,7 +108,7 @@ apply_3way() { # PATCH LAST
     return 1
   fi
   if [ "$2" = 1 ]; then git -C "$out" read-tree "$staged"; fi
-  echo "::warning::prepare: $(basename "$1") applied with a 3-way merge against $base_upstream; regenerate it"
+  echo "::notice::prepare: $(basename "$1") applied with a 3-way merge against $base_upstream"
   merged+=("$(basename "$1")")
 }
 patches=("$root"/patches/*.patch)

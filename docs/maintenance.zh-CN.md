@@ -8,7 +8,9 @@
 
 1. 在 `main` 之上试更新的 sing-box tag。
 2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
-3. 最新的 release 缺 APK、Windows 客户端或 macOS 包时，补编缺的那个。发布构建不含 macOS：发布后马上单独运行这一步，把 macOS 包附上；GitHub 没有空闲的 macOS 机器时，每天重试。没编成的客户端也这样重试。
+3. 最新的 release 缺 APK、Windows 客户端或 macOS 包时，补编缺的那个。发布构建不含 macOS：发布后马上单独运行这一步，把 macOS 包附上。没编成的客户端也这样重试。
+
+GitHub 经常没有空闲的 macOS 机器，所以每个 macOS 包都在单独的一次运行（`macos.yml`）里编，等不到机器就撤回，由 `update` workflow 每三小时再试。
 
 试验的变化只有在单元测试、Linux 和 Windows 构建、Xray 互通测试全部通过后，才会成为 `main` 上的提交并发布。失败的不会动 `main` 和已发布的版本，会发一条 Telegram 消息，并开一个标签为 `auto-update` 的 issue，写明试了什么、哪些 job 失败、相关的日志行。sing-box 的更新失败不会挡住 sing-box-lx 的更新，反之亦然。
 
@@ -21,11 +23,27 @@
 
 每个都发布为正式 release 并标为 latest。某个版本有问题时，把 latest 指回上一版：`gh release edit <tag> --latest`（`releases/latest/download/` 随即给出那一版的文件；Android 和 macOS 客户端取的是带有对应文件的最新 release，要让它们也看不到坏版本，把它改成草稿）。
 
+## 绿和红
+
+每个 workflow 只有两种结果。绿：不用管。红：有东西要修。Telegram 消息相应地以 ✅ 或 ❌ 开头，构建的最后一个 job `Result` 写明哪里不对。
+
+| 红 | 写在哪里 |
+|---|---|
+| 核心检查、晋升到 main 或发布失败，没有新 release | issue `自动更新失败：…` 或 `构建失败：…` |
+| 已经发布，但缺某个客户端的文件或面板 | issue `发布缺文件`，最新的 release 有了这些文件就自动关闭 |
+| 失败过的更新还在等修复：修好之前每日运行一直是红的 | 那个更新的 issue |
+| 因为没有空闲机器，连续 3 天的 release 都缺某个 macOS 包 | issue `发布缺文件` |
+| 测试运行等不到 macOS 机器，没测成 | 运行本身：合并前重跑一次 |
+
+下面这些是绿的，最多带一条提示：macOS 包在等机器；补丁靠三方合并打上；更新通过了测试，但期间 `main` 有新提交所以没有提交（下次重做）；没有配置可选的 Windows 证书。
+
+网络失败时会重试下载（`scripts/retry.sh`），测试不重试：时好时坏的测试就是坏的，要修。
+
 ## 更新失败时
 
 把 issue 链接交给修复的人。修复推到 `main`、它自己的构建通过之后，会马上重试同一个变化（否则下一次每日更新也会重试）；关闭 issue 也会让它重试。issue 在这个变化通过时自动关闭，而不是在修复本身的构建通过时：那次构建用的还是当前钉住的版本。想手动重试，运行 **Actions → update → Run workflow**。
 
-issue 开头写明问题类型（补丁冲突、编译、链接、单元测试、互通、示例、Android、网络）以及每类该从哪里查起。补丁只是上下文移动了的话，会对照 `patches/BASE` 里的版本用三方合并打上，不会让更新失败；这次运行会带一条警告，提醒重新生成那个补丁。
+issue 开头写明问题类型（补丁冲突、编译、链接、单元测试、互通、示例、Android、网络）以及每类该从哪里查起。补丁只是上下文移动了的话，会对照 `patches/BASE` 里的版本用三方合并打上，不会让更新失败；这次运行会带一条提示，写明是哪个补丁。
 
 workflow 会自己往 `main` 提交，所以推送自己的改动前先拉取：
 
@@ -62,7 +80,7 @@ sing-box-lx 每个 sing-box 小版本一个分支（目前是 `lx-1.15`）。sin
 
 | Secret | 必填 | 用途 |
 |---|---|---|
-| `ANDROID_KEYSTORE_BASE64` | ❌ | APK 签名用的 keystore 的 Base64。不设的话每次运行用一次性密钥 |
+| `ANDROID_KEYSTORE_BASE64` | ❌ | APK 签名用的 keystore 的 Base64。不设的话每次运行用一次性密钥；已有 release 用真密钥签过名时，缺了它构建会失败 |
 | `ANDROID_KEYSTORE_PASS` | 配了 keystore 就必填 | keystore 密码 |
 | `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS` | ❌ | 密钥别名（默认取 keystore 里的第一个密钥）和密钥密码（默认同 keystore 密码） |
 | `WINDOWS_SIGNING_P12_BASE64`、`WINDOWS_SIGNING_P12_PASS` | ❌ | Windows 客户端签名用的 PKCS#12 证书的 Base64 和密码。不设的话每次运行用一次性自签名证书 |

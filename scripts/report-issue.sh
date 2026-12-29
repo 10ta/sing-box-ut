@@ -9,15 +9,36 @@
 # retries a failed change only once main has moved past that commit, or after
 # the issue is closed.
 #
+# MODE=incomplete is about a published release that lacks files because a client
+# or attaching it failed: one issue, "发布缺文件", for all releases. It lists the
+# missing files (<!-- ut-parts: apk sfw dashboard macos-amd64 macos-arm64 -->);
+# auto-update.sh closes it when the newest release has them.
+#
 # Environment (set by build.yml):
 #   GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_OUTPUT
-#   MODE (release | candidate), BASE_SHA, UPSTREAM_REF, LX_REF, SUBJECT, BODY, RUN_URL
+#   MODE (release | candidate | incomplete), BASE_SHA, UPSTREAM_REF, LX_REF, SUBJECT, BODY, RUN_URL
+#   incomplete: RELEASE_TAG, NEEDS (toJSON(needs))
 #   DRY_RUN=1  print the issue instead of sending it (job logs are then read
 #              from the files named in FAKE_JOB_LOGS="name=path ...")
 set -euo pipefail
 repo=$GITHUB_REPOSITORY
 
-if [ "$MODE" = candidate ]; then
+parts=
+if [ "$MODE" = incomplete ]; then
+  title="发布缺文件"
+  parts=$(jq -r '
+    def bad: . == "failure" or . == "cancelled";
+    . as $n
+    | (.resolve.outputs.macos // "[]" | fromjson) as $arches
+    | [ (if ($n.android.result | bad) or ($n["attach-android"].result | bad) then "apk" else empty end),
+        (if ($n["windows-client-source"].result | bad) or ($n["windows-client"].result | bad)
+           or ($n.resolve.outputs.mode == "backfill" and ($n.release.result | bad)) then "sfw" else empty end),
+        (if $n.dashboard.result | bad then "dashboard" else empty end),
+        ($arches[] | . as $a | ($n.macos.outputs[$a] // "") as $built
+          | if (($n["macos-source"].result | bad) or ($n.macos.result | bad)) and $built == ""
+              or ($n["attach-macos"].result | bad) and $built == "true" then "macos-\($a)" else empty end)
+      ] | unique | join(" ")' <<< "$NEEDS")
+elif [ "$MODE" = candidate ]; then
   title="自动更新失败：$SUBJECT"
 else
   title="构建失败：${BASE_SHA:0:7} $SUBJECT"
@@ -134,13 +155,17 @@ else
     fi
     failed+=$(job_section "$name" "$steps" "$text")
   done < <(gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
-    --jq '.jobs[] | select(.conclusion == "failure")
-      | "\(.id)\t\(.name)\t\([.steps[]? | select(.conclusion == "failure") | .name] | join(", "))"')
+    --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+      | "\(.id)\t\(.name)\t\([.steps[]? | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != null) | .name] | join(", "))"')
 fi
 [ -n "$failed" ] || failed=$'\n(no failed job found; see the run)\n'
 types=$(classify)
 
-if [ "$MODE" = candidate ]; then
+if [ "$MODE" = incomplete ]; then
+  next_steps="- $RELEASE_TAG 已经发布，但缺：$parts。
+- 日志里是网络问题：在运行页点 Re-run failed jobs。
+- 否则修好后推到 main，会发布新版本；最新的 release 有了这些文件，本 issue 会自动关闭。"
+elif [ "$MODE" = candidate ]; then
   next_steps="- main 没有被改动，已发布的版本也没有变。
 - 修复推到 main 之后，下一次每日更新会自动重试这个更新；关闭本 issue 也会让它重试。
 - 通过后本 issue 会被自动关闭。"
@@ -153,7 +178,8 @@ if [ -n "${BODY:-}" ]; then
   details=$'\n**变化明细**\n\n```text\n'"$BODY"$'\n```\n'
 fi
 
-body="<!-- ut-base: $BASE_SHA -->
+body="<!-- ut-base: $BASE_SHA -->${parts:+
+<!-- ut-parts: $parts -->}
 **尝试的变化：** $SUBJECT
 
 | | |
@@ -185,6 +211,11 @@ if [ -n "$number" ]; then
   # Same change failed again: record the new base and the new logs.
   gh issue view "$number" --repo "$repo" --json body --jq .body |
     sed -E "s|<!-- ut-base: [0-9a-f]+ -->|<!-- ut-base: $BASE_SHA -->|" > "$tmp/body"
+  if [ -n "$parts" ]; then
+    # What is still missing from the last time, and what is missing now.
+    parts=$({ sed -n 's/^<!-- ut-parts: \(.*\) -->.*/\1/p' "$tmp/body"; echo "$parts"; } | tr ' ' '\n' | sort -u | paste -sd ' ')
+    sed -i -E "s|^<!-- ut-parts: .* -->|<!-- ut-parts: $parts -->|" "$tmp/body"
+  fi
   gh issue edit "$number" --repo "$repo" --body-file "$tmp/body" >/dev/null
   printf '%s\n' "$body" | gh issue comment "$number" --repo "$repo" --body-file - >/dev/null
   url=$(gh issue view "$number" --repo "$repo" --json url --jq .url)

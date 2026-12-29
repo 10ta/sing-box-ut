@@ -12,7 +12,7 @@
 # "git -C DIR diff" shows exactly the last patch (copy edited overlay files back
 # to dashboard/overlay/; they are untracked and stay out of that diff). A patch
 # that no longer applies is retried as a 3-way merge against the commit it was
-# generated on (dashboard/BASE): drifted context merges with a warning, a real
+# generated on (dashboard/BASE): drifted context merges with a notice, a real
 # conflict fails with its files.
 #
 # usage: scripts/dashboard.sh DIR
@@ -31,7 +31,7 @@ apply_3way() { # PATCH LAST
     echo "dashboard: no dashboard/BASE, cannot retry with a 3-way merge" >&2
     return 1
   fi
-  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$dir" fetch -q --depth 1 "$repo" "$base"
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || "$root/scripts/retry.sh" git -C "$dir" fetch -q --depth 1 "$repo" "$base"
   git -C "$dir" add -A
   local staged
   staged=$(git -C "$dir" write-tree)
@@ -43,7 +43,7 @@ apply_3way() { # PATCH LAST
     return 1
   fi
   if [ "$2" = 1 ]; then git -C "$dir" read-tree "$staged"; fi
-  echo "::warning::dashboard: $(basename "$1") applied with a 3-way merge against $base; regenerate it"
+  echo "::notice::dashboard: $(basename "$1") applied with a 3-way merge against $base"
 }
 
 patches=("$root"/dashboard/patches/*.patch)

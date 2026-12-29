@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Send the build summary to Telegram. Reads everything from the environment:
+# Send the build summary to Telegram. The title starts with ✅, nothing to do,
+# or ❌, has to be fixed; there is no third kind. Reads everything from the environment:
 #   TG_BOT_TOKEN, TG_CHAT_ID       without them nothing is sent
 #   NEEDS                          the calling job's needs as JSON (toJSON(needs));
 #                                  gives every variable below that is not set itself
@@ -11,13 +12,19 @@
 #   RELEASE_TAG, UPSTREAM_REF, LX_REF, SUBJECT, ISSUE_URL
 #   R_TEST, R_BINARIES, R_INTEROP, R_ANDROID, R_WINDOWS_CLIENT, R_MACOS, R_DASHBOARD,
 #   R_PROMOTE, R_RELEASE, R_ATTACH_ANDROID, R_ATTACH_MACOS   job results
-#   MACOS_WANTED, MACOS_BUILT      architectures asked for and built ("amd64 arm64"):
-#                                  R_MACOS cannot tell which one failed
+#   MACOS_WANTED, MACOS_BUILT, MACOS_WAITING
+#                                  architectures asked for, built, and left for later as
+#                                  GitHub had no runner ("amd64 arm64"): R_MACOS cannot
+#                                  tell which one failed
 #   DRY_RUN=1                      print the message instead of sending it
 # Telegram HTML formatting: unlike its Markdown, version strings such as
 # 1.15.0-alpha.13 need no escaping there. Free text is escaped below.
 set -euo pipefail
 
+# A client whose source job failed is reported as skipped by the job after it.
+both() { # JOB SOURCE_JOB -> the client's result
+  needs "(.\"$2\".result | if . == \"failure\" or . == \"cancelled\" then . else null end) // .\"$1\".result"
+}
 needs() { jq -r "$1 // empty" <<< "${NEEDS:-null}"; }
 : "${MODE:=$(needs .resolve.outputs.mode)}"
 : "${PROMOTED:=$(needs .promote.outputs.promoted)}"
@@ -30,8 +37,8 @@ needs() { jq -r "$1 // empty" <<< "${NEEDS:-null}"; }
 : "${R_BINARIES:=$(needs .binaries.result)}"
 : "${R_INTEROP:=$(needs .interop.result)}"
 : "${R_ANDROID:=$(needs .android.result)}"
-: "${R_WINDOWS_CLIENT:=$(needs '."windows-client".result')}"
-: "${R_MACOS:=$(needs .macos.result)}"
+: "${R_WINDOWS_CLIENT:=$(both windows-client windows-client-source)}"
+: "${R_MACOS:=$(both macos macos-source)}"
 : "${R_DASHBOARD:=$(needs .dashboard.result)}"
 : "${R_PROMOTE:=$(needs .promote.result)}"
 : "${R_RELEASE:=$(needs .release.result)}"
@@ -39,53 +46,56 @@ needs() { jq -r "$1 // empty" <<< "${NEEDS:-null}"; }
 : "${R_ATTACH_MACOS:=$(needs '."attach-macos".result')}"
 : "${MACOS_WANTED:=$(needs '(.resolve.outputs.macos // "[]" | fromjson | join(" "))')}"
 : "${MACOS_BUILT:=$(needs '([.macos.outputs // {} | to_entries[] | select(.value == "true") | .key] | join(" "))')}"
+: "${MACOS_WAITING:=$(needs '([.macos.outputs // {} | to_entries[] | select(.value == "waiting") | .key] | join(" "))')}"
 
 html() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<< "$1"; }
 
 icon() {
   case $1 in
     success) echo "✅" ;;
-    failure) echo "❌" ;;
-    cancelled) echo "🚫" ;;
+    failure|cancelled) echo "❌" ;; # cancelled: it ran out of time
     *) echo "⏭" ;;
   esac
 }
 
+bad() { case $1 in failure|cancelled) return 0 ;; esac; return 1; }
+
 # The run's packages that end up in the release after it was published: attached
 # (added) or not (failed). In a backfill also the Windows client.
-added=(); failed=()
+added=(); failed=(); waiting=()
 package() { # NAME BUILD_RESULT ATTACH_RESULT
   case $2 in ""|skipped) return 0 ;; esac
   if [ "$2" = success ] && [ "$3" = success ]; then added+=("$1"); else failed+=("$1"); fi
 }
-[ "$MODE" != backfill ] || package "Windows 客户端" "$R_WINDOWS_CLIENT" "$R_RELEASE"
+if [ "$MODE" = backfill ]; then
+  package "Windows 客户端" "$R_WINDOWS_CLIENT" "$R_RELEASE"
+else
+  ! bad "$R_WINDOWS_CLIENT" || failed+=("Windows 客户端")
+  ! bad "$R_DASHBOARD" || failed+=("面板")
+fi
 package APK "$R_ANDROID" "$R_ATTACH_ANDROID"
-mac_missing=0
 case $R_MACOS in
   ""|skipped) ;;
   *)
     for arch in $MACOS_WANTED; do
-      case " $MACOS_BUILT " in
-        *" $arch "*) package "macOS $arch" success "$R_ATTACH_MACOS" ;;
-        *) failed+=("macOS $arch"); mac_missing=1 ;;
+      case " $MACOS_BUILT | $MACOS_WAITING " in
+        *" $arch "*"|"*) package "macOS $arch" success "$R_ATTACH_MACOS" ;;
+        *"|"*" $arch "*) waiting+=("macOS $arch") ;;
+        *) failed+=("macOS $arch") ;;
       esac
-    done
-    if [ "$mac_missing" = 0 ]; then R_MACOS=success; else R_MACOS=failure; fi ;;
+    done ;;
 esac
-join() { local IFS="、"; echo "$*"; }
-# The dashboard is not backfilled: without it the dashboard-pages branch keeps
-# the previous one, and the title says so.
-dash_note=""
-[ "${R_DASHBOARD:-skipped}" = success ] || dash_note="，面板未更新"
+join() { local out=$1; shift; [ $# = 0 ] || out+=$(printf '、%s' "$@"); echo "$out"; }
 # What a release says about the clients: Android and macOS follow on their own.
 published() { # TITLE
-  if [ "${R_WINDOWS_CLIENT:-skipped}" = success ]; then
-    title="✅ <b>$1</b>"
+  local lacks=()
+  [ "${R_WINDOWS_CLIENT:-skipped}" = success ] || lacks+=("Windows 客户端")
+  [ "${R_DASHBOARD:-skipped}" = success ] || lacks+=("面板")
+  if [ ${#lacks[@]} = 0 ]; then
+    title="✅ <b>$1</b>，APK 和 macOS 包编好后自动附上"
   else
-    title="⚠️ <b>$1</b>，Windows 客户端之后自动补"
+    title="❌ <b>$1，但缺$(join "${lacks[@]}")</b>，要处理"
   fi
-  title+="，APK 和 macOS 包编好后自动附上"
-  [ -z "$dash_note" ] || title="${title/✅/⚠️}$dash_note"
 }
 
 core_ok=1
@@ -99,11 +109,11 @@ late=${LATE:-}
 
 case ${late:+late}$MODE in
   late*)
-    if [ ${#added[@]} != 0 ]; then
-      title="📦 <b>已补上</b>：$(join "${added[@]}")"
-      [ ${#failed[@]} = 0 ] || title+="；$(join "${failed[@]}")没成功，之后自动重试"
-    elif [ ${#failed[@]} != 0 ]; then
-      title="⚠️ <b>没编成</b>：$(join "${failed[@]}")，之后自动重试"
+    if [ ${#failed[@]} != 0 ]; then
+      title="❌ <b>发布缺文件</b>：$(join "${failed[@]}")没成功，要处理"
+      [ ${#added[@]} = 0 ] || title+="；已附上$(join "${added[@]}")"
+    elif [ ${#added[@]} != 0 ]; then
+      title="✅ <b>已附上</b>：$(join "${added[@]}")"
     else
       echo "notify-telegram: no late package in this run, nothing to report"
       exit 0
@@ -112,23 +122,25 @@ case ${late:+late}$MODE in
     if [ "$core_ok" = 0 ] || [ "$R_PROMOTE" = failure ]; then
       title="❌ <b>自动更新失败</b>（main 未受影响）"
     elif [ "${PROMOTED:-}" = false ]; then
-      title="⏭ <b>自动更新推迟</b>：main 有新提交，明天重试"
+      title="✅ <b>更新通过了测试</b>，但 main 有新提交，下次在新 main 上再做"
     elif [ "$R_RELEASE" != success ]; then
       title="❌ <b>已更新 main，但发布失败</b>"
     else
       published "已自动更新并发布"
     fi ;;
   test)
-    if [ "$core_ok" = 0 ]; then
+    if [ "$core_ok" = 0 ] || bad "$R_ANDROID" || bad "$R_MACOS" || bad "$R_WINDOWS_CLIENT" || bad "$R_DASHBOARD"; then
       title="❌ <b>测试失败</b>"
     else
-      title="🧪 <b>测试通过</b>（未发布）"
+      title="✅ <b>测试通过</b>（未发布）"
     fi ;;
   *)
     if [ "$core_ok" = 0 ]; then
       title="❌ <b>构建失败</b>"
     elif [ "$R_RELEASE" = failure ] || [ "$R_RELEASE" = cancelled ]; then
       title="❌ <b>发布失败</b>"
+    elif [ "$R_RELEASE" != success ] && { bad "$R_WINDOWS_CLIENT" || bad "$R_DASHBOARD"; }; then
+      title="❌ <b>构建失败</b>（未发布）"
     elif [ "$R_RELEASE" != success ]; then
       title="✅ <b>构建通过</b>（未发布）"
     else
@@ -174,6 +186,8 @@ else
   line "$R_ATTACH_ANDROID" "附上 APK"
   line "$R_ATTACH_MACOS" "附上 macOS 包"
 fi
+[ ${#waiting[@]} = 0 ] || jobs+="⏳ $(join "${waiting[@]}")：GitHub 暂时没有空闲的机器，会自动补
+"
 jobs=${jobs%$'\n'}
 
 links=""
@@ -201,7 +215,7 @@ if [ -z "${TG_BOT_TOKEN:-}" ] || [ -z "${TG_CHAT_ID:-}" ]; then
   echo "notify-telegram: TG_BOT_TOKEN / TG_CHAT_ID are not set, skipping"
   exit 0
 fi
-curl -fsS -o /dev/null "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+curl -fsS --retry 5 --retry-all-errors -o /dev/null "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
   --data-urlencode "chat_id=${TG_CHAT_ID}" \
   --data-urlencode "parse_mode=HTML" \
   --data-urlencode "disable_web_page_preview=true" \

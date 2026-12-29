@@ -17,24 +17,25 @@
 #
 # usage: scripts/android-client.sh TREE
 set -euo pipefail
+retry=$(cd "$(dirname "$0")" && pwd)/retry.sh
 tree=$(cd "$1" && pwd)
 version=$(sed -n 's/^UPSTREAM_REF=v\{0,1\}//p' "$tree/.ut-refs")
 [ -n "$version" ] || { echo "android-client: no UPSTREAM_REF in $tree/.ut-refs" >&2; exit 1; }
 
-git -C "$tree" submodule update --init --depth 1 clients/android
+"$retry" git -C "$tree" submodule update --init --depth 1 clients/android
 client="$tree/clients/android"
 pinned=$(git -C "$client" rev-parse HEAD)
 
 want="Bump version $version"
 ref=$(awk -v v="$version" '$1 == v { print $2; exit }' "$(dirname "$0")/../android-client.ref" 2>/dev/null || true)
 if [ -n "$ref" ]; then
-  git -C "$client" fetch -q --depth 1 origin "$ref"
+  "$retry" git -C "$client" fetch -q --depth 1 origin "$ref"
   git -C "$client" -c advice.detachedHead=false checkout -q "$ref"
   subject=$(git -C "$client" log -1 --format=%s)
   echo "android-client: android-client.ref commit for $version: $ref ($subject)"
-  [ "$subject" = "$want" ] || echo "::warning::android-client.ref: $ref is \"$subject\", not \"$want\""
+  [ "$subject" = "$want" ] || { echo "::error::android-client.ref: $ref is \"$subject\", not \"$want\"" >&2; exit 1; }
 else
-  git -C "$client" fetch -q --depth 300 origin dev
+  "$retry" git -C "$client" fetch -q --depth 300 origin dev
   match=$(git -C "$client" log --format='%H %s' FETCH_HEAD |
     awk -v want="$want" '{ hash = $1; sub(/^[^ ]+ /, ""); if ($0 == want && found == "") found = hash } END { print found }')
   if [ -n "$match" ]; then
@@ -53,5 +54,5 @@ else
     exit 1
   fi
 fi
-git -C "$client" submodule update --init --recursive --depth 1
+"$retry" git -C "$client" submodule update --init --recursive --depth 1
 echo "android-client: $(grep VERSION_NAME "$client/version.properties")"
