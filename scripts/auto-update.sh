@@ -123,13 +123,9 @@ if [ -n "$latest" ]; then
   assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
   missing=
   grep -q '\.apk$' <<< "$assets" || missing+=" apk"
-  # Only releases with the native Windows client's script (sing-box 1.15.0-beta.2
-  # and later): build.yml no longer has the old Electron client's jobs.
-  # (Asked of GitHub: this checkout is shallow and has no tags.)
-  if ! grep -q '^SFW_.*\.exe$' <<< "$assets" &&
-    gh api --silent "repos/$repo/contents/scripts/windows-client.sh?ref=$latest" 2>/dev/null; then
-    missing+=" sfw"
-  fi
+  for arch in amd64 arm64; do
+    grep -qx "SFW_windows_$arch.exe" <<< "$assets" || { missing+=" sfw"; break; }
+  done
   for arch in amd64 arm64; do
     grep -qx "sing-box_darwin_$arch.tar.gz" <<< "$assets" || missing+=" macos-$arch"
   done
