@@ -356,8 +356,13 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	response, err := http3Transport.RoundTrip(request.WithContext(attempt.watch(authCtx)))
 	if err != nil {
 		attempt.failed("", err)
-		if quicConn != nil {
-			quicConn.CloseWithError(0, "")
+		// hachimi: a canceled request leaves its dial running, which still
+		// sets quicConn. Close cancels the dial and waits for its end.
+		if closer, ok := http3Transport.(io.Closer); ok {
+			closer.Close()
+			if quicConn != nil {
+				quicConn.CloseWithError(0, "")
+			}
 		}
 		rawConn.Close()
 		return nil, err
