@@ -56,6 +56,7 @@
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }, // 不要混淆就省略
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
+  // "handshake_ports": 3, // 新连接同时从几个源端口握手，1-4；1 为关闭
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
   // "download": { "server_port": 8443, "mambo": false }, // 下载单独用一条连接
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -83,6 +84,16 @@
 - 两条同时建立，服务端按一个只在加密层内出现的随机 ID 配对。任何一条建不起来或断开，另一条也随之结束，不会退回单条连接。
 - 两端都要用支持此选项的版本。服务端太旧时报 `the server does not support download on a connection of its own`，出站不可用。
 - 不能与 `server_ports` 同用。
+
+## 多端口握手
+
+新连接从 `handshake_ports` 个源端口各发起一次握手，彼此错开 10 ms，用最先完成的那个（和 Happy Eyeballs，RFC 8305，对地址的做法一样）。这样只有每个端口都丢包时才要等超时；路由随源端口变化时，最先回应的通常也是快的线路。只有这一条去认证，其余完成握手后关闭。
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `handshake_ports` | `3` | 1–4，写在出站上；`1` 为关闭。没设 `obfs` 又开着 Chrome 模式时默认 `1`：握手在外面看得见，而浏览器不会同时开三条 |
+
+普通 UDP 和 [`mambo`](mambo.zh-CN.md) 用同一套规则，`download` 的两条连接各自适用，也可以和 `path_selection` 或 `server_ports` 同用。只用于客户端，服务端用任何 hachimi 或 hysteria2 都行。每多一个端口，每条新连接多一次服务端 TLS 握手，来回各多几 KB。
 
 ## 实测选路
 
@@ -154,7 +165,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 
 某一秒丢包达到 10%（至少 100 个包）、平滑 RTT 超过最小值两倍或出现 `stall:` 时，`trace: detail` 按每 0.5 秒一个值列出前后共 10 秒。每条连接 30 秒内最多一次。
 
-`event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
+`event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`handshake_ports` 多于 1 时，`event: open` 里的 `port=2/3` 是用上的那个端口，时间从第一个端口发起时算；全部失败才记一次失败。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
 
 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
 

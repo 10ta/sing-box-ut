@@ -49,6 +49,9 @@ type ClientOptions struct {
 	Congestion congestion.Options
 	// hachimi: measured path selection (paths.go); off unless Enabled.
 	PathSelection PathSelectionOptions
+	// hachimi: how many source ports a new connection shakes hands from at
+	// once (handshake_ut.go), up to 4; 0 is 1.
+	HandshakePorts int
 	// hachimi: a second connection for the download (split_ut.go); nil: one for both.
 	Download *DownloadOptions
 }
@@ -73,6 +76,7 @@ type Client struct {
 	udpDisabled     bool
 	congestion      congestion.Options
 	pathSelection   PathSelectionOptions
+	handshakePorts  int
 	onPathSwitch    func()  // tests
 	download        *Client // opens the download connections (split_ut.go)
 
@@ -134,6 +138,9 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if options.PathSelection.Enabled && len(options.ServerPorts) > 0 {
 		return nil, E.New("path_selection and server_ports (port hopping) cannot be used together")
 	}
+	if options.HandshakePorts < 0 || options.HandshakePorts > maxHandshakePorts {
+		return nil, E.New("handshake_ports must be between 1 and ", maxHandshakePorts)
+	}
 	options.Congestion.Trace = options.Trace && options.Logger != nil
 	var serverPorts []uint16
 	if len(options.ServerPorts) > 0 {
@@ -161,6 +168,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		udpDisabled:     options.UDPDisabled,
 		congestion:      options.Congestion,
 		pathSelection:   options.PathSelection,
+		handshakePorts:  options.HandshakePorts,
 		download:        download,
 	}, nil
 }
@@ -272,12 +280,20 @@ func (c *Client) packetCodec() quic.PacketCodec {
 
 // offerNew opens one connection; split is its header (split_ut.go) or empty.
 func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnection, error) {
+	if c.handshakePorts > 1 {
+		return c.offerRace(ctx, split)
+	}
+	return c.offerOn(ctx, c.newAttempt(split), split, nil)
+}
+
+// offerOn opens one connection from one socket. With claim, it authenticates
+// only if claim says so once the handshake is complete.
+func (c *Client) offerOn(ctx context.Context, attempt *attempt, split string, claim func() bool) (*clientQUICConnection, error) {
 	dialCtx := ctx
 	hopCtx := c.ctx
 	if hopCtx == nil {
 		hopCtx = context.Background()
 	}
-	attempt := c.newAttempt(split)
 	firstDial := true
 	dialFunc := func(serverAddr M.Socksaddr) (net.Conn, error) {
 		currentCtx := hopCtx
@@ -311,19 +327,28 @@ func (c *Client) offerNew(ctx context.Context, split string) (*clientQUICConnect
 			return nil, err
 		}
 	}
+	var fecConn *fecClientConn
 	if c.meowFEC {
-		fecConn := newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
+		fecConn = newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
 		fecConn.limiter = c.congestion.Limiter
-		c.fecConn.Store(fecConn)
 		if attempt != nil {
 			attempt.fec = fecConn
 		}
 		rawConn = fecConn
 	}
 	codec := c.packetCodec()
-	return c.authenticateAndWrap(ctx, attempt, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
-		return qtls.CreateTransport(rawConn, quicConnPtr, c.tlsConfig, c.quicConfig, codec)
+	conn, err := c.authenticateAndWrap(ctx, attempt, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {
+		// CreateTransport writes to the config; other sockets may be using it.
+		transport, err := qtls.CreateTransport(rawConn, quicConnPtr, c.tlsConfig, c.quicConfig.Clone(), codec)
+		if err == nil && claim != nil {
+			err = admit(transport, claim)
+		}
+		return transport, err
 	})
+	if err == nil && fecConn != nil {
+		c.fecConn.Store(fecConn)
+	}
+	return conn, err
 }
 
 func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, split string, rawConn io.Closer, createTransport func(quicConnPtr **quic.Conn) (http.RoundTripper, error)) (*clientQUICConnection, error) {

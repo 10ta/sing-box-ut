@@ -56,6 +56,7 @@ Client (`outbounds`):
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }, // omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
+  // "handshake_ports": 3, // source ports a new connection shakes hands from at once, 1-4; 1 = off
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
   // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -83,6 +84,16 @@ Everything else (password, `obfs`, `tls`, `max_mbps`, `path_selection`, the othe
 - Both open at the same time, and a random ID known only inside the encryption joins them on the server. If either cannot open, or ends, so does the other. Nothing falls back to one connection.
 - Both ends need a version with this option. An older server is reported as `the server does not support download on a connection of its own`; the outbound then fails.
 - Not together with `server_ports`.
+
+## Handshake from several ports
+
+A new connection shakes hands from `handshake_ports` source ports, 10 ms apart, and uses the one that completes first (as Happy Eyeballs, RFC 8305, does with addresses). A lost handshake packet then means waiting for a timeout only if every port loses one, and where the route depends on the source port the first to answer is usually a fast one. Only that one authenticates; the others complete and close.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `handshake_ports` | `3` | 1–4, on the outbound; `1` turns it off. Without `obfs` and with the Chrome parrot the default is `1`: the handshakes are visible there, and a browser does not open three. |
+
+The rule is the same for plain UDP and [`mambo`](mambo.md), for each connection of a `download` pair, and with `path_selection` or `server_ports`. Client only: any hachimi or hysteria2 server will do. Each extra port costs a TLS handshake on the server and a few KB in each direction, once per connection.
 
 ## Path selection
 
@@ -154,7 +165,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 
 `trace: detail` gives one value per 0.5 s for the 10 s around a second with 10% loss or more (of 100 packets), a smoothed RTT above twice the minimum, or a `stall:`. At most one per connection in 30 s.
 
-`event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
+`event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. With several `handshake_ports`, `port=2/3` in `event: open` is the one in use, times count from the first, and a failure is logged once, when all have failed. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
 
 A client TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
 

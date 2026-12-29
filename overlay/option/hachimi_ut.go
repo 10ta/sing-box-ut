@@ -42,8 +42,12 @@ type HachimiOutboundOptions struct {
 	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 	DisableChromeParrot    bool                           `json:"disable_chrome_parrot,omitempty"`
-	PathSelection          *HachimiPathSelection          `json:"path_selection,omitempty"`
-	Download               *HachimiDownloadOptions        `json:"download,omitempty"`
+	// HandshakePorts is how many source ports a new connection shakes hands
+	// from at once, 1 to 4; the first to complete is used. Default 3, or 1
+	// where the handshakes are in plain sight as those of Chrome.
+	HandshakePorts int                     `json:"handshake_ports,omitempty"`
+	PathSelection  *HachimiPathSelection   `json:"path_selection,omitempty"`
+	Download       *HachimiDownloadOptions `json:"download,omitempty"`
 }
 
 // HachimiDownloadOptions gives the download a connection of its own, as the

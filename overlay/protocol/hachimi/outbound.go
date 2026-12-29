@@ -101,11 +101,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			InitialPacketSize:       options.InitialPacketSize,
 			DisablePathMTUDiscovery: options.DisablePathMTUDiscovery,
 		},
-		UDPDisabled:   !common.Contains(networkList, N.NetworkUDP),
-		ChromeParrot:  !options.DisableChromeParrot,
-		Congestion:    congestionSettings,
-		PathSelection: pathSelectionOptions(options.PathSelection),
-		Download:      download,
+		UDPDisabled:    !common.Contains(networkList, N.NetworkUDP),
+		ChromeParrot:   !options.DisableChromeParrot,
+		Congestion:     congestionSettings,
+		PathSelection:  pathSelectionOptions(options.PathSelection),
+		HandshakePorts: handshakePorts(options),
+		Download:       download,
 	})
 	if err != nil {
 		return nil, err
@@ -198,4 +199,16 @@ func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSele
 		ProbeInterval: time.Duration(options.ProbeInterval),
 		Margin:        time.Duration(options.Margin),
 	}
+}
+
+// handshakePorts is one default for every carrier. Only a client that shows
+// the handshake of Chrome keeps to one: a browser does not open three.
+func handshakePorts(options option.HachimiOutboundOptions) int {
+	if options.HandshakePorts != 0 {
+		return options.HandshakePorts
+	}
+	if options.Obfs == nil && !options.DisableChromeParrot {
+		return 1
+	}
+	return hachimi.DefaultHandshakePorts
 }
