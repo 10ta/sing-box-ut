@@ -2,6 +2,7 @@ package mambo
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 	"time"
 
@@ -356,6 +357,21 @@ func TestIdleAnswersWithReset(t *testing.T) {
 	}
 	if len(b.out) != 1 || b.out[0][13] != RST || !bytes.Equal(b.out[0][4:8], []byte{0, 0, 0, 42}) {
 		t.Fatalf("%d segments for 100 strays, want one reset", len(b.out))
+	}
+}
+
+// The reset that ends a connection carries its sequence number: a firewall on
+// the way drops another one and keeps the connection.
+func TestResetInSequence(t *testing.T) {
+	b := newBench(t)
+	b.establish()
+	want := binary.BigEndian.AppendUint32(nil, b.session.seq)
+	syn := mimictest.Wire{Src: remote4, Dst: local4, Seq: 9, Flags: SYN, Window: 0xffff}.Bytes()
+	if event, _ := b.receive(syn); event != Reset {
+		t.Fatalf("event %v", event)
+	}
+	if len(b.out) != 1 || b.out[0][13] != RST || !bytes.Equal(b.out[0][4:8], want) {
+		t.Fatalf("%d segments, want one reset at %x", len(b.out), want)
 	}
 }
 

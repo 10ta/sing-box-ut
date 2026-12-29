@@ -322,7 +322,7 @@ func (s *Session) Inbound(now time.Duration, seg *Segment) Event {
 			s.acknowledge()
 			return None
 		}
-		s.control(RST, 0, 0, 0)
+		s.control(RST, s.seq, 0, 0)
 		return s.lost(now, Reset)
 	}
 	s.updateWindow(seg)
