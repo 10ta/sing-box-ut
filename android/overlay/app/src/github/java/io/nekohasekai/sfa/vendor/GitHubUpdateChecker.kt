@@ -24,7 +24,7 @@ import java.io.Closeable
 class GitHubUpdateChecker : Closeable {
     companion object {
         // @UT_REPOSITORY@ is replaced at build time with $GITHUB_REPOSITORY.
-        private const val RELEASES_URL = "https://api.github.com/repos/@UT_REPOSITORY@/releases?per_page=10"
+        private const val RELEASES_URL = "https://api.github.com/repos/@UT_REPOSITORY@/releases?per_page=30"
 
         // Releases signed with a throwaway key end in _throwaway-key.apk and
         // are skipped: they cannot update an installed APK.
@@ -53,10 +53,11 @@ class GitHubUpdateChecker : Closeable {
         }
         val releases = json.decodeFromString<List<GitHubRelease>>(content)
 
-        // Newest first. The first release with a usable APK is the newest
+        // Newest first; GitHub lists the releases of one day by tag as text,
+        // ut.9 before ut.13. The first release with a usable APK is the newest
         // build: a release without one (its APK failed, a backfill pending)
         // is passed over.
-        for (release in releases) {
+        for (release in releases.sortedByDescending { it.publishedAt.orEmpty() }) {
             if (release.draft) continue
             val apkAsset = release.assets.find { it.name.endsWith(APK_SUFFIX) } ?: continue
             val metadataAsset = release.assets.find { it.name.endsWith(METADATA_SUFFIX) } ?: continue
@@ -107,6 +108,8 @@ class GitHubUpdateChecker : Closeable {
         val draft: Boolean = false,
         val prerelease: Boolean = false,
         @SerialName("html_url") val htmlUrl: String = "",
+        // ISO 8601 in UTC: sorts as text. Null in a draft.
+        @SerialName("published_at") val publishedAt: String? = null,
         val assets: List<GitHubAsset> = emptyList(),
     ) {
         val version: String get() = tagName.removePrefix("v")
