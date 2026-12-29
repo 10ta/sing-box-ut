@@ -32,7 +32,7 @@ WORKERS, ROUNDS = 6, 30
 SLOWER = 0.2
 # What the other ports may cost the server for each new connection, its CPU in
 # ms and the traffic both ways in kB.
-COST_CPU, COST_KB = 10, 60
+COST_CPU, COST_KB = 6, 50
 # As long as a small page: a shorter answer than 128 bytes has no repairs.
 QUESTION = os.urandom(1000)
 
@@ -187,10 +187,10 @@ def scenario(lab, options):
             side_by_side([variant], done, 5)
             check(not errors, errors)
             return len(done[variant[0]])
-        two = [('mambo two', builds['new'], PORT, True, None, 2), ('udp two', builds['new'], PORT + 1, False, None, 2)]
-        for v in two:
+        more = [('mambo three', builds['new'], PORT, True, None, 3), ('udp three', builds['new'], PORT + 1, False, None, 3)]
+        for v in more:
             opened[v[0]], stages[v[0]] = [], []
-        return cost(new, [v for v in variants + two if '+' not in v[0]], alone)
+        return cost(new, [v for v in variants + more if '+' not in v[0]], alone)
 
     side_by_side(variants, times, ROUNDS)
 

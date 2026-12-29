@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	// DefaultHandshakePorts is for the outbound; ClientOptions default to 1.
-	DefaultHandshakePorts = 3
+	// DefaultHandshakePorts is for the outbound; ClientOptions default to 1. A
+	// third port gains little more and costs the server as much as the second.
+	DefaultHandshakePorts = 2
 	maxHandshakePorts     = 4
 
 	// Losses come in bursts, and a server near by answers before the next port

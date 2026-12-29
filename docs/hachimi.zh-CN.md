@@ -56,7 +56,7 @@
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }, // 不要混淆就省略
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
-  // "handshake_ports": 3, // 新连接同时从几个源端口握手，1-4；1 为关闭
+  // "handshake_ports": 2, // 新连接同时从几个源端口握手，1-4；1 为关闭
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
   // "download": { "server_port": 8443, "mambo": false }, // 下载单独用一条连接
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -91,9 +91,9 @@
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
-| `handshake_ports` | `3` | 1–4，写在出站上；`1` 为关闭。没设 `obfs` 又开着 Chrome 模式时默认 `1`：握手在外面看得见，而浏览器不会同时开三条 |
+| `handshake_ports` | `2` | 1–4，写在出站上；`1` 为关闭。没设 `obfs` 又开着 Chrome 模式时默认 `1`：握手在外面看得见，而浏览器不会同时开几条 |
 
-普通 UDP 和 [`mambo`](mambo.zh-CN.md) 用同一套规则，`download` 的两条连接各自适用，也可以和 `path_selection` 或 `server_ports` 同用。只用于客户端，服务端用任何 hachimi 或 hysteria2 都行。每多一个端口，每条新连接多一次服务端 TLS 握手，来回各多几 KB。
+普通 UDP 和 [`mambo`](mambo.zh-CN.md) 用同一套规则，`download` 的两条连接各自适用，也可以和 `path_selection` 或 `server_ports` 同用。只用于客户端，服务端用任何 hachimi 或 hysteria2 都行。每多一个端口，每条新连接多一次服务端 TLS 握手（CPU 1–2 ms），开 `fec` 时来回合计多 25–40 KB。丢包很重，或线路快慢随源端口差很多时，可以调大。
 
 ## 实测选路
 

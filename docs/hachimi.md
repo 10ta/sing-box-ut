@@ -56,7 +56,7 @@ Client (`outbounds`):
   "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>" }, // omit for none
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
-  // "handshake_ports": 3, // source ports a new connection shakes hands from at once, 1-4; 1 = off
+  // "handshake_ports": 2, // source ports a new connection shakes hands from at once, 1-4; 1 = off
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
   // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -91,9 +91,9 @@ A new connection shakes hands from `handshake_ports` source ports, 10 ms apart, 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `handshake_ports` | `3` | 1–4, on the outbound; `1` turns it off. Without `obfs` and with the Chrome parrot the default is `1`: the handshakes are visible there, and a browser does not open three. |
+| `handshake_ports` | `2` | 1–4, on the outbound; `1` turns it off. Without `obfs` and with the Chrome parrot the default is `1`: the handshakes are visible there, and a browser does not open several. |
 
-The rule is the same for plain UDP and [`mambo`](mambo.md), for each connection of a `download` pair, and with `path_selection` or `server_ports`. Client only: any hachimi or hysteria2 server will do. Each extra port costs a TLS handshake on the server and a few KB in each direction, once per connection.
+The rule is the same for plain UDP and [`mambo`](mambo.md), for each connection of a `download` pair, and with `path_selection` or `server_ports`. Client only: any hachimi or hysteria2 server will do. Each extra port costs the server a TLS handshake (1–2 ms of CPU) and, with `fec`, 25–40 KB in both directions together, once per connection. More ports help on routes with heavy loss or where the source port matters much.
 
 ## Path selection
 

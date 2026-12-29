@@ -202,7 +202,7 @@ func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSele
 }
 
 // handshakePorts is one default for every carrier. Only a client that shows
-// the handshake of Chrome keeps to one: a browser does not open three.
+// the handshake of Chrome keeps to one: a browser does not open several.
 func handshakePorts(options option.HachimiOutboundOptions) int {
 	if options.HandshakePorts != 0 {
 		return options.HandshakePorts
