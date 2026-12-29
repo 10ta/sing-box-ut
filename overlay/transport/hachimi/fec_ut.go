@@ -97,10 +97,10 @@ const (
 	fecMaxPacket = meowMaxPacket - (fecPrefix + fecReportSize + fecSourceBody)
 
 	fecSmall      = 128 // bytes; less may be an acknowledgment
-	fecQuiet      = 2 * time.Millisecond
 	fecSure       = 0.995
 	fecMaxLoss    = 0.8
 	fecMaxSources = 64
+	fecQuiet      = 2 * time.Millisecond
 	fecSmallGroup = 512
 	fecCertain    = 0.999
 
@@ -403,10 +403,13 @@ func (s *fecSender) waitLocked(small bool) {
 		return
 	}
 	s.soon = !small
-	if small {
-		s.timer.Reset(fecSmallTime)
-	} else {
+	switch {
+	case s.window == nil:
 		s.timer.Reset(fecQuiet)
+	case small:
+		s.timer.Reset(fecSmallTime)
+	default:
+		s.timer.Reset(fecTime)
 	}
 }
 

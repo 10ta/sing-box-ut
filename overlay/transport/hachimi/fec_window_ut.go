@@ -12,10 +12,12 @@ package hachimi
 //   - In a steady flow that puts single repairs between the packets, as many
 //     as the path loses and a margin over the hundreds of packets that share
 //     them. A shortfall is made up by the repairs that follow.
-//   - After the last packet nothing follows. Once there has been none for
-//     fecQuiet, all of them are due at once, and the losses are taken to come
-//     together as they did so far (lossWindow.clump): a shortfall now waits a
-//     round trip for QUIC.
+//   - A packet that nothing has followed when its time is up was the last one.
+//     Then the losses are taken to come together as they did so far
+//     (lossWindow.clump): a shortfall now waits a round trip for QUIC. To take
+//     a shorter silence for the end costs a third of the data on a lossy path:
+//     repairs hold up the data behind them (max_mbps), which looks like an end
+//     and calls for more repairs.
 //   - A small packet, below fecSmall, may be an acknowledgment, which the next
 //     one replaces, or a keystroke, which nothing does; below QUIC the two look
 //     alike. It gets more time, fecSmallTime, and a flow of acknowledgments
@@ -30,7 +32,7 @@ import (
 )
 
 const (
-	fecTime      = 6 * time.Millisecond
+	fecTime      = 6 * time.Millisecond // 2 ms are too few for an end, see above
 	fecSmallTime = 10 * time.Millisecond
 	// How far back a repair reaches: at most so long and so many packets. What
 	// is older QUIC sends again by itself.

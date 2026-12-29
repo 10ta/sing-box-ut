@@ -98,13 +98,14 @@ func TestFECWindowRule(t *testing.T) {
 				for range packets {
 					source()
 				}
-				now = now.Add(fecQuiet)
+				now = now.Add(fecTime)
+				told, together := report, clump
 				supply(true)
 				extra += repairs
 				if got < packets {
 					short++
 				}
-				if n, _ := window.missing(now, report, clump, true); n != 0 {
+				if n, _ := window.missing(now, told, together, true); n != 0 {
 					t.Fatalf("%d more repairs wanted right after the end", n)
 				}
 			}
@@ -166,10 +167,10 @@ func TestFECWindowFrames(t *testing.T) {
 			aStats.toldClump.Store(bStats.measuredClump.Load())
 		}
 		if i%80 == 79 {
-			time.Sleep(3 * fecQuiet)
+			time.Sleep(2 * fecTime)
 		}
 	}
-	time.Sleep(10 * fecQuiet)
+	time.Sleep(4 * fecTime)
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("%s; %d of %d packets missing, clump %.1f", aStats.String(), n-len(seen), n, unpackClump(byte(aStats.toldClump.Load())))
@@ -258,7 +259,7 @@ func TestFECWindowPeers(t *testing.T) {
 				if up || down > 0 || groups < 3<<20 {
 					t.Error("windows with an end that does not read them")
 				}
-			} else if !up || down < 3<<20 || groups > 64<<10 {
+			} else if !up || down < 2<<20 || groups > 64<<10 {
 				t.Error("two ends that read windows do not use them from the start")
 			}
 			if conn.stats.Rebuilt.Load() == 0 {

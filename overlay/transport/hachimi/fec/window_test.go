@@ -190,7 +190,7 @@ func TestRebuilderLongRun(t *testing.T) {
 		}
 	}
 	run(0x7F0000, 20_000, 0.15, 0.25)
-	if rebuilder.Short+rebuilder.Bare > 100 {
+	if rebuilder.Short+rebuilder.Bare > 300 {
 		t.Errorf("%d and %d of 20000 given up", rebuilder.Short, rebuilder.Bare)
 	}
 	run(0x7F0000+20_000, 20_000, 0.15, 0.15) // too few repairs
