@@ -274,7 +274,9 @@ func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss fl
 	l.relay = startLedgerRelay(t, server, fecMode.meow, delay, loss)
 	l.options = tracedOptions(t, ctx, fecMode, M.SocksaddrFromNet(l.relay.listener.LocalAddr()), l.clientLogs)
 	l.options.ChromeParrot = true
-	l.options.PathSelection = PathSelectionOptions{Enabled: true}
+	// Candidates are probed, which the ledger counts, but none can win: the
+	// paths are equal, and a switch would move the connection to another path.
+	l.options.PathSelection = PathSelectionOptions{Enabled: true, Margin: time.Second}
 	return l
 }
 
