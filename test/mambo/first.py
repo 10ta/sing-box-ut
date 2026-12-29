@@ -26,7 +26,7 @@ from e2e import TARGET, Target, percentile, receive  # noqa: E402
 from lab import C, PORT, R, S, SERVER, Failure, Lab, check, enter, run  # noqa: E402
 
 DELAY, UP, DOWN = 70, 3, 25
-WORKERS, ROUNDS = 6, 12
+WORKERS, ROUNDS = 6, 30
 # What a pair of connections may take longer than two on their own, on average.
 SLOWER = 0.2
 
@@ -56,7 +56,7 @@ def configs(directory):
             'log': {'level': 'debug', 'timestamp': True},
             'inbounds': [{'type': 'socks', 'tag': 'socks', 'listen': '127.0.0.1', 'listen_port': socks}],
             'outbounds': [{
-                'type': 'hachimi', 'tag': 'out', 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
+                'type': 'hachimi', 'tag': 'out', 'hachimi_trace': True, 'server': SERVER[4], 'server_port': port, **({'mambo': True} if mambo else {}),
                 **({'download': download} if download else {}),
                 'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
                 'path_selection': {'enabled': True, 'candidates': 3, **({'handshake_ports': ports} if ports else {})},
@@ -114,7 +114,7 @@ def scenario(lab, options):
     for device, loss in (('mbrs', up), ('mbrc', down)):
         run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', 'loss', f'{loss}%', ns=R)
 
-    times, opened, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
+    times, opened, stages, errors = {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, {v[0]: [] for v in variants}, []
 
     def work(n, variant, binary, port, mambo, download=None, ports=None):
         socks = 1100 + n
@@ -125,7 +125,11 @@ def scenario(lab, options):
             try:
                 process = lab.start(f'client-{n}', [binary, '--disable-color', 'run', '-c', path], C, 'sing-box started')
                 times[variant].append(first(socks))
-                opened[variant] += re.findall(r'established in ([\d.]+m?s)', process.log())[:1]
+                log = process.log()
+                opened[variant] += re.findall(r'established in ([\d.]+m?s)', log)[:1]
+                if found := re.findall(r'event: open .*? quic=([\d.]+)s auth=([\d.]+)s(?: port=(\d))?', log):
+                    quic, auth = max(float(f[0]) for f in found), max(float(f[1]) for f in found)
+                    stages[variant].append((quic, auth, times[variant][-1] - quic - auth, found[0][2]))
                 process.stop()
             except Exception as error:
                 errors.append(f'{variant}: {error!r}')
@@ -144,6 +148,13 @@ def scenario(lab, options):
         if opened[variant]:
             outer = [float(v[:-2]) / 1000 if v.endswith('ms') else float(v[:-1]) for v in opened[variant]]
             print(f'  {"":14} of that the outer connection: p50 {percentile(outer, .5):.2f} p90 {percentile(outer, .9):.2f} max {max(outer):.2f}')
+        for i, stage in enumerate(('QUIC handshake', 'authentication', 'the rest')):
+            part = [s[i] for s in stages[variant]]
+            print(f'  {"":14} {stage}: p50 {percentile(part, .5):.2f} p90 {percentile(part, .9):.2f} p95 {percentile(part, .95):.2f}, '
+                  f'mean {sum(part) / max(len(part), 1):.3f}')
+        ports = [s[3] for s in stages[variant] if s[3]]
+        if ports:
+            print(f'  {"":14} port used: ' + ', '.join(f'{p}: {ports.count(p)}' for p in sorted(set(ports))))
     check(not errors, errors)
     for variant, bound in (('new mambo', 2), ('new udp', 1.2)):
         p90 = percentile(times[variant], .9)
