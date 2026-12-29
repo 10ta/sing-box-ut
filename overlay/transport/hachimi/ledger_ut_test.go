@@ -95,6 +95,7 @@ type ledgerRelay struct {
 	rand      *rand.Rand
 	paths     []*ledgerPath // in the order they appeared
 	ports     []int         // of their client
+	sockets   []*net.UDPConn
 	upstreams map[string]*net.UDPConn
 	byClient  map[string]*ledgerPath
 }
@@ -125,7 +126,7 @@ func startLedgerRelay(t *testing.T, server M.Socksaddr, password string, delay t
 		listener.Close()
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		for _, conn := range r.upstreams {
+		for _, conn := range r.sockets {
 			conn.Close()
 		}
 	})
@@ -186,6 +187,7 @@ func (r *ledgerRelay) loop() {
 				return
 			}
 			raisePathBuffers(upstream)
+			r.sockets = append(r.sockets, upstream)
 			path = new(ledgerPath)
 			r.byClient[key], r.upstreams[key] = path, upstream
 			r.paths = append(r.paths, path)
@@ -208,9 +210,13 @@ func (r *ledgerRelay) back(path *ledgerPath, upstream *net.UDPConn, client *net.
 	}
 }
 
-func (r *ledgerRelay) count() int {
+// next makes a new path of every address from here on, and returns how many
+// there were: the system gives the port of a closed socket to another one.
+func (r *ledgerRelay) next() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	clear(r.byClient)
+	clear(r.upstreams)
 	return len(r.paths)
 }
 
@@ -232,12 +238,13 @@ func (m ledgerMain) port() int {
 // books returns that path, and the sum of the others: candidates of path
 // selection.
 func (r *ledgerRelay) books(first ledgerMain) (conn, others ledgerPath) {
-	port := first.port()
+	port, found := first.port(), false
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := first.from; i < len(r.paths); i++ {
-		if r.ports[i] == port {
-			conn = conn.add(*r.paths[i])
+		if !found && r.ports[i] == port { // a later client can get the port too
+			found = true
+			conn = *r.paths[i]
 		} else {
 			others = others.add(*r.paths[i])
 		}
@@ -274,7 +281,9 @@ func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss fl
 	l.relay = startLedgerRelay(t, server, fecMode.meow, delay, loss)
 	l.options = tracedOptions(t, ctx, fecMode, M.SocksaddrFromNet(l.relay.listener.LocalAddr()), l.clientLogs)
 	l.options.ChromeParrot = true
-	l.options.PathSelection = PathSelectionOptions{Enabled: true}
+	// Candidates are measured but never win: all paths are equal, and the books
+	// are those of one path.
+	l.options.PathSelection = PathSelectionOptions{Enabled: true, Margin: time.Second}
 	return l
 }
 
@@ -288,7 +297,7 @@ func (l *ledger) open(t *testing.T, ctx context.Context) (client *Client, first 
 		t.Fatal(err)
 	}
 	client.onPathSwitch = func() { l.switches.Add(1) }
-	first = ledgerMain{client, l.relay.count()}
+	first = ledgerMain{client, l.relay.next()}
 	l.mains = append(l.mains, first)
 	return client, first
 }
