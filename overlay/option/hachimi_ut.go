@@ -64,6 +64,10 @@ type HachimiPathSelection struct {
 	Candidates    int                `json:"candidates,omitempty"`
 	ProbeInterval badoption.Duration `json:"probe_interval,omitempty"`
 	Margin        badoption.Duration `json:"margin,omitempty"`
+
+	// How many source ports a new connection shakes hands from at once, 1 to
+	// 4; the first to complete is used. Default 3.
+	HandshakePorts int `json:"handshake_ports,omitempty"`
 }
 
 // HachimiExperimentalCongestion overrides the controller's constants for

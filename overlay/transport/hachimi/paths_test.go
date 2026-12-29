@@ -413,6 +413,8 @@ func TestPathSelectionOptions(t *testing.T) {
 		{Enabled: true, Candidates: -1},
 		{Enabled: true, ProbeInterval: 10 * time.Millisecond},
 		{Enabled: true, Margin: -time.Millisecond},
+		{Enabled: true, HandshakePorts: -1},
+		{Enabled: true, HandshakePorts: 5},
 	} {
 		if err := bad.normalize(false); err == nil {
 			t.Errorf("%+v accepted", bad)

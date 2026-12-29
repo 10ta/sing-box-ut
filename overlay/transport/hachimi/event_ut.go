@@ -2,7 +2,7 @@ package hachimi
 
 // The events of a connection, with hachimi_trace:
 //
-//	event: open c=… role=… local=… peer=… outer=0.16s quic=0.32s auth=0.15s
+//	event: open c=… role=… local=… peer=… outer=0.16s quic=0.32s auth=0.15s port=1/3
 //	event: fail c=… role=… peer=… stage=quic after=15.0s rx=0 reason="…"
 //	event: close c=… role=… by=timeout life=93.1s sent=… received=… reason="…"
 //
@@ -40,6 +40,11 @@ type attempt struct {
 	outer  outerConn
 	fec    *fecClientConn
 	shaken atomic.Int64 // when the QUIC handshake was done, from start
+
+	// One of several ports (handshake_ut.go): the race says which failure
+	// counts.
+	port, ports int
+	failure     string
 }
 
 func (c *Client) newAttempt(split string) *attempt {
@@ -47,6 +52,20 @@ func (c *Client) newAttempt(split string) *attempt {
 		return nil
 	}
 	return &attempt{client: c, label: traceLabel(split), start: time.Now()}
+}
+
+// on is the attempt of one of several ports, timed from the first.
+func (a *attempt) on(port, ports int) *attempt {
+	if a == nil {
+		return nil
+	}
+	return &attempt{client: a.client, label: a.label, start: a.start, port: port, ports: ports}
+}
+
+func (a *attempt) logFailure() {
+	if a != nil && a.failure != "" {
+		a.client.logger.Info(a.failure)
+	}
 }
 
 func (a *attempt) dialed(conn net.Conn) {
@@ -77,7 +96,11 @@ func (a *attempt) opened(quicConn *quic.Conn) {
 		}
 	}
 	shaken := time.Duration(a.shaken.Load())
-	a.client.logger.Info(line, " quic=", seconds(shaken), " auth=", seconds(time.Since(a.start)-shaken))
+	line += " quic=" + seconds(shaken) + " auth=" + seconds(time.Since(a.start)-shaken)
+	if a.ports > 1 {
+		line += fmt.Sprintf(" port=%d/%d", a.port, a.ports)
+	}
+	a.client.logger.Info(line)
 }
 
 func (a *attempt) failed(stage string, err error) {
@@ -99,7 +122,12 @@ func (a *attempt) failed(stage string, err error) {
 		rx := a.fec.stats.rx.sample()
 		line += fmt.Sprint(" rx=", rx.source+rx.repair+rx.plain+rx.tally)
 	}
-	a.client.logger.Info(line, fmt.Sprintf(" reason=%q", err.Error()))
+	line += fmt.Sprintf(" reason=%q", err.Error())
+	if a.ports > 1 {
+		a.failure = line
+		return
+	}
+	a.client.logger.Info(line)
 }
 
 // closedBy says which side ended a connection, from its context's cause.

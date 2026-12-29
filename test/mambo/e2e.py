@@ -82,7 +82,8 @@ def configure(directory, carrier, split=False):
             'server': SERVER[4], 'server_port': PORT, **({'mambo': True} if carrier == 'mambo' else {}),
             **({'download': {'server_port': PORT + 1, 'mambo': carrier == 'udp'}} if split else {}),
             'password': password, 'obfs': obfs, 'disable_chrome_parrot': True,
-            'path_selection': {'enabled': True, 'candidates': 3},
+            # One port: the slow path must be that of the handshake.
+            'path_selection': {'enabled': True, 'candidates': 3, 'handshake_ports': 1},
             'tls': {'enabled': True, 'server_name': 'mambo.test', 'certificate_path': cert},
         }],
     }
