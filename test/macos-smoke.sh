@@ -53,7 +53,8 @@ through() { # PORT: a request through the proxy
 }
 running() { sudo launchctl print "system/$label" 2>/dev/null | grep -q 'pid = '; }
 
-# A release list with one package. sing-box replaced by FAKE (a script) if given.
+# A release list with one package, after an older release that GitHub may list
+# first (the releases of one day come by tag as text). sing-box replaced by FAKE (a script) if given.
 release() { # VERSION [FAKE]
   local v=$1 stage name sum
   stage=$(mktemp -d)
@@ -66,7 +67,9 @@ release() { # VERSION [FAKE]
   sum=$(shasum -a 256 "$root/releases/$name" | cut -d' ' -f1)
   cat > "$root/releases/list.json" <<JSON
 [
-  { "tag_name": "v$v", "draft": false, "prerelease": false, "body": null,
+  { "tag_name": "v0.0.0-ut.9", "draft": false, "prerelease": false, "body": null, "published_at": "2026-01-01T10:00:00Z",
+    "assets": [ { "name": "$name", "browser_download_url": "file://$root/releases/older", "digest": null, "label": null } ] },
+  { "tag_name": "v$v", "published_at": "2026-01-01T12:00:00Z", "draft": false, "prerelease": false, "body": null,
     "assets": [ { "name": "$name", "browser_download_url": "file://$root/releases/$name", "digest": "sha256:$sum", "label": null } ] }
 ]
 JSON

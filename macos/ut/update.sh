@@ -76,15 +76,17 @@ update_config() {
 }
 
 # Newest non-draft release with a package for this architecture, as
-# "tag<TAB>url<TAB>digest". JavaScript for Automation: macOS has neither jq nor
+# "tag<TAB>url<TAB>digest". GitHub lists the releases of one day by tag as text
+# (ut.9 before ut.13), so sort by time. JavaScript for Automation: macOS has neither jq nor
 # python3, and plutil rejects the nulls in GitHub's JSON.
 newest_release() { # FILE
   cat > "$TMP/newest.js" <<'JS'
 ObjC.import('Foundation')
 function run(argv) {
   const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null).js
-  for (const release of JSON.parse(text)) {
-    if (release.draft) continue
+  const published = JSON.parse(text).filter(r => !r.draft)
+  published.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
+  for (const release of published) {
     const asset = (release.assets || []).find(a => a.name.endsWith(argv[1]))
     if (asset) return [release.tag_name, asset.browser_download_url, asset.digest || ''].join('\t')
   }
@@ -97,7 +99,7 @@ JS
 CORE_FILES="sing-box libcronet.dylib VERSION"
 
 update_core() {
-  local api=${UT_RELEASES_URL:-https://api.github.com/repos/$UT_REPOSITORY/releases?per_page=10}
+  local api=${UT_RELEASES_URL:-https://api.github.com/repos/$UT_REPOSITORY/releases?per_page=30}
   local auth=()
   [ -n "$GITHUB_TOKEN" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
   if ! curl -fsSL --max-time 60 -H "Accept: application/vnd.github+json" ${auth[@]+"${auth[@]}"} -o "$TMP/releases.json" "$api"; then

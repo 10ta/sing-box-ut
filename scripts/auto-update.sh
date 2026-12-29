@@ -118,7 +118,8 @@ if [ "$running" != 0 ]; then
   echo "auto-update: a build of main is running, completing the release after it"
   finish "action=none"
 fi
-latest=$(gh release list --repo "$repo" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+latest=$(gh release list --repo "$repo" --exclude-drafts --limit 30 --json tagName,publishedAt \
+  --jq 'sort_by(.publishedAt) | last | .tagName // empty')
 if [ -n "$latest" ]; then
   assets=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
   missing=
