@@ -94,6 +94,7 @@ type ledgerRelay struct {
 	mu        sync.Mutex
 	rand      *rand.Rand
 	paths     []*ledgerPath // in the order they appeared
+	ports     []int         // of their client
 	upstreams map[string]*net.UDPConn
 	byClient  map[string]*ledgerPath
 }
@@ -188,6 +189,7 @@ func (r *ledgerRelay) loop() {
 			path = new(ledgerPath)
 			r.byClient[key], r.upstreams[key] = path, upstream
 			r.paths = append(r.paths, path)
+			r.ports = append(r.ports, client.Port)
 			go r.back(path, upstream, client)
 		}
 		r.mu.Unlock()
@@ -212,16 +214,32 @@ func (r *ledgerRelay) count() int {
 	return len(r.paths)
 }
 
-// books returns the path numbered first, which its client shook hands on, and
-// the sum of the later ones: candidates of path selection.
-func (r *ledgerRelay) books(first int) (conn, others ledgerPath) {
+// ledgerMain finds the path that a client shook hands on: its own port, among
+// the paths since the client began. The first new path need not be it: a
+// candidate of the client before can still appear.
+type ledgerMain struct {
+	client *Client
+	from   int
+}
+
+func (m ledgerMain) port() int {
+	if conn := m.client.fecConn.Load(); conn != nil {
+		return int(M.SocksaddrFromNet(conn.LocalAddr()).Port)
+	}
+	return 0
+}
+
+// books returns that path, and the sum of the others: candidates of path
+// selection.
+func (r *ledgerRelay) books(first ledgerMain) (conn, others ledgerPath) {
+	port := first.port()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for i, path := range r.paths[min(first, len(r.paths)):] {
-		if i == 0 {
-			conn = *path
+	for i := first.from; i < len(r.paths); i++ {
+		if r.ports[i] == port {
+			conn = conn.add(*r.paths[i])
 		} else {
-			others = others.add(*path)
+			others = others.add(*r.paths[i])
 		}
 	}
 	return conn, others
@@ -246,7 +264,7 @@ type ledger struct {
 	serverLogs, clientLogs *testLogger
 	options                ClientOptions
 	switches               atomic.Int32
-	mains                  []int // numbers of the handshake paths
+	mains                  []ledgerMain
 }
 
 func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss float64) *ledger {
@@ -260,8 +278,8 @@ func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss fl
 	return l
 }
 
-// open starts a client; its handshake path will be the relay's number first.
-func (l *ledger) open(t *testing.T, ctx context.Context) (client *Client, first int) {
+// open starts a client; first finds its handshake path.
+func (l *ledger) open(t *testing.T, ctx context.Context) (client *Client, first ledgerMain) {
 	t.Helper()
 	options := l.options
 	options.TLSConfig = clientTLS(t, ctx) // nothing kept from the last client
@@ -270,7 +288,7 @@ func (l *ledger) open(t *testing.T, ctx context.Context) (client *Client, first 
 		t.Fatal(err)
 	}
 	client.onPathSwitch = func() { l.switches.Add(1) }
-	first = l.relay.count()
+	first = ledgerMain{client, l.relay.count()}
 	l.mains = append(l.mains, first)
 	return client, first
 }
@@ -281,7 +299,7 @@ type ledgerState struct {
 	conn, others                           ledgerPath
 }
 
-func (l *ledger) state(client *Client, first int) (s ledgerState) {
+func (l *ledger) state(client *Client, first ledgerMain) (s ledgerState) {
 	if conn := client.fecConn.Load(); conn != nil {
 		s.clientTx, s.clientRx = sumsOf(conn.stats.tx.sample()), sumsOf(conn.stats.rx.sample())
 		s.rebuilt = conn.stats.Rebuilt.Load()
@@ -302,7 +320,7 @@ func (s *ledgerState) balanced() bool {
 // settle waits at least that long, and then until no datagram is under way on
 // the connection's path: all four counters agree with the wire. The path need
 // not fall silent: it carries the acknowledgments of the probes of others.
-func (l *ledger) settle(client *Client, first int, atLeast time.Duration) (s ledgerState) {
+func (l *ledger) settle(client *Client, first ledgerMain, atLeast time.Duration) (s ledgerState) {
 	time.Sleep(atLeast)
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
 		if s = l.state(client, first); s.balanced() || time.Now().After(deadline) {
@@ -318,7 +336,7 @@ type ledgerSample struct {
 	balanced               bool
 }
 
-func (l *ledger) download(ctx context.Context, client *Client, first, size int, before ledgerState) (s ledgerSample, err error) {
+func (l *ledger) download(ctx context.Context, client *Client, first ledgerMain, size int, before ledgerState) (s ledgerSample, err error) {
 	start := time.Now()
 	if _, err = client.offer(ctx); err != nil {
 		return s, err
@@ -486,7 +504,7 @@ func testDownloadLedger(t *testing.T, loss float64) {
 		}
 		return n
 	}
-	one := func(name string, client *Client, first, size int, before ledgerState) {
+	one := func(name string, client *Client, first ledgerMain, size int, before ledgerState) {
 		lines := len(l.clientLogs.matching(`fec_close `))
 		s, err := l.download(ctx, client, first, size, before)
 		s.closeRx = closed(lines)
