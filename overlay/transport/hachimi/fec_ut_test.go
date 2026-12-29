@@ -24,6 +24,7 @@ import (
 type lossyConn struct {
 	net.PacketConn
 	loss  float64
+	lose  func() bool // in place of loss
 	delay time.Duration
 	rate  float64 // bytes per second the port passes; 0: any
 
@@ -82,7 +83,12 @@ func (c *lossyConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		out = out.Add(time.Duration(float64(len(b)+28) / c.rate * float64(time.Second)))
 		c.free = out
 	}
-	drop := c.rand.Float64() < c.loss
+	var drop bool
+	if c.lose != nil {
+		drop = c.lose()
+	} else {
+		drop = c.rand.Float64() < c.loss
+	}
 	drop = drop || time.Now().Before(c.dark)
 	if drop {
 		c.lost++
@@ -445,8 +451,8 @@ func TestFECStrangers(t *testing.T) {
 	}
 }
 
-// Frames from a sender reach a receiver over a lossy hop: lost sources come
-// back, small packets go plain, and the receiver's report sizes the
+// With a peer that does not read windows, frames from a sender reach a
+// receiver over a lossy hop in generations: lost sources come back, small packets go plain, and the receiver's report sizes the
 // sender's repairs.
 func TestFECFrames(t *testing.T) {
 	random := rand.New(rand.NewSource(3))
@@ -547,6 +553,9 @@ func TestFECTally(t *testing.T) {
 	for i := 0; i < 2*fecReorder; i++ {
 		a.arrive(seq)
 		seq++
+	}
+	if n := len(a.tally.append(nil)); n != fecTallySize {
+		t.Fatalf("a tally takes %d bytes, not %d", n, fecTallySize)
 	}
 	a.arrive(seq - 60) // long counted: only late
 	if got := a.tally; got.lost != 50 || got.runs != [6]uint32{2, 1, 1, 0, 0, 1} || got.late != 1 || got.arrived < 100 {

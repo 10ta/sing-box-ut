@@ -331,7 +331,7 @@ jobs:
         working-directory: work
         env:
           HACHIMI_METER: "1"
-        run: ../scripts/ci-numbers.sh "hachimi fec" fec_ut 'TestMeowFECLoss|TestMeowFECPort|TestFECFrames' ./transport/hachimi/
+        run: ../scripts/ci-numbers.sh "hachimi fec" "fec_ut|fec_window_ut" 'TestMeowFECLoss|TestMeowFECPort|TestFECFrames|TestFECWindow(Rule|Frames|Peers)' ./transport/hachimi/
       - name: hachimi trace numbers
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: work

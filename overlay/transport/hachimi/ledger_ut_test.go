@@ -26,7 +26,8 @@ import (
 // the client. HACHIMI_METER=1, without -race; HACHIMI_LEDGER_ROUNDS sets the
 // downloads per row (20).
 
-// frameSums is a sum for every FEC frame type; index 0: not one of ours.
+// frameSums is a sum for every FEC frame type, windows and generations
+// together; index 0: not one of ours.
 type frameSums [fecTallyFrame + 1]uint64
 
 func sumsOf(s fecByteSample) frameSums { return frameSums{0, s.source, s.repair, s.plain, s.tally} }
@@ -158,8 +159,13 @@ func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, loss
 	now := time.Now()
 	data = slices.Clone(data)
 	kind := byte(0)
-	if frame, ok := codec.Decode(slices.Clone(data), nil); ok && frame[0]&^fecReportFlag <= fecTallyFrame {
-		kind = frame[0] &^ fecReportFlag
+	if frame, ok := codec.Decode(slices.Clone(data), nil); ok && fecKind(frame[0]) <= fecWindowRepair {
+		switch kind = fecKind(frame[0]); kind {
+		case fecWindowSource:
+			kind = fecSourceFrame
+		case fecWindowRepair:
+			kind = fecRepairFrame
+		}
 	}
 	r.mu.Lock()
 	flow.in[kind] += uint64(len(data))
