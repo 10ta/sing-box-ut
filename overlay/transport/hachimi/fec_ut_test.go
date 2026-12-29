@@ -381,6 +381,70 @@ func TestFECArrivals(t *testing.T) {
 	}
 }
 
+// repeatConn delivers one datagram again and again, each time from another
+// address.
+type repeatConn struct {
+	net.PacketConn
+	datagram []byte
+	port     int
+}
+
+func (c *repeatConn) address(i int) net.Addr {
+	return &net.UDPAddr{IP: net.IPv4(192, 0, 2, byte(i>>16)), Port: i & 0xffff}
+}
+
+func (c *repeatConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	c.port++
+	return copy(b, c.datagram), c.address(c.port), nil
+}
+
+func (c *repeatConn) WriteTo(b []byte, _ net.Addr) (int, error) { return len(b), nil }
+
+// A datagram repeated from many addresses does not grow the server's state
+// without end, and the peers it talks to keep theirs.
+func TestFECStrangers(t *testing.T) {
+	conn := &repeatConn{}
+	frame := []byte{fecPlainFrame, 0, 1, 'p', 'i', 'n', 'g'}
+	if err := newMeowCodec("password", false).Encode(frame, func(b []byte) error {
+		conn.datagram = append([]byte(nil), b...)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := newFECServerConn(conn, "password", false)
+	b := make([]byte, meowMaxDatagram)
+	read := func() net.Addr {
+		n, addr, err := server.ReadFrom(b)
+		if err != nil || string(b[:n]) != "ping" {
+			t.Fatalf("read %q, %v", b[:n], err)
+		}
+		return addr
+	}
+	const answered = 10
+	for range answered {
+		if _, err := server.WriteTo([]byte("pong"), read()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 20 * fecMaxStrangers {
+		read()
+	}
+	if n := len(server.peers); n != answered+fecMaxStrangers {
+		t.Fatalf("state for %d addresses, want %d", n, answered+fecMaxStrangers)
+	}
+	if n := server.strangers.Len(); n != fecMaxStrangers {
+		t.Fatalf("%d strangers", n)
+	}
+	for i := 1; i <= answered; i++ {
+		if _, ok := server.PeerStats(conn.address(i)); !ok {
+			t.Fatalf("peer %d is forgotten", i)
+		}
+	}
+	if _, ok := server.PeerStats(conn.address(conn.port)); !ok {
+		t.Fatal("the latest address is forgotten")
+	}
+}
+
 // Frames from a sender reach a receiver over a lossy hop: lost sources come
 // back, small packets go plain, and the receiver's report sizes the
 // sender's repairs.

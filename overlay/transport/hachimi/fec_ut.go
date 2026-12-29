@@ -56,6 +56,7 @@ package hachimi
 // numbers do not wrap.
 
 import (
+	"container/list"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -103,6 +104,10 @@ const (
 	// one is still delivered or dropped, but not decoded.
 	fecKeepGenerations = 16
 	fecPeerIdle        = 2 * time.Minute
+	// Addresses the server has state for though nothing went back to them. A
+	// client gets its answer in milliseconds; one datagram seen on the path can
+	// be sent again from any number of addresses.
+	fecMaxStrangers = 1024
 )
 
 // fecUnknown stands in for the loss of a path nobody has measured yet. It
@@ -679,19 +684,22 @@ type fecServerConn struct {
 
 	limiter *congestion.RateLimiter // repairs are charged to it; nil: no cap
 
-	mu    sync.Mutex
-	peers map[string]*fecPeer
-	swept time.Time
+	mu        sync.Mutex
+	peers     map[string]*fecPeer
+	strangers list.List // the peers not yet answered, oldest first
+	swept     time.Time
 
 	queue []fecPending // read side only
 	buf   []byte
 }
 
 type fecPeer struct {
-	sender *fecSender
-	recv   *fecReceiver
-	stats  FECStats
-	last   atomic.Int64 // unix nanoseconds
+	sender   *fecSender
+	recv     *fecReceiver
+	stats    FECStats
+	last     atomic.Int64  // unix nanoseconds
+	key      string        // in fecServerConn.peers
+	stranger *list.Element // in fecServerConn.strangers; nil once answered
 }
 
 type fecPending struct {
@@ -704,23 +712,23 @@ func newFECServerConn(conn net.PacketConn, password string, trace bool) *fecServ
 	return &fecServerConn{PacketConn: conn, trace: trace, codec: newMeowCodec(password, true), peers: make(map[string]*fecPeer), buf: make([]byte, meowMaxDatagram+64)}
 }
 
-func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
+// peer returns the state of an address; answer says that QUIC sends to it.
+func (c *fecServerConn) peer(addr net.Addr, answer bool) *fecPeer {
 	key := addr.String()
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if now.Sub(c.swept) > fecPeerIdle/4 {
 		c.swept = now
-		for k, p := range c.peers {
+		for _, p := range c.peers {
 			if now.UnixNano()-p.last.Load() > int64(fecPeerIdle) {
-				p.sender.close()
-				delete(c.peers, k)
+				c.drop(p)
 			}
 		}
 	}
 	p, ok := c.peers[key]
 	if !ok {
-		p = &fecPeer{}
+		p = &fecPeer{key: key}
 		p.stats.trace = c.trace
 		header := ipUDPHeader(addr)
 		p.sender = newFECSender(func(frame []byte) error {
@@ -737,9 +745,34 @@ func (c *fecServerConn) peer(addr net.Addr) *fecPeer {
 		}, &p.stats)
 		p.recv = newFECReceiver(&p.stats, nil)
 		c.peers[key] = p
+		if !answer {
+			if c.strangers.Len() >= fecMaxStrangers {
+				c.drop(c.strangers.Front().Value.(*fecPeer))
+			}
+			p.stranger = c.strangers.PushBack(p)
+		}
+	}
+	if answer {
+		c.known(p)
 	}
 	p.last.Store(now.UnixNano())
 	return p
+}
+
+// known takes a peer off the strangers; mu is held.
+func (c *fecServerConn) known(p *fecPeer) {
+	if p.stranger != nil {
+		c.strangers.Remove(p.stranger)
+		p.stranger = nil
+	}
+}
+
+// drop forgets a peer; mu is held. One that comes back starts anew and loses
+// no more than its loss figures.
+func (c *fecServerConn) drop(p *fecPeer) {
+	c.known(p)
+	p.sender.close()
+	delete(c.peers, p.key)
 }
 
 // PeerStats returns the counters of one peer, if it has state.
@@ -768,7 +801,7 @@ func (c *fecServerConn) ReadFrom(b []byte) (int, net.Addr, error) {
 		if !ok {
 			continue
 		}
-		peer := c.peer(addr)
+		peer := c.peer(addr, false)
 		packet, rebuilt := peer.recv.receive(plain)
 		if t := peer.recv.dueTally(time.Now()); t != nil {
 			peer.sender.sendTally(t)
@@ -786,7 +819,7 @@ func (c *fecServerConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	if len(b) > fecMaxPacket {
 		return 0, errFECPacketSize
 	}
-	if err := c.peer(addr).sender.send(b); err != nil {
+	if err := c.peer(addr, true).sender.send(b); err != nil {
 		return 0, err
 	}
 	return len(b), nil
