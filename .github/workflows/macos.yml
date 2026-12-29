@@ -1,0 +1,107 @@
+# One macOS package, on a macOS runner of its own run. Started by
+# scripts/macos-remote.sh (build.yml, job macos), which waits for the result
+# and takes the run back when GitHub has no runner free: in the run that needs
+# the package, a job without a runner would fail after 15 minutes although
+# nothing is broken. A failure here is a real one, and fails that run too.
+name: macos
+run-name: macOS ${{ inputs.arch }} · ${{ inputs.version }} · ${{ inputs.request }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: amd64 | arm64
+        type: string
+        required: true
+      runner:
+        description: runner label
+        type: string
+        required: true
+      source_sha:
+        description: commit of this repository to build
+        type: string
+        required: true
+      source_run:
+        description: the run with the prepared tree (artifact macos-source)
+        type: string
+        required: true
+      version:
+        description: version to embed
+        type: string
+        required: true
+      request:
+        description: names this run for the one that waits
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    name: macOS ${{ inputs.arch }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ inputs.arch }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-source
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+      - name: Unpack the tree
+        run: tar -xzf macos-source.tar.gz && rm macos-source.tar.gz
+      - name: Go for older macOS
+        # Upstream's Go for its macOS 10.13 build: its Go version with two
+        # patches (no macOS 13 minimum in the linker, the old x509 chain lookup).
+        run: |
+          set -euo pipefail
+          setup=work/.github/setup_go_for_macos1013.sh
+          [ -f "$setup" ] || { echo "::error::upstream no longer has .github/setup_go_for_macos1013.sh; see its build_darwin job"; exit 1; }
+          # It fetches Go for Apple silicon; an Intel runner needs the other one.
+          [ "$(uname -m)" = arm64 ] || sed -i '' 's/darwin-arm64/darwin-amd64/g' "$setup"
+          scripts/ci-run.sh "Go for older macOS" bash "$setup"
+          echo "PATH=$HOME/go/go_osx/bin:$PATH" >> "$GITHUB_ENV"
+          echo "GOROOT=$HOME/go/go_osx" >> "$GITHUB_ENV"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build
+        env:
+          GOOS: darwin
+          GOARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          go version
+          # ci-run.sh: a failure's last lines also go into a public annotation.
+          scripts/ci-run.sh "build sing-box" scripts/build.sh work bin/sing-box "$VERSION"
+          scripts/ci-run.sh "link libcronet.dylib" scripts/make-cronet-dylib.sh work "$GOARCH" bin/libcronet.dylib
+      - name: Minimum macOS version
+        run: |
+          set -euo pipefail
+          minos=$(otool -l bin/sing-box | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')
+          echo "sing-box: minos $minos"
+          echo "libcronet.dylib: minos $(otool -l bin/libcronet.dylib | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')"
+          major=${minos%%.*}
+          [ -n "$minos" ] && [ "$major" -le 12 ] || { echo "::error::sing-box needs macOS $minos; the package promises 12"; exit 1; }
+      - name: Test
+        run: |
+          set -euo pipefail
+          scripts/ci-run.sh "sing-box version" bin/sing-box version
+          scripts/ci-run.sh "examples" python3 test/check-examples.py bin/sing-box
+          scripts/ci-run.sh "naive start" test/naive-start.sh bin/sing-box bin/libcronet.dylib
+      - name: Package
+        run: scripts/ci-run.sh "package" scripts/package-macos.sh work bin "$ARCH" "$VERSION" "$GITHUB_REPOSITORY" "dist/sing-box_darwin_$ARCH.tar.gz"
+      - name: Install, update and roll back
+        run: scripts/ci-run.sh "smoke test" test/macos-smoke.sh "dist/sing-box_darwin_$ARCH.tar.gz" "$ARCH"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: darwin-package
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
