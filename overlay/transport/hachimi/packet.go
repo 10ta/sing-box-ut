@@ -150,7 +150,13 @@ func newUDPPacketConn(ctx context.Context, quicConn *quic.Conn, onDestroy func()
 func (c *udpPacketConn) ReadPacket(buffer *buf.Buffer) (destination M.Socksaddr, err error) {
 	select {
 	case p := <-c.data:
-		_, err = buffer.ReadOnceFrom(p.data)
+		// hachimi: as sing-quic 098358c. An empty datagram is one, not the end of
+		// the session, and one that does not fit is an error, not a shorter one.
+		if p.data.Len() > buffer.FreeLen() {
+			err = io.ErrShortBuffer
+		} else {
+			_, err = buffer.Write(p.data.Bytes())
+		}
 		destination = M.ParseSocksaddr(p.destination).Unwrap()
 		p.releaseMessage()
 		return
