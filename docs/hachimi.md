@@ -95,6 +95,15 @@ A new connection shakes hands from `handshake_ports` source ports, 10 ms apart, 
 
 The rule is the same for plain UDP and [`mambo`](mambo.md), for each connection of a `download` pair, and with `path_selection` or `server_ports`. Client only: any hachimi or hysteria2 server will do. Each extra port costs the server a TLS handshake (1–2 ms of CPU) and, with `fec`, 25–40 KB in both directions together, once per connection. More ports help on routes with heavy loss or where the source port matters much.
 
+## After sleep, and when the server falls silent
+
+The client has no option for this; both limits follow from `idle_timeout` (30 s by default) and `keep_alive_period` (10 s).
+
+- The idle timeout includes the time the device was asleep. The server has closed the connection by then. The client closes it as soon as it is awake, so applications connect again at once instead of waiting for another idle timeout.
+- When nothing has arrived for one and a half keep-alive periods (15 s), the connection must answer before it takes a new request. That costs one round trip. If there is no answer within three round trips (0.1–1 s), a new connection is opened beside it, and the first to answer is used. If neither does, the old one stays until the idle timeout.
+
+The server needs nothing new: the question is the authentication request again, which Hysteria 2 servers answer as well.
+
 ## Path selection
 
 The route from a client to the same server port can depend on the client's source port alone. With `path_selection` the client keeps a few candidate sockets (new source ports) next to the connection, measures each with QUIC path probes and migrates the connection to one that is clearly faster. Streams and UDP sessions stay open: it is the same QUIC connection on another path. The server must support the selected framing; Meow needs Hachimi at both ends.

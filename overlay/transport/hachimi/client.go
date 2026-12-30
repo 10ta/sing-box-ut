@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"sync"
@@ -79,6 +78,8 @@ type Client struct {
 	handshakePorts  int
 	onPathSwitch    func()  // tests
 	download        *Client // opens the download connections (split_ut.go)
+
+	clock func() time.Time // tests; nil: time.Now
 
 	connAccess sync.Mutex
 	conn       *clientQUICConnection
@@ -176,7 +177,8 @@ func NewClient(options ClientOptions) (*Client, error) {
 func (c *Client) offer(ctx context.Context) (*clientQUICConnection, error) {
 	c.connAccess.Lock()
 	conn := c.conn
-	if conn != nil && conn.active() {
+	usable, silent := c.usable(conn) // hachimi: alive_ut.go
+	if usable {
 		c.connAccess.Unlock()
 		return conn, nil
 	}
@@ -207,7 +209,7 @@ func (c *Client) offer(ctx context.Context) (*clientQUICConnection, error) {
 	c.pending = pending
 	c.connAccess.Unlock()
 
-	go c.completeOffer(pending, offerCtx)
+	go c.completeOffer(pending, offerCtx, silent)
 
 	select {
 	case <-pending.done:
@@ -229,15 +231,15 @@ func (c *Client) offerWithStream(ctx context.Context) (*clientQUICConnection, er
 	}
 }
 
-func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context) {
+func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context, silent *clientQUICConnection) {
 	var (
 		conn *clientQUICConnection
 		err  error
 	)
-	if c.download != nil {
-		conn, err = c.offerPair(offerCtx)
+	if silent != nil {
+		conn, err = c.renew(offerCtx, silent)
 	} else {
-		conn, err = c.offerNew(offerCtx, "")
+		conn, err = c.open(offerCtx)
 	}
 	pending.cancel(nil)
 
@@ -359,15 +361,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 		rawConn.Close()
 		return nil, err
 	}
-	request := &http.Request{
-		Method: http.MethodPost,
-		URL: &url.URL{
-			Scheme: "https",
-			Host:   protocol.URLHost,
-			Path:   protocol.URLPath,
-		},
-		Header: make(http.Header),
-	}
+	request := authRequest()
 	protocol.AuthRequestToHeader(request.Header, protocol.AuthRequest{Auth: c.password}) // hachimi: Rx 0 (no Brutal)
 	if split != "" {
 		request.Header.Set(protocol.HeaderSplit, split)
@@ -418,11 +412,13 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	conn := &clientQUICConnection{
 		quicConn:    quicConn,
 		rawConn:     rawConn,
+		transport:   http3Transport,
 		connDone:    make(chan struct{}),
 		udpDisabled: !authResponse.UDPEnabled,
 		udpConnMap:  make(map[uint32]*udpPacketConn),
 		closeIdle:   &c.closeIdle,
 	}
+	conn.silence.look(c.now(), 0)
 	if attempt != nil {
 		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, rawConn, nil)
 	}
@@ -435,6 +431,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 		go c.loopMessages(conn)
 	}
 	go func() {
+		c.watchSilence(conn) // hachimi: until the connection has ended
 		<-quicConn.Context().Done()
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
@@ -565,6 +562,8 @@ type clientOffer struct {
 type clientQUICConnection struct {
 	quicConn     *quic.Conn
 	rawConn      io.Closer
+	transport    http.RoundTripper // asks whether the server is there (alive_ut.go)
+	silence      silence
 	connDone     chan struct{}
 	connErr      error
 	udpDisabled  bool
