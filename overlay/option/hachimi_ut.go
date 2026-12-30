@@ -22,6 +22,8 @@ type HachimiInboundOptions struct {
 	HachimiTrace           bool                           `json:"hachimi_trace,omitempty"`
 	QueueTarget            badoption.Duration             `json:"queue_target,omitempty"`
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
+	// AcceptLogReport logs what clients with log_report send.
+	AcceptLogReport bool `json:"accept_log_report,omitempty"`
 }
 
 type HachimiOutboundOptions struct {
@@ -48,6 +50,16 @@ type HachimiOutboundOptions struct {
 	HandshakePorts int                     `json:"handshake_ports,omitempty"`
 	PathSelection  *HachimiPathSelection   `json:"path_selection,omitempty"`
 	Download       *HachimiDownloadOptions `json:"download,omitempty"`
+	LogReport      *HachimiLogReport       `json:"log_report,omitempty"`
+}
+
+// HachimiLogReport sends log lines through the tunnel to the server, which logs
+// them if it has accept_log_report. Without All these are the lines about this
+// outbound, its dialer and the network; with it all of the process, and so the
+// destinations of every other outbound too.
+type HachimiLogReport struct {
+	Name string `json:"name"` // names this device in the server's log
+	All  bool   `json:"all,omitempty"`
 }
 
 // HachimiDownloadOptions gives the download a connection of its own, as the

@@ -33,6 +33,7 @@ Server (`inbounds`):
   "type": "hachimi",
   "tag": "hachimi-in",
   "hachimi_trace": false,
+  "accept_log_report": false,
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -57,6 +58,7 @@ Client (`outbounds`):
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "handshake_ports": 2, // source ports a new connection shakes hands from at once, 1-4; 1 = off
+  // "log_report": { "name": "phone", "all": false }, // send log lines to the server, which needs accept_log_report
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
   // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -177,6 +179,31 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 `event: fail` names the stage: `dial` (no socket), `outer` (the TCP handshake of `mambo`), `quic` (no complete QUIC handshake) or `auth`. `rx` is what came back. On Android another process runs the outer handshake, so it counts as `quic`. With several `handshake_ports`, `port=2/3` in `event: open` is the one in use, times count from the first, and a failure is logged once, when all have failed. In `event: close`, `by` is `local`, `peer`, `timeout` or `network`.
 
 A client TCP stream closing after at least 64 KiB read logs `trace: fec_close` at most once per second per active path. `read` and `open` describe the stream and its lifetime, not request completion time. `path_udp_bytes` and `rebuilt` are whole-path deltas including concurrent traffic. A switch reports `path_changed` instead of subtracting unrelated counters.
+
+### Client log on the server
+
+A phone keeps a few minutes of its log. With `log_report` the client sends the lines through the tunnel, and the server writes them into its own log. Off by default, on both sides:
+
+- Server: `"accept_log_report": true` next to `tag` on the Hachimi inbound.
+- Client: `"log_report": { "name": "phone", "all": false }` next to `tag` on the Hachimi outbound. `name` tells devices apart: 1–32 letters, digits, `-`, `_` and `.`.
+
+```text
+client: phone/3f2a connected, there c=5c6d7e8f role=both, here c=1a2b3c4d role=both; its clock is 2.9s behind
+client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi[hachimi-out]: event: open c=5c6d7e8f …
+```
+
+The first line comes once per connection. It joins the two names of the connection and compares the clocks; half a round trip is part of the difference. The others carry the client's own time and a number. `3f2a` stands for one run of the program, in which the numbers count up: a gap means lines lost, a number that comes twice is the same line again.
+
+| `all` | What is sent, up to level `debug` |
+|---|---|
+| `false` | lines about this outbound, its dialer (`mambo`, on Android also from the root process) and changes of the network |
+| `true` | the log of the whole process, including the destinations of all other outbounds. For a short investigation |
+
+The client's `log.level` does not matter, but `log.disabled` leaves nothing to send. Add `hachimi_trace` to have `trace:`, `event:` and `stall:` lines among them.
+
+Nothing is written to the client's disk. Up to 1 MiB waits in memory, the oldest lines go first, and what happened without a connection follows on the next one. Lines survive a restart of the service, not of the process. The client opens no connection for them. It sends nothing to a server that has not said it accepts them, so older servers and Hysteria 2 are not affected. The lines name the destinations of the outbound: use it with a server of your own. The server takes them from authenticated clients only, at most 32 KiB/s in total.
+
+### Local measurements
 
 Run these local tests in the prepared source tree. They are not WAN benchmarks. Repeat without `-race` for performance comparisons.
 

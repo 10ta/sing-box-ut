@@ -136,6 +136,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		Handler:           inbound,
 		MasqueradeHandler: masqueradeHandler,
 		Congestion:        congestionSettings,
+		TakeLogs:          options.AcceptLogReport,
 	})
 	if err != nil {
 		return nil, err

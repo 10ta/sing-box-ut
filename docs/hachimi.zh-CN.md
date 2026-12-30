@@ -33,6 +33,7 @@
   "type": "hachimi",
   "tag": "hachimi-in",
   "hachimi_trace": false,
+  "accept_log_report": false,
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -57,6 +58,7 @@
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
   // "handshake_ports": 2, // 新连接同时从几个源端口握手，1-4；1 为关闭
+  // "log_report": { "name": "phone", "all": false }, // 把日志发给服务端，服务端要开 accept_log_report
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
   // "download": { "server_port": 8443, "mambo": false }, // 下载单独用一条连接
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -177,6 +179,31 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 `event: fail` 写明停在哪一步：`dial`（没有套接字）、`outer`（`mambo` 的 TCP 握手）、`quic`（QUIC 握手没完成）、`auth`（认证）。`rx` 是收到的字节数。Android 的外层握手在另一个进程里，因此计入 `quic`。`handshake_ports` 多于 1 时，`event: open` 里的 `port=2/3` 是用上的那个端口，时间从第一个端口发起时算；全部失败才记一次失败。`event: close` 的 `by` 为 `local`（本端）、`peer`（对端）、`timeout`（超时）或 `network`（网络）。
 
 客户端 TCP 流关闭且已读至少 64 KiB 时记 `trace: fec_close`，每条在用路径每秒最多一次。`read` 和 `open` 是该流读取量和打开时长，不代表请求完成时间。`path_udp_bytes`、`rebuilt` 是该时段整条路径的增量，含并发流；切路时只标 `path_changed`，不跨路径相减。
+
+### 在服务端看客户端日志
+
+手机上的日志只留几分钟。打开 `log_report` 后，客户端把日志行经隧道发给服务端，由服务端写进自己的日志。两端默认都关闭：
+
+- 服务端：在 Hachimi 入站顶层（与 `tag` 同级）设 `"accept_log_report": true`。
+- 客户端：在 Hachimi 出站顶层（与 `tag` 同级）设 `"log_report": { "name": "phone", "all": false }`。`name` 用来区分设备，1–32 个字母、数字、`-`、`_`、`.`。
+
+```text
+client: phone/3f2a connected, there c=5c6d7e8f role=both, here c=1a2b3c4d role=both; its clock is 2.9s behind
+client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi[hachimi-out]: event: open c=5c6d7e8f …
+```
+
+第一行每条连接记一次，把两端对这条连接的叫法对上，并比较两端的时钟（差值里含半个来回）。其余各行带客户端自己的时间和编号。`3f2a` 代表程序的一次运行，编号在其中递增：断号是丢了日志，重号是同一行又发了一次。
+
+| `all` | 发送的内容，到 `debug` 级为止 |
+|---|---|
+| `false` | 和这个出站、它的拨号器（`mambo`，Android 上含 root 进程）、网络变化有关的行 |
+| `true` | 整个进程的日志，包含其他所有出站访问的目标。只在短时间排查时用 |
+
+不受客户端 `log.level` 影响；但 `log.disabled` 打开时没有日志可发。同时打开 `hachimi_trace`，其中才有 `trace:`、`event:`、`stall:`。
+
+客户端不写磁盘。内存里最多攒 1 MiB，满了先丢最旧的；没有连接时发生的事，等下一条连接补发。服务重启后还在，进程退出就没了。客户端不会为了发日志去建连接。服务端没有表示接收就什么都不发，所以旧服务端和 Hysteria 2 不受影响。日志里有这个出站访问的目标，只对自己的服务端使用。服务端只收已认证的客户端，合计每秒最多 32 KiB。
+
+### 本机测量
 
 在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
 

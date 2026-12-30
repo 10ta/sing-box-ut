@@ -139,6 +139,15 @@ func (s *Session) State() State { return s.state }
 // Age is the time since the current attempt or connection began.
 func (s *Session) Age(now time.Duration) time.Duration { return now - s.startedAt }
 
+// Pause is how long datagrams will be dropped because the last connection did
+// not last.
+func (s *Session) Pause(now time.Duration) time.Duration {
+	if s.state != Idle {
+		return 0
+	}
+	return max(s.retryAt-now, 0)
+}
+
 // Controls returns the control segments to send and forgets them. The slice
 // is valid until the next call of another method.
 func (s *Session) Controls() []Control {

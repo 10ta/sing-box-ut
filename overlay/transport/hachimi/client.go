@@ -53,6 +53,8 @@ type ClientOptions struct {
 	HandshakePorts int
 	// hachimi: a second connection for the download (split_ut.go); nil: one for both.
 	Download *DownloadOptions
+	// hachimi: sends its lines to the server, if that takes them (report_ut.go).
+	Report *Reporter
 }
 
 type Client struct {
@@ -78,6 +80,7 @@ type Client struct {
 	handshakePorts  int
 	onPathSwitch    func()  // tests
 	download        *Client // opens the download connections (split_ut.go)
+	report          *Reporter
 
 	clock func() time.Time // tests; nil: time.Now
 
@@ -171,6 +174,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		pathSelection:   options.PathSelection,
 		handshakePorts:  options.HandshakePorts,
 		download:        download,
+		report:          options.Report,
 	}, nil
 }
 
@@ -366,6 +370,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	if split != "" {
 		request.Header.Set(protocol.HeaderSplit, split)
 	}
+	if c.report != nil {
+		request.Header.Set(protocol.HeaderLog, c.report.offer(time.Now(), attempt))
+	}
 	handshakeTimeout := c.tlsConfig.HandshakeTimeout()
 	if handshakeTimeout <= 0 {
 		handshakeTimeout = defaultHandshakeTimeout
@@ -426,6 +433,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 		conn.activity = new(pathActivity)
 		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
 		c.startPathSelection(conn)
+	}
+	if c.report != nil && response.Header.Get(protocol.HeaderLog) != "" {
+		go c.report.serve(conn)
 	}
 	if !c.udpDisabled {
 		go c.loopMessages(conn)

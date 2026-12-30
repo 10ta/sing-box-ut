@@ -10,6 +10,7 @@
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "handshake_ports": 2, // source ports a new connection shakes hands from at once, 1-4; 1 = off
+  // "log_report": { "name": "phone", "all": false }, // send log lines to the server, which needs accept_log_report
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
   // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }

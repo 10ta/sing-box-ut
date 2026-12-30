@@ -120,6 +120,20 @@ func startMeterService(t *testing.T, ctx context.Context, mode testObfsMode, han
 
 func startLoggedService(t *testing.T, ctx context.Context, mode testObfsMode, handler ServerHandler, wrap func(net.PacketConn) net.PacketConn, address string, mbps uint64, startup bool, logs logger.Logger, trace bool) M.Socksaddr {
 	t.Helper()
+	return startServiceWith(t, ctx, wrap, address, ServiceOptions{
+		Logger:          logs,
+		Trace:           trace,
+		MeowPassword:    mode.meow,
+		MeowAdaptiveMTU: mode.adaptive,
+		MeowFEC:         mode.fec,
+		Handler:         handler,
+		Congestion:      congestion.Options{StreamStartup: startup, Limiter: congestion.NewRateLimiter(mbps * 1_000_000 / 8)},
+	})
+}
+
+// startServiceWith fills in what all tests share.
+func startServiceWith(t *testing.T, ctx context.Context, wrap func(net.PacketConn) net.PacketConn, address string, options ServiceOptions) M.Socksaddr {
+	t.Helper()
 	logger := log.NewNOPFactory().Logger()
 	certificate, key := testCertificate(t)
 	serverTLS, err := tls.NewServer(ctx, logger, option.InboundTLSOptions{
@@ -135,18 +149,8 @@ func startLoggedService(t *testing.T, ctx context.Context, mode testObfsMode, ha
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { serverTLS.Close() })
-	service, err := NewService[int](ServiceOptions{
-		Context:         ctx,
-		Logger:          logs,
-		Trace:           trace,
-		MeowPassword:    mode.meow,
-		MeowAdaptiveMTU: mode.adaptive,
-		MeowFEC:         mode.fec,
-		TLSConfig:       serverTLS,
-		UDPTimeout:      time.Minute,
-		Handler:         handler,
-		Congestion:      congestion.Options{StreamStartup: startup, Limiter: congestion.NewRateLimiter(mbps * 1_000_000 / 8)},
-	})
+	options.Context, options.TLSConfig, options.UDPTimeout = ctx, serverTLS, time.Minute
+	service, err := NewService[int](options)
 	if err != nil {
 		t.Fatal(err)
 	}

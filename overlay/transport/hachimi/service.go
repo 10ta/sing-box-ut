@@ -43,6 +43,8 @@ type ServiceOptions struct {
 	MasqueradeHandler http.Handler
 	// hachimi: the congestion controller of every connection the service accepts.
 	Congestion congestion.Options
+	// hachimi: log what clients report (report_ut.go).
+	TakeLogs bool
 }
 
 type ServerHandler interface {
@@ -67,6 +69,8 @@ type Service[U comparable] struct {
 	masqueradeHandler http.Handler
 	quicListener      io.Closer
 	congestion        congestion.Options
+	takeLogs          bool
+	reportPace        reportPace
 }
 
 func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
@@ -116,6 +120,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		handler:           options.Handler,
 		masqueradeHandler: options.MasqueradeHandler,
 		congestion:        options.Congestion,
+		takeLogs:          options.TakeLogs,
 	}, nil
 }
 
@@ -206,6 +211,8 @@ type serverSession[U comparable] struct {
 
 	accepted time.Time
 	watch    *connWatch // nil without hachimi_trace
+
+	clientLog atomic.Pointer[clientLog] // nil: the client sends none (report_ut.go)
 }
 
 func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +248,9 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			header = "" // refused, or not asked for
 		}
 		s.openWatch(header, sender)
+		if offer := r.Header.Get(protocol.HeaderLog); offer != "" {
+			s.acceptLog(offer, w.Header())
+		}
 		protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
 			UDPEnabled: !s.udpDisabled,
 			RxAuto:     true,
@@ -258,6 +268,8 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !s.udpDisabled {
 			go s.loopMessages()
 		}
+	} else if log := s.clientLog.Load(); log != nil && r.Method == http.MethodPost && r.Host == protocol.URLHost && r.URL.Path == protocol.URLPathLog {
+		log.ServeHTTP(w, r)
 	} else {
 		s.masqueradeHandler.ServeHTTP(w, r)
 	}

@@ -241,13 +241,15 @@ func (c *clientQUICConnection) ask(ctx context.Context) bool {
 	return true
 }
 
-func authRequest() *http.Request {
+func authRequest() *http.Request { return serverRequest(protocol.URLPath) }
+
+func serverRequest(path string) *http.Request {
 	return &http.Request{
 		Method: http.MethodPost,
 		URL: &url.URL{
 			Scheme: "https",
 			Host:   protocol.URLHost,
-			Path:   protocol.URLPath,
+			Path:   path,
 		},
 		Header: make(http.Header),
 	}

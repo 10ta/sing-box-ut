@@ -266,9 +266,10 @@ func (c *Conn) inbound(segment *Segment) {
 			c.transmit(now, make([]byte, FrameOverhead+len(datagram)), datagram)
 		}
 	}
+	pause := c.session.Pause(now)
 	c.access.Unlock()
 	if event != Deliver {
-		c.report(event, age)
+		c.report(event, age, pause)
 		return
 	}
 	data := segment.Datagram()
@@ -282,7 +283,7 @@ func (c *Conn) inbound(segment *Segment) {
 }
 
 // report handles all events but Deliver.
-func (c *Conn) report(event Event, age time.Duration) {
+func (c *Conn) report(event Event, age, pause time.Duration) {
 	switch event {
 	case Opened:
 		c.established.Store(int64(age) + 1)
@@ -294,6 +295,9 @@ func (c *Conn) report(event Event, age time.Duration) {
 		c.fail(E.New("mambo: no answer from ", c.flow.Remote))
 	case Reset:
 		c.logger.Debug("mambo: ", c.flow.Local, " => ", c.flow.Remote, " reset by the server after ", age.Round(time.Millisecond))
+		if pause > 0 {
+			c.logger.Info("mambo: ", c.flow.Local, " => ", c.flow.Remote, " sends nothing for ", pause.Round(time.Millisecond), ": the connection was lost too soon")
+		}
 	}
 }
 
@@ -333,7 +337,8 @@ func (c *Conn) maintain(last time.Duration) {
 			return
 		}
 		now := c.clock()
-		if now-last > sleepGap {
+		slept := now - last
+		if slept > sleepGap {
 			// The server or a NAT may have forgotten the connection.
 			c.session.Restart(now)
 		}
@@ -342,8 +347,12 @@ func (c *Conn) maintain(last time.Duration) {
 		event := c.session.Tick(now)
 		c.flush()
 		c.pace()
+		pause := c.session.Pause(now)
 		c.access.Unlock()
-		c.report(event, age)
+		if slept > sleepGap {
+			c.logger.Debug("mambo: ", c.flow.Local, " => ", c.flow.Remote, " starts again after a sleep of ", slept.Round(time.Second))
+		}
+		c.report(event, age, pause)
 	}
 }
 

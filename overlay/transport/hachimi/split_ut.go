@@ -63,6 +63,7 @@ func newDownloadClient(options ClientOptions) (*Client, error) {
 	options.Dialer = options.Download.Dialer
 	options.ServerAddress = options.Download.ServerAddress
 	options.Download = nil
+	options.Report = nil // the upload connection takes it
 	options.TLSConfig = options.TLSConfig.Clone()
 	if options.Logger != nil {
 		options.Logger = prefixLogger{options.Logger, "download: "}

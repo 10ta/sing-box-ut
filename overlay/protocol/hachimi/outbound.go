@@ -77,6 +77,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			return nil, E.Cause(err, "download")
 		}
 	}
+	reporter, err := newReporter(ctx, tag, options)
+	if err != nil {
+		return nil, err
+	}
 	networkList := options.Network.Build()
 	client, err := hachimi.NewClient(hachimi.ClientOptions{
 		Context:         ctx,
@@ -107,6 +111,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		PathSelection:  pathSelectionOptions(options.PathSelection),
 		HandshakePorts: handshakePorts(options),
 		Download:       download,
+		Report:         reporter,
 	})
 	if err != nil {
 		return nil, err
