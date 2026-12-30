@@ -109,6 +109,26 @@ def number(line, name, default=0.0):
     return float(found[1]) if found else default
 
 
+def diagnose(log, began):
+    """What patches/deps/.../0002-diagnose-loss.patch wrote, for each connection of the server."""
+    found = {}
+    for kind, values in re.findall(r'UTDBG (\w+) (h=.*)', log):
+        event = dict(item.split('=') for item in values.split())
+        event = {'kind': kind, 'at': int(event.pop('t')) / 1000 - began.timestamp(), **event}
+        found.setdefault(event['h'], []).append(event)
+    for i, events in enumerate(found.values()):
+        probes = [e for e in events if e['kind'] == 'probe']
+        ahead = [e for e in probes if int(e['behind'])]
+        lost = [e for e in events if e['kind'] == 'lost']
+        back = sum(int(e['packets']) for e in events if e['kind'] == 'back')
+        print(f'connection {i}: {len(probes)} probes acknowledged, {len(ahead)} ahead of others, at most {max([int(e["behind"]) for e in ahead], default=0)}; '
+              f'given up by time {sum(int(e["time"]) for e in lost)}, by order {sum(int(e["order"]) for e in lost)}, taken back {back}; '
+              f'srtt up to {max([int(e["srtt"]) for e in probes + lost], default=0)}')
+        shown = lost[:5] + sorted(lost[5:], key=lambda e: -int(e['time']) - int(e['order']))[:4]
+        for e in shown + sorted(ahead, key=lambda e: -int(e['behind']))[:4]:
+            print(f'  {e["at"]:.2f}s {e["kind"]}', *(f'{k}={v}' for k, v in e.items() if k not in ('kind', 'at', 'h')))
+
+
 def scenario(lab, options):
     selection, queue = ARMS[options.arm]
     port(queue)
@@ -179,6 +199,7 @@ def scenario(lab, options):
         verdict[name] = lost
         print(f'{name}: given up {lost}, really lost {net} of {arrived + net}; lines with either or a ceiling: {len(shown)}')
         print(*(f'  {text}' for text in shown[:14]), sep='\n')
+    diagnose(log, began)
     # and what the receiver saw itself
     seen = [sum(int(m) for m in re.findall(r' rx_net=\d+/(\d+)/', '\n'.join(
         line for line in client_log.splitlines() if f'hachimi[{tag}]' in line and 'trace: c=' in line))) for tag in ('long', 'burst')]

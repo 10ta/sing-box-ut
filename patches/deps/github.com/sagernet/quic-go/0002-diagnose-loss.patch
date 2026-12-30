@@ -1,0 +1,105 @@
+diff --git a/internal/ackhandler/sent_packet_handler.go b/internal/ackhandler/sent_packet_handler.go
+index f1ffe30..b0852b5 100644
+--- a/internal/ackhandler/sent_packet_handler.go
++++ b/internal/ackhandler/sent_packet_handler.go
+@@ -3,6 +3,7 @@ package ackhandler
+ import (
+ 	"errors"
+ 	"fmt"
++	"os" // ut: diagnosis
+ 	"sync"
+ 	"time"
+ 
+@@ -120,6 +121,8 @@ type sentPacketHandler struct {
+ 	ackedPacketsInfo []congestionExt.AckedPacketInfo
+ 	lostPacketsInfo  []congestionExt.LostPacketInfo
+ 
++	utRTTAt monotime.Time // ut: diagnosis, the last RTT sample
++
+ 	bytesInFlight protocol.ByteCount
+ 
+ 	congestion              congestion.SendAlgorithm
+@@ -558,6 +561,7 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
+ 			}
+ 			if h.largestAckedTime.IsZero() || !p.SendTime.Before(h.largestAckedTime) {
+ 				h.rttStats.UpdateRTT(rcvTime.Sub(p.SendTime), ackDelay)
++				h.utRTTAt = rcvTime // ut: diagnosis
+ 				if h.logger.Debug() {
+ 					h.logger.Debugf("\tupdated RTT: %s (σ: %s)", h.rttStats.SmoothedRTT(), h.rttStats.MeanDeviation())
+ 				}
+@@ -601,6 +605,24 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
+ 		}
+ 
+ 		pnSpace.largestAcked = max(pnSpace.largestAcked, largestAcked)
++		// ut: diagnosis: a probe acknowledged ahead of packets sent before it
++		if p := ackedPackets[len(ackedPackets)-1]; encLevel == protocol.Encryption1RTT && p.isPathProbePacket {
++			behind := 0
++			var oldest time.Duration
++			for pn, q := range h.hist.Packets() {
++				if pn > pnSpace.largestAcked {
++					break
++				}
++				if q.Outstanding() {
++					if behind == 0 {
++						oldest = rcvTime.Sub(q.SendTime)
++					}
++					behind++
++				}
++			}
++			fmt.Fprintf(os.Stderr, "UTDBG probe h=%p t=%d behind=%d oldest=%d age=%d latest=%d srtt=%d off=%t eighths=%d\n", h, time.Now().UnixMilli(), behind,
++				oldest.Milliseconds(), rcvTime.Sub(p.SendTime).Milliseconds(), h.rttStats.LatestRTT().Milliseconds(), h.rttStats.SmoothedRTT().Milliseconds(), h.packetThresholdDisabled, h.timeThresholdEighths)
++		}
+ 	}
+ 	// new acked packets can advance largestAcked or update the RTT,
+ 	// and a larger time threshold moves the loss deadline
+@@ -735,6 +757,10 @@ func (h *sentPacketHandler) detectSpuriousLosses(ack *wire.AckFrame, ackTime mon
+ 		h.minPNToRelaxReordering = protocol.InvalidPacketNumber
+ 		timeThresholdIncreased = true
+ 	}
++	// ut: diagnosis
++	if len(spuriousLosses) > 0 {
++		fmt.Fprintf(os.Stderr, "UTDBG back h=%p t=%d packets=%d late=%d eighths=%d\n", h, time.Now().UnixMilli(), len(spuriousLosses), maxTimeReordering.Milliseconds(), h.timeThresholdEighths)
++	}
+ 	if packetThresholdChanged || timeThresholdIncreased {
+ 		h.qlogRecoveryParametersSet(false)
+ 	}
+@@ -1034,6 +1060,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 	// Packets sent before this time are deemed lost.
+ 	lostSendTime := now.Add(-lossDelay)
+ 
++	var utByTime, utByOrder int // ut: diagnosis
+ 	priorInFlight := h.bytesInFlight
+ 	for pn, p := range h.hist.Packets() {
+ 		if pn > pnSpace.largestAcked {
+@@ -1058,6 +1085,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 		}
+ 		var packetLost bool
+ 		if !p.SendTime.After(lostSendTime) {
++			utByTime++ // ut: diagnosis
+ 			packetLost = true
+ 			if !p.isPathProbePacket && p.IsAckEliciting() {
+ 				if h.logger.Debug() {
+@@ -1075,6 +1103,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 				}
+ 			}
+ 		} else if usePacketThreshold && distance >= packetThreshold {
++			utByOrder++ // ut: diagnosis
+ 			packetLost = true
+ 			if !p.isPathProbePacket && p.IsAckEliciting() {
+ 				if h.logger.Debug() {
+@@ -1131,6 +1160,15 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
+ 			}
+ 		}
+ 	}
++	// ut: diagnosis
++	if utByTime+utByOrder > 0 && space == protocol.PacketNumberSpaceAppData {
++		frozen := time.Duration(-1)
++		if !h.utRTTAt.IsZero() {
++			frozen = now.Sub(h.utRTTAt)
++		}
++		fmt.Fprintf(os.Stderr, "UTDBG lost h=%p t=%d time=%d order=%d delay=%d latest=%d srtt=%d frozen=%d off=%t eighths=%d\n", h, time.Now().UnixMilli(), utByTime, utByOrder,
++			lossDelay.Milliseconds(), h.rttStats.LatestRTT().Milliseconds(), h.rttStats.SmoothedRTT().Milliseconds(), frozen.Milliseconds(), h.packetThresholdDisabled, h.timeThresholdEighths)
++	}
+ 	if h.handshakeConfirmed && h.handshakePNs != nil {
+ 		firstPN := h.hist.FirstPacketNumber()
+ 		highestPN := h.handshakePNs.Highest()

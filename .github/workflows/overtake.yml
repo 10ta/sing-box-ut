@@ -1,4 +1,5 @@
 # Temporary, for test/false-loss only: why packets are given up that were not lost.
+# patches/deps/github.com/sagernet/quic-go/0002-diagnose-loss.patch belongs to it.
 name: overtake
 on:
   push:
