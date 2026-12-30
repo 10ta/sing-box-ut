@@ -72,10 +72,11 @@ export UT_REVIEWED=<状态文件>
 | sing-box-lx | `lx-files.txt` 选中的文件 | 其余全部：urltest、MASQUE / WARP、嗅探保护的思路和修复 |
 | Mimic | 无 | 线上格式和状态机（`bpf/`、`src/run.c`、`common/defs.h`）→ 对照 `docs/mambo-compat.md` |
 | Tsubasa、yamabiko | 无 | 拥塞控制、FEC、选路、假 TCP、客户端。先读 `CHANGELOG.md`，再读 `docs/how-it-works.md` 变动的节，最后看源码 |
+| Kanade | 无 | 流控、恢复数据的第二条连接、长时间不读的连接。先读 `.github/release-notes.md` 和 `docs/manual.md`；许可和 GPL-3.0 不兼容 |
 | hysteria | 无 | `core/` 的修复，包括没合并的 `fix/*` 分支 |
 | Xray | 无 | XHTTP、VLESS Encryption 的修复；`XRAY_VERSION` 要不要升 |
 
-许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。照着对方的步骤、常量和命名改写也算搬：记下要解决的问题后合上源码，从公开文献和自己的数据另做一套；合并前对照一遍，结构或命名相近就重写。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。其余项目搬代码前先看它的 LICENSE。
+许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，Kanade 的许可和 GPL-3.0 不兼容，**只取思路，不搬代码、注释和测试**。照着对方的步骤、常量和命名改写也算搬：记下要解决的问题后合上源码，从公开文献和自己的数据另做一套；合并前对照一遍，结构或命名相近就重写。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。其余项目搬代码前先看它的 LICENSE。
 
 **预演下一个 tag**：上游 `testing` 分支领先于最近的 tag 时，用它准备一次树（只做 git 操作，不是编译），提前发现补丁冲突：
 
