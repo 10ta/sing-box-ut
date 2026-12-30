@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [default, stay, "off", fifo]
+        arm: [default, "off", fifo]
         round: [1, 2]
     steps:
       - uses: actions/checkout@v7

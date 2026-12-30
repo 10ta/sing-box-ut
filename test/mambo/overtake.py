@@ -4,8 +4,9 @@ usage: sudo python3 test/mambo/overtake.py SING_BOX --arm ARM
 
 The server's port is that of a real one: htb at 50 Mbit/s with fq below it,
 which has a queue for each pair of addresses and ports. One connection
-downloads all the time, a second one fetches 10 MB every 12 s; while both send,
-the queues grow. Nothing in the lab drops a packet, so every packet that QUIC
+downloads for some seconds, then a second one fetches 10 MB. Both have had the
+port to themselves just before and send at its whole rate, so the queues grow
+fast. Nothing in the lab drops a packet, so every packet that QUIC
 gives up (lost= in the trace) and the receiver has counted (tx_net) was given
 up wrongly.
 
@@ -36,7 +37,7 @@ from lab import C, R, S, Lab, check, run  # noqa: E402
 
 DELAY = 143  # ms each way
 RATE = 50
-BURST, BURSTS, EVERY, WARM = 10_000_000, 4, 12, 14
+LEARN, BURST, BURSTS, WARM = 25_000_000, 10_000_000, 4, 8
 ARMS = {
     'default': ({'enabled': True}, 'fq'),
     'stay': ({'enabled': True, 'margin': '1s'}, 'fq'),
@@ -94,7 +95,7 @@ def download(socks_port, size, until=None, progress=None):
             first = first or time.monotonic()
             got += len(data)
             if progress is not None:
-                progress[0] = got
+                progress[0] += len(data)
     return got * 8e-6 / max(time.monotonic() - first, 1e-3)
 
 
@@ -145,8 +146,6 @@ def scenario(lab, options):
         except Exception as error:
             failed.append(repr(error))
     began = datetime.datetime.now()
-    thread = threading.Thread(target=steady, daemon=True)
-    thread.start()
     speeds, marks, rates = [], [], []
     stop_rates = threading.Event()
 
@@ -156,17 +155,22 @@ def scenario(lab, options):
             rates.append((progress[0] - last) * 8e-6)
             last = progress[0]
     threading.Thread(target=sample, daemon=True).start()
-    time.sleep(WARM)
+    alone = []
     for _ in range(BURSTS):
-        start = time.monotonic()
+        # Each has the port to itself first, so both know its whole rate when they meet.
+        alone.append(download(e2e.SOCKS + 1, LEARN))
+        done.clear()
+        thread = threading.Thread(target=steady, daemon=True)
+        thread.start()
+        time.sleep(WARM)
         marks.append((datetime.datetime.now() - began).total_seconds())
         speeds.append(download(e2e.SOCKS + 1, BURST))
-        time.sleep(max(EVERY - (time.monotonic() - start), 0))
-    time.sleep(3)
+        time.sleep(3)
+        done.set()
+        thread.join(10)
+        time.sleep(1)
     dropped = {'server port': drops(S, 'mbs'), 'router down': drops(R, 'mbrc'), 'router up': drops(R, 'mbrs')}
     stop_rates.set()
-    done.set()
-    thread.join(10)
     client.stop()
     time.sleep(1)
     server.stop()
@@ -174,14 +178,14 @@ def scenario(lab, options):
 
     log, client_log = server.log(), client.log()
     print(f'arm {options.arm}: {queue}, path selection {json.dumps(selection)}; bursts at {", ".join(f"{m:.0f}" for m in marks)} s, '
-          f'{", ".join(f"{s:.0f}" for s in speeds)} Mbit/s; dropped {dropped}')
+          f'{", ".join(f"{s:.0f}" for s in speeds)} Mbit/s; dropped {dropped}; alone before {", ".join(f"{a:.0f}" for a in alone)}')
     switches = re.findall(r'hachimi\[(\w+)\].*?(switched to .*?);', client_log)
     print(f'{len(switches)} switches', *[f'{a}: {b}' for a, b in switches[:4]], sep=' | ')
     print('steady download, Mbit/s each second:', ' '.join(f'{r:.0f}' for r in rates))
     verdict = {}
-    # The steady connection is the first to open.
+    # The connection of the bursts is the first to open.
     opened = re.findall(r'event: open (c=\w+) role=\w+', log)
-    for name, connection in zip(('steady', 'burst'), dict.fromkeys(opened)):
+    for name, connection in zip(('burst', 'steady'), dict.fromkeys(opened)):
         lost = net = arrived = 0
         shown = []
         for line in log.splitlines():
