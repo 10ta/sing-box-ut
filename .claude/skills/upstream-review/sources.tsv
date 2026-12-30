@@ -1,0 +1,30 @@
+# Every project this repository takes code, ideas or a build input from.
+# scan.sh reads it, and lists what the tree mentions but this file does not.
+# Columns, separated by tabs: kind, name, repository, branch or reason.
+#   review  scan.sh lists its new commits; SKILL.md, section 2 says what to look for
+#   auto    moves with something else, named in the last column
+#   skip    not used, for the reason in the last column
+review	sing-box	SagerNet/sing-box	testing
+review	sing-quic	SagerNet/sing-quic	dev
+review	quic-go	SagerNet/quic-go	dev
+review	quic-go-upstream	quic-go/quic-go	master
+review	sing-tun	SagerNet/sing-tun	dev
+review	sing	SagerNet/sing	dev
+review	sing-box-lx	Leadaxe/sing-box-lx	@LX_BRANCH
+review	dashboard	SagerNet/sing-box-dashboard	dev
+review	windows	SagerNet/sing-box-for-windows	dev
+review	android	SagerNet/sing-box-for-android	dev
+review	desktop	SagerNet/sing-box-for-desktop	dev
+review	mimic	hack3ric/mimic	master
+review	tsubasa	AFK-in-RL/tsubasa	main
+review	yamabiko	AFK-in-RL/yamabiko	main
+review	hysteria	apernet/hysteria	master
+review	xray	XTLS/Xray-core	main
+review	usque	Diniboy1123/usque	main
+auto	cronet-go	SagerNet/cronet-go	the sing-box tag pins it (.github/CRONET_GO_VERSION)
+auto	kotlin	JetBrains/kotlin	scan.sh pins compares it with the sing-box tag's build.yml
+auto	testify	stretchr/testify	go.mod of the sing-box tag
+auto	quiche	google/quiche	the BBR sender's origin; its fixes come through sing-quic and hysteria
+auto	sing-vmess	SagerNet/sing-vmess	go.mod of the sing-box tag
+auto	go	golang/go	the sing-box tag names the version (scripts/go-version.sh)
+skip	apple	SagerNet/sing-box-for-apple	no Apple client is built here

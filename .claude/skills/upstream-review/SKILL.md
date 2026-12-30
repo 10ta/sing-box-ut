@@ -1,6 +1,6 @@
 ---
 name: upstream-review
-description: 维护 Hachimi 开发树，两种用法。一、开发、测速、看日志、修 CI 或部署时，一冒出可能的开发方向（猜想、瓶颈、没解释的现象、「下一步可以……」）或验证点（「没测」「原因没查」「部署后才能确认」），就在树上找到所在分支并记下，在汇报给用户之前记完；用户说「记到开发树」「这个猜想记了吗」时也用。二、每 3 天评估一次参考项目（sing-box、sing-quic、quic-go、sing-box-lx、Mimic、Tsubasa、hysteria、Xray）的更新，找出不会自动进入本仓库的修复和设计，写进开发树，再按规则整合。用户说「上游更新评估」「看看上游 / lx / mimic / tsubasa 有什么新东西」「跑一轮 upstream-review」，或定时任务触发时使用。
+description: 维护 Hachimi 开发树，两种用法。一、开发、测速、看日志、修 CI 或部署时，一冒出可能的开发方向（猜想、瓶颈、没解释的现象、「下一步可以……」）或验证点（「没测」「原因没查」「部署后才能确认」），就在树上找到所在分支并记下，在汇报给用户之前记完；用户说「记到开发树」「这个猜想记了吗」时也用。二、每 3 天评估一次所有上游的更新：核心和依赖（sing-box、sing-quic、quic-go、sing-box-lx、Xray、hysteria、usque）、客户端和面板（dashboard、sing-box-for-windows、android、desktop）、参考项目（Mimic、Tsubasa），以及本仓库钉住的工具链和版本，找出不会自动进入本仓库的修复和设计，写进开发树，再按规则整合。用户说「上游更新评估」「看看上游 / lx / dashboard / windows / mimic / tsubasa 有什么新东西」「有没有落后」「跑一轮 upstream-review」，或定时任务触发时使用。
 ---
 
 # 开发树：上游更新评估和随手记录
@@ -8,7 +8,7 @@ description: 维护 Hachimi 开发树，两种用法。一、开发、测速、�
 - 做定期评估：按第 1–6 节
 - 开发中冒出一个方向、测完一次、部署一次：只做第 7 节，不用扫描上游
 
-评估的目的是学：新思路、怎么实现的、踩了什么坑、修了什么，我们有没有同样的问题。每条都要有结论，结论进开发树。
+目的是让本仓库在各方面保持最新：代码、客户端、面板、工具链、测试对象。评估也是学：新思路、怎么实现的、踩了什么坑、修了什么，我们有没有同样的问题。每条都要有结论，结论进开发树。
 
 开发树和状态文件是仓库外的私有文件，路径在 `CLAUDE.local.md` 或触发本次运行的提示里。找不到就问，无人值守时直接报错退出。仓库是公开的：树里的实测数据、服务器和线路信息不写进仓库。
 
@@ -19,13 +19,42 @@ description: 维护 Hachimi 开发树，两种用法。一、开发、测速、�
 ```bash
 export UT_REVIEWED=<状态文件>
 .claude/skills/upstream-review/scan.sh               # 上次评估以来的提交、标签、活跃分支
+.claude/skills/upstream-review/scan.sh pins          # 只查钉住的版本和清单外的项目，几秒；完整扫描的末尾也会跑
 .claude/skills/upstream-review/scan.sh src tsubasa   # 检出源码，打印路径，在那里搜索
 .claude/skills/upstream-review/scan.sh git sing-quic show <sha> -- hysteria2   # 只读的 log、show、diff、ls-tree
 ```
 
+行首的 `*` 表示这个提交碰了我们复制、打补丁或替换的文件，**先看这些**。没有 `*` 不等于无关：新功能和行为变化也要看标题。
+
 上游会重写分支，提交列表里的「新提交」可能早就有了。**先比净差异**，再看单个提交：`scan.sh git sing-quic diff <上次的 sha> <现在的 sha> -- congestion_meta2`。
 
 克隆不含文件内容：`show` 单个提交很快；`log -S`、`log -p` 会逐个下载文件，要几分钟，改在检出的目录里搜。
+
+### 来源清单
+
+项目都在 [sources.tsv](sources.tsv)：`review` 要逐条看提交，`auto` 跟着别的东西走（写明跟着谁），`skip` 不用（写明理由）。清单由你维护，**不等用户来提**：
+
+- 扫描末尾的 `UNLISTED` 是仓库里提到、清单里没有的项目，当场归类，补一行
+- 开始参考、复制或下载一个新项目时，同一次改动里就加进清单；脚本只认得出仓库里写了 `github.com/…` 的，只在开发树或对话里提过的要自己补
+- 每轮想一遍有没有更近的来源：某项功能的原始实现、fork 的上游、同类客户端。值得长期看的加成 `review`，在汇报里说一句
+- 某个 `review` 连续几轮都没有可用的东西，在汇报里建议降级，由用户定
+
+无人值守时不能改仓库：把要加的行写进汇报。
+
+### 钉住的版本
+
+`pins` 一段每行一个结论：
+
+| 输出 | 怎么办 |
+|---|---|
+| `BEHIND sing-box`、`BEHIND lx` | `update` 工作流每天处理，不手动改；它有失败的 issue 才要看 |
+| `BEHIND Xray`、`BEHIND Mimic` | 读两版之间的更新说明，在测试分支上换版本（Mimic 的校验和、`docs/mambo-compat.md` 一起改），互通测试通过后合并 |
+| `BEHIND` 工具链（ndk、java、dotnet、zig、kotlin、node） | 改成 sing-box 当前 tag 或 dashboard 用的值。**基准是上游用的版本，不是最新版** |
+| `BEHIND` 某个 Action | 读大版本的不兼容变化，在测试分支上升级 |
+| `MISSING …-client.ref` | 补上当前版本对应的客户端提交，上游重写分支后就难找了 |
+| `??` | 脚本读不到值，多半是那行的写法变了：修 `scan.sh`，不要跳过 |
+
+脚本不查的：runner 镜像（`runs-on`）有没有被 GitHub 停用；`patches/deps/` 的补丁上游是否已修。每轮人工看一眼。工作流里新钉了一个版本，就在 `pins` 里加一行检查。
 
 ## 2. 分清会不会自动进来
 
@@ -33,14 +62,20 @@ export UT_REVIEWED=<状态文件>
 |---|---|---|
 | sing-box | 新 tag（`update` 工作流） | 我们照着写的：`protocol/hysteria2` → `overlay/protocol/hachimi`；补丁碰到的文件的语义变化 |
 | sing-quic | 随 tag 的 `go.mod` | **复制来的代码**：`hysteria2/` → `overlay/transport/hachimi/`，`congestion_meta2/` → `overlay/transport/hachimi/congestion/` |
-| quic-go、sing、sing-tun | 随 tag 的 `go.mod` | `patches/deps/` 的补丁上游是否已修；新接口我们的连接类型要不要实现 |
+| dashboard | 随 desktop 客户端的子模块 | `dashboard/patches/` 和 `src/ut/` 碰到的文件：布局、设置、节点组、`daemon` 接口的变化；上游自己做了我们加的功能，就删掉我们的 |
+| sing-box-for-windows | 随 `windows-client.ref` 或 `Bump version` 提交 | `scripts/windows-update.sh` 改的更新检查和版本比较；服务、签名、安装和升级的变化；构建工具的版本 |
+| sing-box-for-android | 随 `android-client.ref` 或 `Bump version` 提交 | `android/overlay/` 整份替换的三个文件：上游改了就要并进我们的；auto-redirect 的 root 进程（mambo 要用）、libbox 接口、混淆规则 |
+| sing-box-for-desktop | 随 `desktop-client.ref` 或 `Bump version` 提交 | 只用它的 dashboard 子模块：换了哪个提交，子模块还在不在 |
+| usque | 无 | WARP 的握手、密钥、证书校验、包长的变化 → `overlay/protocol/masque/`、`overlay/transport/masque/`、`docs/warp.md` |
+| quic-go 官方仓库 | SagerNet 的 fork 合并之后 | 安全修复和崩溃修复，fork 还没合的：查我们触发得了吗 |
+| quic-go（SagerNet）、sing、sing-tun | 随 tag 的 `go.mod` | `patches/deps/` 的补丁上游是否已修；新接口我们的连接类型要不要实现 |
 | sing-box-lx | `lx-files.txt` 选中的文件 | 其余全部：urltest、MASQUE / WARP、嗅探保护的思路和修复 |
 | Mimic | 无 | 线上格式和状态机（`bpf/`、`src/run.c`、`common/defs.h`）→ 对照 `docs/mambo-compat.md` |
 | Tsubasa、yamabiko | 无 | 拥塞控制、FEC、选路、假 TCP、客户端。先读 `CHANGELOG.md`，再读 `docs/how-it-works.md` 变动的节，最后看源码 |
 | hysteria | 无 | `core/` 的修复，包括没合并的 `fix/*` 分支 |
 | Xray | 无 | XHTTP、VLESS Encryption 的修复；`XRAY_VERSION` 要不要升 |
 
-许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。照着对方的步骤、常量和命名改写也算搬：记下要解决的问题后合上源码，从公开文献和自己的数据另做一套；合并前对照一遍，结构或命名相近就重写。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。
+许可：Tsubasa 是 PolyForm Noncommercial，Mimic 是 GPL-2.0-only，**只取思路，不搬代码、注释和测试**。照着对方的步骤、常量和命名改写也算搬：记下要解决的问题后合上源码，从公开文献和自己的数据另做一套；合并前对照一遍，结构或命名相近就重写。sing-quic 是 GPL-3.0，hysteria 是 MIT，Xray 是 MPL-2.0，搬代码时注明来源。其余项目搬代码前先看它的 LICENSE。
 
 **预演下一个 tag**：上游 `testing` 分支领先于最近的 tag 时，用它准备一次树（只做 git 操作，不是编译），提前发现补丁冲突：
 
@@ -52,7 +87,7 @@ UPSTREAM_REF=testing LX_REF=<完整的 40 位 sha> scripts/prepare.sh <系统盘
 
 ## 3. 逐条核对
 
-先略过文档、CI、依赖升级和我们不用的协议。剩下的每条回答：
+先略过文档、上游自己的 CI、依赖升级和我们不用的协议（工具链换版本由 `pins` 查）。客户端和面板的提交按两问判断：碰没碰我们改的文件，我们加的功能有没有同样的毛病。剩下的每条回答：
 
 1. 我们有没有同样的代码或问题？打开我们的文件对照，写出文件和行；复制来的代码直接和上游新版做 diff。
 2. **触发得了吗？** 查触发条件在我们的速率、RTT、依赖版本下是否成立。症状像不算证据：别处可能已经挡住了（例如 hysteria 的 STARTUP 修复，SagerNet 的 quic-go 已在 `UpdateAppLimited` 里处理）。
@@ -65,6 +100,8 @@ UPSTREAM_REF=testing LX_REF=<完整的 40 位 sha> scripts/prepare.sh <系统盘
 ## 4. 写进开发树
 
 树里的「F 上游跟进」每条一个节点，和已有节点相关的，在那个节点里也加一行指过去。按树开头的规则写：来源（项目、提交或版本）、现象或机制、我们的代码在哪、设计、**动手前写下的预期数字和退回条件**、状态。结论是"不做"的也留一行理由，下一轮不重复评估。
+
+客户端、面板、工具链这类和 Hachimi 无关的，同样记在「F 上游跟进」，不另开文件。
 
 要排期的开发项另在 `protocol/NOTES.md` 加一条：优先级、理由、可验证的结果，不写实测数据和来由。
 
@@ -92,7 +129,8 @@ UPSTREAM_REF=testing LX_REF=<完整的 40 位 sha> scripts/prepare.sh <系统盘
 2. 已整合的：改了什么，CI 结果，合并没有
 3. 新进树的节点，每条一行
 4. 不做的，每条一句理由
-5. 没查到或没核实的
+5. 钉住的版本里落后的，和清单外新发现的项目；都没有就写「钉版和清单都是最新」
+6. 没查到或没核实的
 
 ## 7. 开发中冒出的方向，当场进树
 
