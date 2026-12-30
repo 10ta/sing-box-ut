@@ -35,6 +35,23 @@ func CarrierRecordFromContext(ctx context.Context) *CarrierRecord {
 	return record
 }
 
-// OutboundTagFromContext returns "": sing-box-lx's outbound registry sets the
-// tag only for lx.sniff_guard, which is not here.
-func OutboundTagFromContext(context.Context) string { return "" }
+type outboundTagKey struct{}
+
+// ContextWithOutboundTag marks ctx as the build context of the outbound tagged
+// tag. sing-box-lx's outbound registry calls it; here only its tests do.
+func ContextWithOutboundTag(ctx context.Context, tag string) context.Context {
+	return context.WithValue(ctx, outboundTagKey{}, tag)
+}
+
+// OutboundTagFromContext returns the tag ContextWithOutboundTag set, else the
+// one upstream's box.New puts into the context an outbound is built with, or "".
+// The transport names the node in its warnings with it.
+func OutboundTagFromContext(ctx context.Context) string {
+	if tag, loaded := ctx.Value(outboundTagKey{}).(string); loaded {
+		return tag
+	}
+	if metadata := ContextFrom(ctx); metadata != nil {
+		return metadata.Outbound
+	}
+	return ""
+}
