@@ -1,0 +1,60 @@
+# Temporary, for test/false-loss only: why packets are given up that were not lost.
+name: overtake
+on:
+  push:
+    branches: [test/false-loss]
+concurrency:
+  group: overtake
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  BASH_ENV: test/mambo/ci-env.sh
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/prepare.sh work
+      - id: go
+        run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache-dependency-path: work/go.sum
+      - run: mkdir -p dist && scripts/build.sh work dist/sing-box
+      - uses: actions/upload-artifact@v7
+        with:
+          name: overtake
+          path: dist/
+          compression-level: 1
+          retention-days: 3
+  measure:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [default, stay, "off", fifo]
+        round: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: overtake
+          path: dist
+      - name: Measure
+        env:
+          REPORT: 1
+          ARM: ${{ matrix.arm }}
+        run: |
+          uname -r
+          command -v ethtool || { sudo scripts/retry.sh apt-get update -q; sudo scripts/retry.sh apt-get install -yq ethtool; }
+          sudo sysctl -qw net.core.rmem_max=16777216 net.core.wmem_max=16777216
+          chmod +x dist/sing-box
+          sudo timeout -s INT -k 30 240 python3 test/mambo/overtake.py dist/sing-box --arm "$ARM"
