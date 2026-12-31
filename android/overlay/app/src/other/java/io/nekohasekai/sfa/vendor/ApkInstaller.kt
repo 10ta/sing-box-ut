@@ -4,6 +4,8 @@ package io.nekohasekai.sfa.vendor
 // Start the system installer on the main thread without stopping the VPN.
 // Android stops the app when installation begins. Shizuku and root retain
 // the upstream silent installation path.
+// "Silent Install" decides: upstream installs through root whenever its Xposed
+// module is active, even with the setting off.
 
 import android.content.Context
 import io.nekohasekai.sfa.Application
@@ -40,16 +42,15 @@ object ApkInstaller {
     }
 
     fun getConfiguredMethod(): InstallMethod {
+        if (!Settings.silentInstallEnabled) {
+            return InstallMethod.PACKAGE_INSTALLER
+        }
         if (HookStatusClient.status.value?.active == true ||
             XposedActivation.isActivated(Application.application)
         ) {
             return InstallMethod.ROOT
         }
-        return if (Settings.silentInstallEnabled) {
-            InstallMethod.valueOf(Settings.silentInstallMethod)
-        } else {
-            InstallMethod.PACKAGE_INSTALLER
-        }
+        return InstallMethod.valueOf(Settings.silentInstallMethod)
     }
 
     suspend fun install(context: Context, apkFile: File, method: InstallMethod = getConfiguredMethod()) {
