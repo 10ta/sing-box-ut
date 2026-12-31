@@ -224,7 +224,7 @@ func (r *rerouteUT) loop() {
 		case <-r.ctx.Done():
 			return
 		case <-ticker.C:
-			r.CheckRoutesUT(r.ctx, reroute.NewSampler(r.link, r.samples, 0), false)
+			r.CheckRoutesUT(r.ctx, reroute.NewSampler(r.link, r.samples), false)
 		}
 	}
 }
@@ -391,7 +391,7 @@ func bestTextUT(results []reroute.Result) string {
 	}
 	best := results[0]
 	for _, result := range results[1:] {
-		if result.Score < best.Score {
+		if result.Score(reroute.DefaultLossPenalty) < best.Score(reroute.DefaultLossPenalty) {
 			best = result
 		}
 	}
@@ -402,7 +402,7 @@ func scoreTextUT(result reroute.Result) string {
 	if !result.Usable() {
 		return F.ToString("every one of ", result.Samples, " samples lost")
 	}
-	return F.ToString("score ", result.Score, "ms (median ", result.Median, "ms, p90 ", result.P90, "ms, lost ", result.Failures, "/", result.Samples, ")")
+	return F.ToString("score ", result.Score(reroute.DefaultLossPenalty), "ms (median ", result.Median, "ms, p90 ", result.P90, "ms, lost ", result.Failures, "/", result.Samples, ")")
 }
 
 // rerouteDialerUT dials through one client, as Outbound does.

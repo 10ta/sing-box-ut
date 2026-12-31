@@ -105,7 +105,7 @@ func sampler() reroute.Sampler {
 		if client.score == 0 {
 			return reroute.Result{Samples: 4, Failures: 4}, true
 		}
-		return reroute.Result{Samples: 4, Median: uint16(client.score), P90: uint16(client.score), Score: client.score}, true
+		return reroute.Result{Samples: 4, Median: uint16(client.score), P90: uint16(client.score)}, true
 	}
 }
 
@@ -123,7 +123,7 @@ func probe() reroute.Sampler {
 }
 
 func probed(failures int, p90 uint16) *reroute.Result {
-	return &reroute.Result{Samples: 60, Failures: failures, Median: p90, P90: p90, Score: uint32(p90) + uint32(failures*1000/60)}
+	return &reroute.Result{Samples: 60, Failures: failures, Median: p90, P90: p90}
 }
 
 // The probes decide, not URL tests: a route that loses 15 % of its packets

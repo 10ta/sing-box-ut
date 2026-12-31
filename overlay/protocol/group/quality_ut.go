@@ -2,12 +2,11 @@ package group
 
 import (
 	"context"
-	"math"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/reroute"
 	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -22,37 +21,14 @@ import (
 
 const (
 	defaultQualitySamplesUT     = 6
-	defaultQualityLossPenaltyUT = 1000 // ms added to the score for a member whose every sample failed
-	defaultQualityDegradeLossUT = 20   // percent of failed samples, two checks in a row
+	defaultQualityDegradeLossUT = 20 // percent of failed samples, two checks in a row
 	MaxQualitySamplesUT         = 50
-	qualitySampleTimeoutUT      = 5 * time.Second
 )
 
 // QualityUT is the result of one quality test of one member.
 type QualityUT struct {
-	Time     time.Time
-	Samples  int
-	Failures int
-	Median   uint16 // ms; 0 when every sample failed
-	P90      uint16 // ms
-}
-
-// FailureRate is the fraction of samples that failed, from 0 to 1.
-func (q QualityUT) FailureRate() float64 {
-	if q.Samples == 0 {
-		return 1
-	}
-	return float64(q.Failures) / float64(q.Samples)
-}
-
-// Score is the 90th percentile delay plus the failure rate times
-// lossPenalty, in ms; lower is better. Unusable (every sample failed) scores
-// math.MaxUint32.
-func (q QualityUT) Score(lossPenalty uint16) uint32 {
-	if q.Samples == 0 || q.Failures >= q.Samples {
-		return math.MaxUint32
-	}
-	return uint32(q.P90) + uint32(q.FailureRate()*float64(lossPenalty)+0.5)
+	Time time.Time
+	reroute.Result
 }
 
 type urlTestQualityUT struct {
@@ -77,7 +53,7 @@ func newURLTestQualityUT(options *option.UTQualityOptions) (*urlTestQualityUT, e
 		return nil, E.New("ut_quality: samples must be from 1 to ", MaxQualitySamplesUT)
 	}
 	if quality.lossPenalty == 0 {
-		quality.lossPenalty = defaultQualityLossPenaltyUT
+		quality.lossPenalty = reroute.DefaultLossPenalty
 	}
 	if quality.degradeLoss == 0 {
 		quality.degradeLoss = defaultQualityDegradeLossUT
@@ -145,64 +121,8 @@ func storeQualityRecordUT(tag string, quality QualityUT) {
 // qualityTestUT runs samples URL tests one after another. ok is false when
 // ctx ended first: a partial test is not stored.
 func qualityTestUT(ctx context.Context, link string, detour adapter.Outbound, samples int) (quality QualityUT, ok bool) {
-	delays := make([]uint16, 0, samples)
-	failures := 0
-	for range samples {
-		if ctx.Err() != nil {
-			return QualityUT{}, false
-		}
-		delay, err := urlTestSampleUT(ctx, link, detour)
-		if err != nil {
-			failures++
-			continue
-		}
-		delays = append(delays, delay)
-	}
-	if ctx.Err() != nil {
-		return QualityUT{}, false
-	}
-	return qualityOfUT(delays, failures), true
-}
-
-func urlTestSampleUT(ctx context.Context, link string, detour adapter.Outbound) (uint16, error) {
-	sampleCtx, cancel := context.WithTimeout(ctx, qualitySampleTimeoutUT)
-	defer cancel()
-	testChan := make(chan urlTestResult, 1)
-	go func() {
-		delay, err := urltest.URLTest(sampleCtx, link, detour)
-		testChan <- urlTestResult{delay, err}
-	}()
-	select {
-	case result := <-testChan:
-		return result.delay, result.err
-	case <-sampleCtx.Done():
-		return 0, sampleCtx.Err()
-	}
-}
-
-func qualityOfUT(delays []uint16, failures int) QualityUT {
-	quality := QualityUT{
-		Time:     time.Now(),
-		Samples:  len(delays) + failures,
-		Failures: failures,
-	}
-	if len(delays) == 0 {
-		return quality
-	}
-	sorted := slices.Clone(delays)
-	slices.Sort(sorted)
-	quality.Median = percentileUT(sorted, 50)
-	quality.P90 = percentileUT(sorted, 90)
-	return quality
-}
-
-// percentileUT is the nearest-rank percentile of sorted, which is not empty.
-func percentileUT(sorted []uint16, percent int) uint16 {
-	rank := (percent*len(sorted) + 99) / 100
-	if rank < 1 {
-		rank = 1
-	}
-	return sorted[rank-1]
+	result, ok := reroute.Measure(ctx, link, detour, samples)
+	return QualityUT{Time: time.Now(), Result: result}, ok
 }
 
 // storeQualityUT keeps the result and puts its median in the delay history,

@@ -96,8 +96,8 @@ func TestProbeCountsLoss(t *testing.T) {
 		t.Fatalf("median %d ms for answers after 10 ms", result.Median)
 	}
 	// 10 % loss is 100 ms of score on top of p90.
-	if result.Score != uint32(result.P90)+100 {
-		t.Fatalf("score %d, p90 %d", result.Score, result.P90)
+	if score := result.Score(DefaultLossPenalty); score != uint32(result.P90)+100 {
+		t.Fatalf("score %d, p90 %d", score, result.P90)
 	}
 }
 

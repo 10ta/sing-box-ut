@@ -2,7 +2,6 @@ package group
 
 import (
 	"context"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/reroute"
 	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -44,39 +44,8 @@ func (o *flakyOutboundUT) ListenPacket(ctx context.Context, destination M.Socksa
 	return nil, net.ErrClosed
 }
 
-func TestQualityOfUT(t *testing.T) {
-	delays := []uint16{1000, 100, 900, 200, 800, 300, 700, 400, 600, 500}
-	quality := qualityOfUT(delays, 0)
-	if quality.Samples != 10 || quality.Failures != 0 {
-		t.Fatalf("samples %d failures %d", quality.Samples, quality.Failures)
-	}
-	if quality.Median != 500 || quality.P90 != 900 {
-		t.Fatalf("median %d p90 %d, want 500 and 900", quality.Median, quality.P90)
-	}
-	if delays[0] != 1000 {
-		t.Fatal("qualityOfUT sorted its argument")
-	}
-	if score := quality.Score(1000); score != 900 {
-		t.Fatalf("score %d, want 900", score)
-	}
-
-	lossy := qualityOfUT([]uint16{100, 100, 100, 100, 100, 100, 100, 100}, 2)
-	if lossy.Samples != 10 || lossy.Failures != 2 {
-		t.Fatalf("samples %d failures %d", lossy.Samples, lossy.Failures)
-	}
-	if score := lossy.Score(1000); score != 300 {
-		t.Fatalf("score %d, want 100 + 20%% of 1000", score)
-	}
-
-	dead := qualityOfUT(nil, 5)
-	if dead.Median != 0 || dead.Score(1000) != math.MaxUint32 {
-		t.Fatalf("all failed: median %d score %d", dead.Median, dead.Score(1000))
-	}
-
-	single := qualityOfUT([]uint16{42}, 0)
-	if single.Median != 42 || single.P90 != 42 {
-		t.Fatalf("one sample: median %d p90 %d", single.Median, single.P90)
-	}
+func qualityOfUT(delays []uint16, failures int) QualityUT {
+	return QualityUT{Time: time.Now(), Result: reroute.ResultOf(delays, failures)}
 }
 
 func TestQualityTestUTCountsFailures(t *testing.T) {

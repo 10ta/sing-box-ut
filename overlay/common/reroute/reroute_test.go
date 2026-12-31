@@ -16,28 +16,49 @@ import (
 )
 
 func TestResultOf(t *testing.T) {
-	result := resultOf([]uint16{100, 300, 120, 110, 130, 115, 125, 105, 140}, 1, 1000)
-	if result.Samples != 10 || result.Failures != 1 {
+	delays := []uint16{1000, 100, 900, 200, 800, 300, 700, 400, 600, 500}
+	result := ResultOf(delays, 0)
+	if result.Samples != 10 || result.Failures != 0 || !result.Usable() {
 		t.Fatalf("samples %d failures %d", result.Samples, result.Failures)
 	}
-	if result.Median != 120 || result.P90 != 300 {
-		t.Fatalf("median %d p90 %d", result.Median, result.P90)
+	if result.Median != 500 || result.P90 != 900 {
+		t.Fatalf("median %d p90 %d, want 500 and 900", result.Median, result.P90)
 	}
-	if result.Score != 300+100 {
-		t.Fatalf("score %d", result.Score)
+	if delays[0] != 1000 {
+		t.Fatal("ResultOf sorted its argument")
 	}
-	failed := resultOf(nil, 3, 1000)
-	if failed.Usable() || failed.Score != math.MaxUint32 {
-		t.Fatalf("all failed: %+v", failed)
+	if score := result.Score(1000); score != 900 {
+		t.Fatalf("score %d, want 900", score)
+	}
+
+	lossy := ResultOf([]uint16{100, 300, 120, 110, 130, 115, 125, 105, 140}, 1)
+	if lossy.Samples != 10 || lossy.Failures != 1 {
+		t.Fatalf("samples %d failures %d", lossy.Samples, lossy.Failures)
+	}
+	if lossy.Median != 120 || lossy.P90 != 300 {
+		t.Fatalf("median %d p90 %d", lossy.Median, lossy.P90)
+	}
+	if score := lossy.Score(1000); score != 300+100 {
+		t.Fatalf("score %d, want 300 + 10%% of 1000", score)
+	}
+
+	dead := ResultOf(nil, 3)
+	if dead.Usable() || dead.Median != 0 || dead.Score(1000) != math.MaxUint32 {
+		t.Fatalf("all failed: %+v, score %d", dead, dead.Score(1000))
+	}
+
+	single := ResultOf([]uint16{42}, 0)
+	if single.Median != 42 || single.P90 != 42 {
+		t.Fatalf("one sample: median %d p90 %d", single.Median, single.P90)
 	}
 }
 
-func usable(score uint32) Result {
-	return Result{Samples: 6, Score: score}
+func usable(score uint16) Result {
+	return Result{Samples: 6, P90: score}
 }
 
 func TestChoose(t *testing.T) {
-	failed := Result{Samples: 6, Failures: 6, Score: math.MaxUint32}
+	failed := Result{Samples: 6, Failures: 6}
 	cases := []struct {
 		name       string
 		current    Result
@@ -80,14 +101,14 @@ func TestSamplerWarmsUpOnce(t *testing.T) {
 	}))
 	defer server.Close()
 	dialer := &countingDialer{}
-	result, ok := NewSampler(server.URL, 4, 0)(context.Background(), dialer)
+	result, ok := NewSampler(server.URL, 4)(context.Background(), dialer)
 	if !ok {
 		t.Fatal("not measured")
 	}
 	if result.Samples != 4 || result.Failures != 0 || !result.Usable() {
 		t.Fatalf("result %+v", result)
 	}
-	if result.Median == 0 || result.Score != uint32(result.P90) {
+	if result.Median == 0 || result.Score(DefaultLossPenalty) != uint32(result.P90) {
 		t.Fatalf("result %+v", result)
 	}
 	if dials := dialer.dials.Load(); dials < 5 {
@@ -98,7 +119,7 @@ func TestSamplerWarmsUpOnce(t *testing.T) {
 func TestSamplerStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, ok := NewSampler("http://127.0.0.1:9/", 3, 0)(ctx, &countingDialer{}); ok {
+	if _, ok := NewSampler("http://127.0.0.1:9/", 3)(ctx, &countingDialer{}); ok {
 		t.Fatal("a cancelled measurement reported a result")
 	}
 }

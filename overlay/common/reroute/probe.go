@@ -52,7 +52,7 @@ func ParseProbe(target string) (M.Socksaddr, error) {
 //
 // Samples is the number of probes, Failures those not answered, Median and
 // P90 the answers' round trips; the score counts each percent of loss as
-// 10 ms (loss penalty 1000), so one lost probe in 60 adds 17 ms, less than
+// 10 ms (DefaultLossPenalty), so one lost probe in 60 adds 17 ms, less than
 // the default margin. A dialer whose UDP cannot be opened has every probe
 // failed.
 func NewProbe(target M.Socksaddr, probes int) Sampler {
@@ -64,7 +64,7 @@ func NewProbe(target M.Socksaddr, probes int) Sampler {
 		if !ok {
 			return Result{}, false
 		}
-		return resultOf(delays, probes-len(delays), defaultLossPenalty), true
+		return ResultOf(delays, probes-len(delays)), true
 	}
 }
 

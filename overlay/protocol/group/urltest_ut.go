@@ -297,7 +297,7 @@ func (t *urlTestStreamUT) checkRoute(tag string, detour adapter.Outbound, link s
 	if !isChecker {
 		return
 	}
-	report, checked := checker.CheckRoutesUT(t.ctx, reroute.NewSampler(link, t.samples, 0), t.urgent)
+	report, checked := checker.CheckRoutesUT(t.ctx, reroute.NewSampler(link, t.samples), t.urgent)
 	if !checked || t.ctx.Err() != nil {
 		return
 	}

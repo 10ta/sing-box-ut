@@ -39,23 +39,43 @@ const (
 	DefaultMargin     = 30 // ms
 
 	// A candidate must also beat the route in use by this share of its score.
-	marginPercent      = 15
-	defaultLossPenalty = 1000 // ms, as ut_quality's default loss_penalty
-	sampleTimeout      = 5 * time.Second
+	marginPercent = 15
+	sampleTimeout = 5 * time.Second
+
+	// DefaultLossPenalty is what a route check adds to the score of a route
+	// whose every sample failed, in ms; also ut_quality's default loss_penalty.
+	DefaultLossPenalty = 1000
 )
 
-// Result is one route's measurement: samples requests one after another.
+// Result is one measurement: samples requests one after another. Route checks
+// and the groups' quality tests (protocol/group/quality_ut.go) share it.
 type Result struct {
 	Samples  int
 	Failures int
 	Median   uint16 // ms; 0 when every sample failed
 	P90      uint16 // ms
-	Score    uint32 // P90 + failure rate × loss penalty; math.MaxUint32 when every sample failed
 }
 
 // Usable is false when no sample got through.
 func (r Result) Usable() bool {
 	return r.Samples > 0 && r.Failures < r.Samples
+}
+
+// FailureRate is the fraction of samples that failed, from 0 to 1.
+func (r Result) FailureRate() float64 {
+	if r.Samples == 0 {
+		return 1
+	}
+	return float64(r.Failures) / float64(r.Samples)
+}
+
+// Score is the 90th percentile delay plus the failure rate times lossPenalty,
+// in ms; lower is better. A result that is not usable scores math.MaxUint32.
+func (r Result) Score(lossPenalty uint16) uint32 {
+	if !r.Usable() {
+		return math.MaxUint32
+	}
+	return uint32(r.P90) + uint32(r.FailureRate()*float64(lossPenalty)+0.5)
 }
 
 // Sampler measures the route a dialer takes. ok is false when ctx ended
@@ -66,33 +86,36 @@ type Sampler func(ctx context.Context, dialer N.Dialer) (result Result, ok bool)
 // default), one after another, after one request that is not counted: it
 // carries the connection's handshake, which a fresh route pays and the route
 // in use has already paid.
-func NewSampler(link string, samples int, lossPenalty uint16) Sampler {
+func NewSampler(link string, samples int) Sampler {
 	if samples < 1 {
 		samples = DefaultSamples
 	}
-	if lossPenalty == 0 {
-		lossPenalty = defaultLossPenalty
-	}
 	return func(ctx context.Context, dialer N.Dialer) (Result, bool) {
 		_, _ = sample(ctx, link, dialer)
-		delays := make([]uint16, 0, samples)
-		failures := 0
-		for range samples {
-			if ctx.Err() != nil {
-				return Result{}, false
-			}
-			delay, err := sample(ctx, link, dialer)
-			if err != nil {
-				failures++
-				continue
-			}
-			delays = append(delays, delay)
-		}
+		return Measure(ctx, link, dialer, samples)
+	}
+}
+
+// Measure runs samples URL tests of link one after another. ok is false when
+// ctx ended first: a partial measurement says nothing.
+func Measure(ctx context.Context, link string, dialer N.Dialer, samples int) (result Result, ok bool) {
+	delays := make([]uint16, 0, samples)
+	failures := 0
+	for range samples {
 		if ctx.Err() != nil {
 			return Result{}, false
 		}
-		return resultOf(delays, failures, lossPenalty), true
+		delay, err := sample(ctx, link, dialer)
+		if err != nil {
+			failures++
+			continue
+		}
+		delays = append(delays, delay)
 	}
+	if ctx.Err() != nil {
+		return Result{}, false
+	}
+	return ResultOf(delays, failures), true
 }
 
 func sample(ctx context.Context, link string, dialer N.Dialer) (uint16, error) {
@@ -115,11 +138,11 @@ func sample(ctx context.Context, link string, dialer N.Dialer) (uint16, error) {
 	}
 }
 
-func resultOf(delays []uint16, failures int, lossPenalty uint16) Result {
+// ResultOf is the result of a measurement with these delays and failures.
+func ResultOf(delays []uint16, failures int) Result {
 	result := Result{
 		Samples:  len(delays) + failures,
 		Failures: failures,
-		Score:    math.MaxUint32,
 	}
 	if len(delays) == 0 {
 		return result
@@ -128,8 +151,6 @@ func resultOf(delays []uint16, failures int, lossPenalty uint16) Result {
 	slices.Sort(sorted)
 	result.Median = percentile(sorted, 50)
 	result.P90 = percentile(sorted, 90)
-	failureRate := float64(failures) / float64(result.Samples)
-	result.Score = uint32(result.P90) + uint32(failureRate*float64(lossPenalty)+0.5)
 	return result
 }
 
@@ -146,13 +167,13 @@ func percentile(sorted []uint16, percent int) uint16 {
 // usable candidate, when it beats the route in use by margin ms and by
 // marginPercent of its score, or whenever the route in use is not usable.
 func Choose(current Result, candidates []Result, margin uint16) int {
-	best := -1
+	best, bestScore := -1, uint32(0)
 	for i, candidate := range candidates {
 		if !candidate.Usable() {
 			continue
 		}
-		if best < 0 || candidate.Score < candidates[best].Score {
-			best = i
+		if score := candidate.Score(DefaultLossPenalty); best < 0 || score < bestScore {
+			best, bestScore = i, score
 		}
 	}
 	if best < 0 {
@@ -161,11 +182,11 @@ func Choose(current Result, candidates []Result, margin uint16) int {
 	if !current.Usable() {
 		return best
 	}
-	need := uint64(margin)
-	if relative := uint64(current.Score) * marginPercent / 100; relative > need {
+	need, score := uint64(margin), uint64(current.Score(DefaultLossPenalty))
+	if relative := score * marginPercent / 100; relative > need {
 		need = relative
 	}
-	if uint64(candidates[best].Score)+need < uint64(current.Score) {
+	if uint64(bestScore)+need < score {
 		return best
 	}
 	return -1
