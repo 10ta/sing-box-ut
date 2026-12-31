@@ -5,6 +5,9 @@
 #
 # Green: up to date, or the next step went through. Red: something has to be
 # fixed. An update that failed keeps the daily run red until it is (blocked).
+#
+# The emoji font of the Windows client is kept current too, by a commit alone:
+# it needs no build and is no reason for a release (scripts/twemoji-update.sh).
 name: update
 run-name: ${{ github.event.schedule == '47 */3 * * *' && 'macOS packages' || 'update' }}
 
@@ -129,6 +132,43 @@ jobs:
         run: |
           echo "::error title=Has to be fixed::$BLOCKED failed on this main and is not tried again until main changes or its issue is closed: $ISSUES"
           exit 1
+
+  # After plan, and not next to a candidate: that one is promoted only while
+  # main stays where it was. Nothing may need this job: it is mostly skipped,
+  # and a job with a skipped one before it is skipped too.
+  font:
+    name: Emoji font
+    needs: plan
+    if: needs.plan.outputs.action != 'candidate' && github.event_name != 'workflow_run' && github.event.schedule != '47 */3 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: fontTools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/font"
+          scripts/retry.sh "$RUNNER_TEMP/font/bin/pip" install -q fonttools==4.69.1
+      - name: Take a newer Twemoji
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: PYTHON="$RUNNER_TEMP/font/bin/python" scripts/twemoji-update.sh
+      - name: Telegram
+        if: failure()
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ]; then exit 0; fi
+          text="❌ <b>Windows 客户端的 emoji 字体没能更新</b>
+
+          仍用原来的字体，发布和其他更新不受影响。
+          🔗 <a href=\"$RUN_URL\">运行日志</a>"
+          curl -fsS --retry 5 --retry-all-errors -o /dev/null "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=${text}"
 
   plan-failed:
     name: Report a failed plan

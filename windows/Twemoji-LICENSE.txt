@@ -1,6 +1,5 @@
-Twemoji.ttf is made by scripts/windows-font.py from Twemoji-17.0.3.ttf of
-https://github.com/10ta/twemoji-color-font/releases/tag/v17.0.3
-(sha256 a7e5b6123f9e347008c31e29b1bdfe2aea3e96c953fa4d4eed6987f9df71987f).
+Twemoji.ttf is made by scripts/windows-font.py of 10ta/sing-box-ut from the
+Twemoji.ttf of https://github.com/10ta/twemoji-color-font/releases
 Changes: marked bold, no space character, no glyph names.
 
 # Licenses

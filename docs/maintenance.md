@@ -9,6 +9,7 @@ Two files pin what each commit builds: `upstream.ref` (a sing-box tag) and `lx.r
 1. Tries a newer sing-box tag on top of `main`.
 2. Tries a newer sing-box-lx commit. If none of the files this project copies changed, it only commits the new `lx.ref`, without a build.
 3. Builds the APK, the Windows client and the macOS packages the newest release lacks. A release build leaves macOS out; this step runs right after it to attach those packages. A client whose build failed is retried the same way.
+4. Unless it builds a new version, takes a newer [Twemoji](https://github.com/10ta/twemoji-color-font) font for the Windows client (`windows/twemoji.ref`). The font is checked and committed to `main` without a build; the next release carries it.
 
 GitHub often has no macOS runner free. Each macOS package is therefore built in a run of its own (`macos.yml`), which is taken back when no runner turns up; the `update` workflow then tries again every three hours.
 

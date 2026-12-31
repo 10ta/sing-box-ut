@@ -9,6 +9,7 @@
 1. 在 `main` 之上试更新的 sing-box tag。
 2. 试更新的 sing-box-lx 提交。如果本项目复制的文件都没变，只提交新的 `lx.ref`，不构建。
 3. 最新的 release 缺 APK、Windows 客户端或 macOS 包时，补编缺的那个。发布构建不含 macOS：发布后马上单独运行这一步，把 macOS 包附上。没编成的客户端也这样重试。
+4. 当天没有新版本要构建时，给 Windows 客户端换上更新的 [Twemoji](https://github.com/10ta/twemoji-color-font) 字体（`windows/twemoji.ref`）。字体检查通过后直接提交到 `main`，不构建，随下一个 release 发出。
 
 GitHub 经常没有空闲的 macOS 机器，所以每个 macOS 包都在单独的一次运行（`macos.yml`）里编，等不到机器就撤回，由 `update` workflow 每三小时再试。
 
