@@ -8,8 +8,8 @@
 # client takes the highest version of those it reads, so it has to read more
 # than upstream's three.
 # Windows' emoji font has no flags: it shows a flag as two small letters. The
-# client also gets a font with only the flags (windows/, from Twemoji Mozilla),
-# listed after the usual text font wherever an outbound's name is shown.
+# client gets Twemoji instead (windows/, made by windows-font.py), listed after
+# the usual text font wherever an outbound's name is shown.
 # Fails when upstream's file no longer has the lines edited here.
 #
 # usage: scripts/windows-update.sh CLIENT_DIR REPOSITORY   (work/clients/windows 10ta/sing-box-ut)
@@ -40,22 +40,22 @@ edit("SFW/Updates/UpdateInfo.cs", [
 edit("SFW/Settings/SettingsPage.xaml.cs", [
     ("https://github.com/SagerNet/sing-box/releases", f"https://github.com/{repo}/releases"),
 ])
-# The first family sets the line height, so the flags come last. Windows 10 has no Segoe UI Variable.
-flags = "ms-appx:///Assets/TwemojiMozilla-flags.ttf#Twemoji Mozilla"
-text_font, mono_font = 'FontFamily="{StaticResource TextFlagsFontUT}"', 'FontFamily="{StaticResource MonoFlagsFontUT}"'
+# The first family sets the line height, so Twemoji comes last. Windows 10 has no Segoe UI Variable.
+emoji = "ms-appx:///Assets/Twemoji.ttf#Twemoji"
+text_font, mono_font = 'FontFamily="{StaticResource TextEmojiFontUT}"', 'FontFamily="{StaticResource MonoEmojiFontUT}"'
 def resource(key):
     return f'(Microsoft.UI.Xaml.Media.FontFamily)Microsoft.UI.Xaml.Application.Current.Resources["{key}"]'
 height = '<x:Double x:Key="TitleBarExpandedHeight">32</x:Double>'
 branch = """<Style x:Key="TrayMenuBranchStyle" TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">"""
 edit("SFW/App.xaml", [
     (height, height + f"""
-            <FontFamily x:Key="TextFlagsFontUT">Segoe UI Variable, Segoe UI, {flags}</FontFamily>
-            <FontFamily x:Key="MonoFlagsFontUT">Consolas, {flags}</FontFamily>
+            <FontFamily x:Key="TextEmojiFontUT">Segoe UI Variable, Segoe UI, {emoji}</FontFamily>
+            <FontFamily x:Key="MonoEmojiFontUT">Consolas, {emoji}</FontFamily>
             <Style TargetType="ToolTip" BasedOn="{{StaticResource DefaultToolTipStyle}}">
-                <Setter Property="FontFamily" Value="{{StaticResource TextFlagsFontUT}}"/>
+                <Setter Property="FontFamily" Value="{{StaticResource TextEmojiFontUT}}"/>
             </Style>"""),
     (branch, branch + """
-                <Setter Property="FontFamily" Value="{StaticResource TextFlagsFontUT}"/>"""),
+                <Setter Property="FontFamily" Value="{StaticResource TextEmojiFontUT}"/>"""),
 ])
 edit("SFW/Activity/GroupCard.xaml", [
     ('<TextBlock x:Name="Title"', '<TextBlock x:Name="Title" ' + text_font),
@@ -65,20 +65,20 @@ edit("SFW/Activity/ConnectionsPage.xaml", [
     ('Text="{x:Bind OutboundLabel, Mode=OneWay}" FontFamily="Consolas"', 'Text="{x:Bind OutboundLabel, Mode=OneWay}" ' + mono_font),
 ])
 edit("SFW/Activity/ConnectionsPage.xaml.cs", [
-    ('text.FontFamily = new FontFamily("Consolas");', f'text.FontFamily = {resource("MonoFlagsFontUT")};'),
+    ('text.FontFamily = new FontFamily("Consolas");', f'text.FontFamily = {resource("MonoEmojiFontUT")};'),
 ])
 edit("SFW/Activity/LogsPage.xaml", [
     ('<TextBlock x:Name="LogText" FontFamily="Consolas"', '<TextBlock x:Name="LogText" ' + mono_font),
 ])
 edit("SFW/Tools/Diagnostics.cs", [
-    ("Header = tag,", f'Header = tag, FontFamily = {resource("TextFlagsFontUT")},'),
+    ("Header = tag,", f'Header = tag, FontFamily = {resource("TextEmojiFontUT")},'),
 ])
 edit("SFW/Tray/TrayMenu.cs", [
-    ("new RadioMenuFlyoutItem { Text = text, GroupName = group }", f'new RadioMenuFlyoutItem {{ Text = text, GroupName = group, FontFamily = {resource("TextFlagsFontUT")} }}'),
+    ("new RadioMenuFlyoutItem { Text = text, GroupName = group }", f'new RadioMenuFlyoutItem {{ Text = text, GroupName = group, FontFamily = {resource("TextEmojiFontUT")} }}'),
 ])
 PY
 # SFW.csproj ships everything in Assets.
-grep -qF 'Include="Assets\**"' "$client/SFW/SFW.csproj" || { echo "windows-update: SFW.csproj no longer ships Assets/**; add the fonts another way" >&2; exit 1; }
-cp "$fonts"/TwemojiMozilla-* "$client/SFW/Assets/"
-echo "windows-update: flags: $(ls "$client/SFW/Assets" | grep Twemoji | tr '\n' ' ')"
+grep -qF 'Include="Assets\**"' "$client/SFW/SFW.csproj" || { echo "windows-update: SFW.csproj no longer ships Assets/**; add the font another way" >&2; exit 1; }
+cp "$fonts/Twemoji.ttf" "$fonts/Twemoji-LICENSE.txt" "$client/SFW/Assets/"
+echo "windows-update: emoji font: Twemoji"
 echo "windows-update: update check → https://github.com/$repo/releases"

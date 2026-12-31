@@ -157,7 +157,7 @@ flowchart LR
 ├── overlay/                  # our own Go files, copied over the tree (XHTTP download, WARP, hachimi, groups, …)
 ├── dashboard/                # the web dashboard: BASE, patches/, overlay/src/ut/
 ├── android/overlay/          # the Android client's update check
-├── windows/                  # the flag font added to the Windows client
+├── windows/                  # the emoji font of the Windows client
 ├── macos/                    # the macOS folder: .command files and service scripts
 ├── scripts/                  # prepare, build, package, client checkouts, update, issue and Telegram reports
 ├── test/                     # Xray interop test, example check, naive and macOS smoke tests
