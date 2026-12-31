@@ -179,9 +179,7 @@ jobs:
             backfill)
               release_tag=$IN_RELEASE_TAG
               source_sha=$(git rev-list -n 1 "refs/tags/$release_tag")
-              # Releases made before upstream.ref existed: the tag name carries it.
-              upstream_ref=$(git show "$source_sha:upstream.ref" 2>/dev/null | tr -d '[:space:]' || true)
-              upstream_ref=${upstream_ref:-${release_tag%-ut*}}
+              upstream_ref=$(git show "$source_sha:upstream.ref" | tr -d '[:space:]')
               lx_ref=$(git show "$source_sha:lx.ref" | tr -d '[:space:]')
               subject="Backfill $IN_BACKFILL for $release_tag"
               body=
@@ -460,13 +458,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/client.sh android work
       - name: Update check from this repository
-        # Absent in releases older than the script (a backfill builds the release's commit).
-        if: hashFiles('scripts/android-update.sh') != ''
         run: scripts/android-update.sh work/clients/android "$GITHUB_REPOSITORY"
       - name: Release version
-        # libbox takes the core version SFA shows from git describe. Absent in
-        # releases older than the script (a backfill builds the release's commit).
-        if: hashFiles('scripts/set-version.sh') != ''
+        # libbox takes the core version SFA shows from git describe.
         run: scripts/set-version.sh work "${{ needs.resolve.outputs.version }}"
       - name: Go version
         id: go
@@ -483,10 +477,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      # sing-box 1.15.0-beta.2 builds libbox with sing-ffi (experimental/libbox/ffi.json,
-      # where prepare.sh adds with_xhttp), which needs kotlinc; as upstream's job.
+      # libbox is built with sing-ffi (experimental/libbox/ffi.json, where
+      # prepare.sh adds with_xhttp), which needs kotlinc; as upstream's job.
       - name: Kotlin compiler
-        if: hashFiles('work/experimental/libbox/ffi.json') != ''
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -503,19 +496,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p clients/android/app/libs
-          if [ -f experimental/libbox/ffi.json ]; then
-            # The version comes from git describe (set-version.sh).
-            make lib_android TARGET=android/arm64 OUT="$PWD/clients/android/app/libs"
-            ls -la clients/android/app/libs
-          else
-            # Releases before beta.2 (a backfill): gomobile, and
-            # overlay/cmd/internal/build_libbox/ut_tags.go adds with_xhttp.
-            make lib_install
-            gopath=$(go env GOPATH)
-            export PATH="$PATH:$gopath/bin"
-            go run ./cmd/internal/build_libbox -target android -platform android/arm64
-            cp libbox.aar libbox-legacy.aar clients/android/app/libs/
-          fi
+          # The version comes from git describe (set-version.sh).
+          make lib_android TARGET=android/arm64 OUT="$PWD/clients/android/app/libs"
+          ls -la clients/android/app/libs
       - name: Signing key
         id: signing
         working-directory: work/clients/android
@@ -562,29 +545,23 @@ jobs:
           sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$VERSION/" version.properties
           # Version code = upstream's × 100 + N of -ut.N (-ut is 1): Android refuses
           # an update whose code is not higher, and every -ut build of one tag
-          # would otherwise carry upstream's code. Only with the update check
-          # (android-update.sh), so a backfill of an older release keeps its scheme.
-          if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ]; then
-            upstream_code=$(sed -n 's/^VERSION_CODE=//p' version.properties)
-            n=${VERSION##*-ut}; n=${n#.}; n=${n:-1}
-            case "$n" in *[!0-9]*) echo "::error::cannot read N from $VERSION"; exit 1 ;; esac
-            [ "$n" -lt 100 ] || { echo "::error::-ut.$n does not fit the version code (N < 100)"; exit 1; }
-            code=$((upstream_code * 100 + n))
-            sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$code/" version.properties
-          fi
+          # would otherwise carry upstream's code.
+          upstream_code=$(sed -n 's/^VERSION_CODE=//p' version.properties)
+          n=${VERSION##*-ut}; n=${n#.}; n=${n:-1}
+          case "$n" in *[!0-9]*) echo "::error::cannot read N from $VERSION"; exit 1 ;; esac
+          [ "$n" -lt 100 ] || { echo "::error::-ut.$n does not fit the version code (N < 100)"; exit 1; }
+          code=$((upstream_code * 100 + n))
+          sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$code/" version.properties
           cat version.properties
           ./gradlew --no-daemon :app:assembleOtherRelease
           ls -la app/build/outputs/apk/other/release/
-          # Absent in releases older than the script (a backfill builds the release's commit).
-          if [ -f "$GITHUB_WORKSPACE/scripts/android-check-apk.sh" ]; then
-            "$GITHUB_WORKSPACE/scripts/android-check-apk.sh" . app/build/outputs/apk/other/release/*arm64-v8a*.apk
-          fi
+          "$GITHUB_WORKSPACE/scripts/android-check-apk.sh" . app/build/outputs/apk/other/release/*arm64-v8a*.apk
           mkdir -p "$GITHUB_WORKSPACE/dist"
           suffix=; [ "${{ steps.signing.outputs.signed }}" = throwaway ] && suffix=_throwaway-key
           cp app/build/outputs/apk/other/release/*arm64-v8a*.apk "$GITHUB_WORKSPACE/dist/sing-box_android_arm64${suffix}.apk"
           # What the app's update check reads (android/overlay). Not for a
           # throwaway key: such an APK cannot update an installed one.
-          if [ -f "$GITHUB_WORKSPACE/scripts/android-update.sh" ] && [ -z "$suffix" ]; then
+          if [ -z "$suffix" ]; then
             printf '{"version_code": %s}\n' "$code" > "$GITHUB_WORKSPACE/dist/sing-box_android_arm64.json"
           fi
       - uses: actions/upload-artifact@v7
@@ -623,8 +600,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/client.sh windows work
       - name: Update check from this repository
-        # Absent in releases older than the script (a backfill builds the release's commit).
-        if: hashFiles('scripts/windows-update.sh') != ''
         run: scripts/windows-update.sh work/clients/windows "$GITHUB_REPOSITORY"
       - name: Release version
         # git describe (Libbox) and Directory.Build.props (app, installer) become this release's.
