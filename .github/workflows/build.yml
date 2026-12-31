@@ -230,11 +230,11 @@ jobs:
                 changed=$(git diff --name-only "$base" "$source_sha")
                 jobs=
                 has() { grep -qE "$1" <<< "$changed"; }
-                ! has '^(android/|android-client\.ref|patches/0009-mambo|overlay/(common/mambo|experimental/libbox)/|scripts/(android-|set-version|find-bump-commit))' || jobs+=" android"
+                ! has '^(android/|android-client\.ref|patches/0009-mambo|overlay/(common/mambo|experimental/libbox)/|scripts/(android-|client\.sh|set-version|find-bump-commit))' || jobs+=" android"
                 # mambo is tried in the clients: the Windows service and the Android root process have the rights.
-                ! has '^(windows-client\.ref|patches/(0009-mambo|0010-)|overlay/common/(mambo|windivert)/|scripts/(windows-|set-version|find-bump-commit))' || jobs+=" sfw"
+                ! has '^(windows-client\.ref|patches/(0009-mambo|0010-)|overlay/common/(mambo|windivert)/|scripts/(windows-|client\.sh|set-version|find-bump-commit))' || jobs+=" sfw"
                 ! has '^(macos/|scripts/(package-macos|make-cronet-dylib|macos-remote)|test/macos-smoke|\.github/workflows/macos)' || jobs+=" macos"
-                ! has '^(dashboard/|desktop-client\.ref|scripts/(dashboard|desktop-client))' || jobs+=" dashboard"
+                ! has '^(dashboard/|desktop-client\.ref|scripts/(dashboard|client\.sh))' || jobs+=" dashboard"
               fi ;;
           esac
           if [ "$MODE" != backfill ]; then
@@ -458,7 +458,7 @@ jobs:
         env:
           # find-bump-commit.sh reads the client's dev activity from GitHub's API.
           GH_TOKEN: ${{ github.token }}
-        run: scripts/android-client.sh work
+        run: scripts/client.sh android work
       - name: Update check from this repository
         # Absent in releases older than the script (a backfill builds the release's commit).
         if: hashFiles('scripts/android-update.sh') != ''
@@ -621,7 +621,7 @@ jobs:
         env:
           # find-bump-commit.sh reads the client's dev activity from GitHub's API.
           GH_TOKEN: ${{ github.token }}
-        run: scripts/windows-client.sh work
+        run: scripts/client.sh windows work
       - name: Update check from this repository
         # Absent in releases older than the script (a backfill builds the release's commit).
         if: hashFiles('scripts/windows-update.sh') != ''
@@ -821,7 +821,7 @@ jobs:
         env:
           # find-bump-commit.sh reads the client's dev activity from GitHub's API.
           GH_TOKEN: ${{ github.token }}
-        run: scripts/desktop-client.sh work
+        run: scripts/client.sh desktop work
       - name: Patch the dashboard
         run: scripts/dashboard.sh work/clients/desktop/dashboard
       - uses: pnpm/action-setup@v6

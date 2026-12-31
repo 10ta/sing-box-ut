@@ -4,8 +4,8 @@
 # name order. Source only; the build (pnpm) is the caller's.
 #
 # The checkout is the dashboard submodule of the desktop client that
-# scripts/desktop-client.sh selected, so the dashboard matches the daemon's API:
-#   scripts/prepare.sh work && scripts/desktop-client.sh work
+# scripts/client.sh selected, so the dashboard matches the daemon's API:
+#   scripts/prepare.sh work && scripts/client.sh desktop work
 #   scripts/dashboard.sh work/clients/desktop/dashboard
 #
 # Same rules as prepare.sh: everything before the last patch is staged, so
