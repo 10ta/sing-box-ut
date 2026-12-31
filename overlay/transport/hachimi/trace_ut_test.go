@@ -3,6 +3,7 @@ package hachimi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand"
 	"net"
@@ -203,6 +204,28 @@ func startClient(t *testing.T, options ClientOptions) *Client {
 	}
 	t.Cleanup(func() { client.CloseWithError(io.EOF) })
 	return client
+}
+
+func TestClosedBy(t *testing.T) {
+	remote, local := &quic.ApplicationError{Remote: true}, &quic.ApplicationError{}
+	enough := errors.New("enough")
+	for _, test := range []struct {
+		name  string
+		note  *closeNote
+		cause error
+		want  string
+	}{
+		{"no note", nil, remote, "peer"},
+		{"own close", &closeNote{enough, true}, local, "local"},
+		{"own close overtaken by the peer's", &closeNote{enough, true}, remote, "local"},
+		{"noted after the peer's close", &closeNote{enough, false}, remote, "peer"},
+		{"noted for the peer's close", &closeNote{fmt.Errorf("receive: %w", remote), true}, remote, "peer"},
+		{"timeout", &closeNote{enough, true}, &quic.IdleTimeoutError{}, "timeout"},
+	} {
+		if got := test.note.by(test.cause); got != test.want {
+			t.Errorf("%s: by=%s, want %s", test.name, got, test.want)
+		}
+	}
 }
 
 // Both ends name both connections of a pair alike, from the start to the end.

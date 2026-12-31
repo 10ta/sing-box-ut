@@ -51,7 +51,7 @@ type connWatch struct {
 	fecPath  atomic.Pointer[fecTracePath]
 	label    string           // names the connection, see traceLabel
 	stats    func() *FECStats // of the current path; nil: fecPath
-	reason   atomic.Pointer[error]
+	reason   atomic.Pointer[closeNote]
 	stalled  atomic.Bool
 
 	targetLogged, targetSkipped atomic.Int64

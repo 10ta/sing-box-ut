@@ -158,21 +158,38 @@ func closedBy(err error) string {
 	}
 }
 
+// closeNote is why this end closes a connection.
+type closeNote struct {
+	err  error
+	open bool // the connection had not ended yet
+}
+
 // closing notes why this end closes the connection; the first reason counts.
 func (w *connWatch) closing(err error) {
 	if w != nil && err != nil {
-		w.reason.CompareAndSwap(nil, &err)
+		w.reason.CompareAndSwap(nil, &closeNote{err, w.quicConn.Context().Err() == nil})
 	}
+}
+
+// by is closedBy, except where this end decided first and the peer's close
+// overtook its own: with a split pair, closing one connection makes the peer
+// close the other at once.
+func (n *closeNote) by(cause error) string {
+	by := closedBy(cause)
+	if by == "peer" && n != nil && n.open && closedBy(n.err) == "network" {
+		return "local" // for a reason of its own, not an error of the connection
+	}
+	return by
 }
 
 func (w *connWatch) closed(now time.Time) {
 	cause := context.Cause(w.quicConn.Context())
-	reason := cause
-	if noted := w.reason.Load(); noted != nil {
-		reason = *noted
+	reason, noted := cause, w.reason.Load()
+	if noted != nil {
+		reason = noted.err
 	}
 	stats := w.quicConn.ConnectionStats()
-	w.logger.Info("event: close ", w.label, " by=", closedBy(cause), fmt.Sprintf(" life=%.1fs", now.Sub(w.start).Seconds()),
+	w.logger.Info("event: close ", w.label, " by=", noted.by(cause), fmt.Sprintf(" life=%.1fs", now.Sub(w.start).Seconds()),
 		" sent=", stats.BytesSent, " received=", stats.BytesReceived, fmt.Sprintf(" reason=%q", fmt.Sprint(reason)))
 }
 
