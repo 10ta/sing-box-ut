@@ -62,6 +62,7 @@ type traceCounters struct {
 	writeErrors  uint64
 	sender       quicCongestion.CongestionControlEx
 	limits       congestion.Limits
+	givenUp      uint64 // packets lost, as the sender was told
 }
 
 func readTrace(stats quic.ConnectionStats, path *FECStats, sender quicCongestion.CongestionControlEx) traceCounters {
@@ -77,6 +78,9 @@ func readTrace(stats quic.ConnectionStats, path *FECStats, sender quicCongestion
 	}
 	if sender != nil {
 		c.limits = congestion.LimitsOf(sender)
+		if state, ok := congestion.StateOf(sender); ok {
+			c.givenUp = state.LostPackets
+		}
 	}
 	return c
 }
@@ -87,6 +91,7 @@ type traceStep struct {
 	interval time.Duration
 
 	txBytes, rxBytes, sent, received, lost uint64 // QUIC; lost: after FEC
+	givenUp                                uint64 // lost, before QUIC learned that some only came late
 
 	tx, rx       fecTally // as its receiver counted; tx comes with the peer's tally, every 2 s
 	txUDP, rxUDP fecByteSample
@@ -117,6 +122,7 @@ func (c *traceCounters) since(old *traceCounters, at time.Time, interval time.Du
 	step.limits = c.limits
 	if c.sender == old.sender {
 		step.limits = c.limits.Since(old.limits)
+		step.givenUp = saturatingSub(c.givenUp, old.givenUp)
 	}
 	return step
 }
@@ -128,6 +134,7 @@ func (s *traceStep) add(next traceStep) {
 	s.sent += next.sent
 	s.received += next.received
 	s.lost += next.lost
+	s.givenUp += next.givenUp
 	s.tx, s.rx = s.tx.plus(next.tx), s.rx.plus(next.rx)
 	s.txUDP, s.rxUDP = s.txUDP.plus(next.txUDP), s.rxUDP.plus(next.rxUDP)
 	s.writeErrors += next.writeErrors
@@ -164,6 +171,9 @@ func (s *traceStep) String() string {
 	fmt.Fprintf(&b, "win=%.1f tx=%s rx=%s sent=%d recv=%d", s.interval.Seconds(), mbit(s.txBytes, s.interval), mbit(s.rxBytes, s.interval), s.sent, s.received)
 	if s.lost > 0 {
 		fmt.Fprintf(&b, " lost=%d", s.lost)
+	}
+	if s.givenUp > s.lost {
+		fmt.Fprintf(&b, " late=%d", s.givenUp-s.lost)
 	}
 	for _, way := range []struct {
 		name  string
@@ -216,6 +226,12 @@ func senderFields(state congestion.State, at time.Time) string {
 	}
 	if state.Backoff > 0 {
 		line += fmt.Sprintf(" backoff=%d", state.Backoff)
+	}
+	if state.Loss > 0 {
+		line += fmt.Sprintf(" loss=%.1f", 100*state.Loss)
+	}
+	if state.QueueKnown {
+		line += fmt.Sprintf(" queue=%d", state.Queue.Milliseconds())
 	}
 	// Neither sent nor heard anything since.
 	if age := at.Sub(state.At); age >= time.Second {

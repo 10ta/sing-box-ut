@@ -292,13 +292,14 @@ func (w *pathSamples) add(rtt time.Duration) {
 // and stays the same while nothing is acknowledged. A repeated reading only
 // fills up to pathCurrentMin samples: counted every round, a single outlier
 // on a nearly idle connection would become the median and move it to another
-// path. After a reset it still belongs to the path before.
-func (w *pathSamples) addReading(rtt time.Duration) {
+// path. After a reset it still belongs to the path before. queue is the part
+// of the reading that is not the path's (ownQueue).
+func (w *pathSamples) addReading(rtt, queue time.Duration) {
 	if answered := w.answered(); rtt == w.seen && (answered == 0 || answered >= pathCurrentMin) {
 		return
 	}
 	w.seen = rtt
-	w.add(rtt)
+	w.add(max(rtt-queue, 1))
 }
 
 func (w *pathSamples) reset() {
@@ -339,7 +340,7 @@ func (w *pathSamples) loss() float64 {
 
 // pathWins tells whether a candidate beats the current path: its median RTT,
 // plus 10 ms per % of loss above the current path's, must be lower than the
-// current median by max(15 %, margin). Loss can only hold a candidate back:
+// current RTT (pathSamples.low) by max(15 %, margin). Loss can only hold a candidate back:
 // the current path's loss is measured on real traffic, which under a
 // saturating upload includes congestion loss that idle probes never see, so
 // it must not make a candidate look better.
@@ -434,6 +435,10 @@ type pathSelector struct {
 	traceWritten uint64
 
 	watch *connWatch // the stall log's view of the sender (stall.go)
+
+	// Of the current path, see paths_account_ut.go.
+	using quicCongestion.CongestionControlEx
+	stats *FECStats // nil without FEC
 }
 
 // Only application I/O sets this bit. QUIC ACKs, path probes, retries and
@@ -454,7 +459,7 @@ func (s *pathSelector) active(now time.Time) bool {
 	return now.Sub(s.lastTraffic) <= pathIdleAfter
 }
 
-func (c *Client) startPathSelection(conn *clientQUICConnection) {
+func (c *Client) startPathSelection(conn *clientQUICConnection, sender quicCongestion.CongestionControlEx) {
 	quicConn := conn.quicConn
 	s := &pathSelector{
 		client:      c,
@@ -467,6 +472,8 @@ func (c *Client) startPathSelection(conn *clientQUICConnection) {
 		remote:      M.SocksaddrFromNet(quicConn.RemoteAddr()).Unwrap(),
 		pathAddr:    &conn.pathAddr,
 		results:     make(chan pathProbeResult),
+		using:       sender,
+		stats:       fecStatsOf(conn.rawConn),
 	}
 	go s.run()
 }
@@ -603,7 +610,7 @@ func (s *pathSelector) round(now time.Time) {
 	// A connection that has not switched has only ever had the RTT of the
 	// path it is on: its first samples need not wait for full rounds.
 	if stats.LatestRTT > 0 && (full || s.switches == 0 && s.curSamples.answered() < pathCurrentMin) {
-		s.curSamples.addReading(stats.LatestRTT)
+		s.curSamples.addReading(stats.LatestRTT, s.ownQueue(now, stats.LatestRTT))
 	}
 	if full {
 		s.curSent = appendWindow(s.curSent, sent)
@@ -725,7 +732,8 @@ func (p *pathCandidate) probed(rtt time.Duration, err error) {
 	p.sampled = true
 }
 
-func (s *pathSelector) currentLoss() float64 {
+// missedLoss is what QUIC had to send again.
+func (s *pathSelector) missedLoss() float64 {
 	var sent, lost uint64
 	for i := range s.curSent {
 		sent += s.curSent[i]
@@ -741,7 +749,7 @@ func (s *pathSelector) evaluate() {
 	if s.curSamples.answered() < pathCurrentMin || s.ctx.Err() != nil {
 		return
 	}
-	currentRTT := s.curSamples.median()
+	currentRTT := s.curSamples.low()
 	currentLoss := s.currentLoss()
 	var best *pathCandidate
 	var bestEffective time.Duration
@@ -780,8 +788,10 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
 	cc := pathCongestion(s.client.congestion, s.remote)
+	cc.Delays = delaysOf(next.socket.conn)
 	s.sender = congestion.NewSender(s.initialSize, cc)
 	s.quicConn.SetCongestionControl(s.sender)
+	s.using, s.stats = s.sender, fecStatsOf(next.socket.conn)
 	s.watch.setSender(s.sender)
 	s.traceAt = time.Now()
 	if s.client.trace {
@@ -830,7 +840,7 @@ func (s *pathSelector) redraw(now time.Time) {
 	}
 	var best time.Duration
 	if s.curSamples.answered() >= pathCurrentMin {
-		best = pathScore(s.curSamples.median(), s.currentLoss())
+		best = pathScore(s.curSamples.low(), s.currentLoss())
 	}
 	for _, candidate := range s.candidates {
 		if len(candidate.samples.rtt) == pathWindow && candidate.samples.answered() > 0 {
@@ -926,7 +936,7 @@ func (s *pathSelector) describe() string {
 	if s.current != nil {
 		current = s.current.label
 	}
-	fmt.Fprintf(&builder, "current %s %v loss %.1f%%", current, s.curSamples.median().Round(time.Millisecond), s.currentLoss()*100)
+	fmt.Fprintf(&builder, "current %s %v loss %.1f%%", current, s.curSamples.low().Round(time.Millisecond), s.currentLoss()*100)
 	for _, candidate := range s.candidates {
 		fmt.Fprintf(&builder, "; %s %v loss %.0f%% (%d)", candidate, candidate.samples.median().Round(time.Millisecond), candidate.samples.loss()*100, len(candidate.samples.rtt))
 	}

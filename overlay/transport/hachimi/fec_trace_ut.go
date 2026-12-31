@@ -10,10 +10,10 @@ import (
 // UDP payload bytes, including Meow and piggybacked reports. Each socket
 // (server: each peer address) has its own totals. Never count rebuilt data
 // as a second arrival. By wire type; a source or repair is one of either kind.
-type fecBytes [fecWindowRepair + 1]atomic.Uint64
+type fecBytes [fecArrivalFrame + 1]atomic.Uint64
 
 func (b *fecBytes) add(tag byte, n int) {
-	if kind := fecKind(tag); kind >= fecSourceFrame && kind <= fecWindowRepair {
+	if kind := fecKind(tag); kind >= fecSourceFrame && kind <= fecArrivalFrame {
 		b[kind].Add(uint64(n))
 	}
 }
@@ -33,7 +33,7 @@ func (b *fecBytes) sample() fecByteSample {
 		source: b[fecSourceFrame].Load() + b[fecWindowSource].Load(),
 		repair: b[fecRepairFrame].Load() + b[fecWindowRepair].Load(),
 		plain:  b[fecPlainFrame].Load(),
-		tally:  b[fecTallyFrame].Load(),
+		tally:  b[fecTallyFrame].Load() + b[fecArrivalFrame].Load(),
 	}
 }
 

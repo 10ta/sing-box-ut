@@ -411,6 +411,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
 	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()))
+	cc.Delays = delaysOf(rawConn)
 	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
 	attempt.opened(quicConn)
@@ -430,7 +431,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	if c.pathSelection.Enabled {
 		conn.activity = new(pathActivity)
 		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
-		c.startPathSelection(conn)
+		c.startPathSelection(conn, sender)
 	}
 	if c.report != nil && response.Header.Get(protocol.HeaderLog) != "" {
 		go c.report.serve(conn)

@@ -614,7 +614,7 @@ func (b *bbrSender) OnCongestionEventEx(priorInFlight congestion.ByteCount, even
 	b.maybeExitStartupOrDrain(eventTime)
 
 	// Handle logic specific to PROBE_RTT.
-	b.maybeEnterOrExitProbeRtt(eventTime, isRoundStart, minRttExpired)
+	b.maybeEnterOrExitProbeRtt(eventTime, isRoundStart, minRttExpired || b.remeasureUT()) // hachimi: much longer path
 
 	// Calculate number of packets acked and lost.
 	bytesAcked := b.sampler.TotalBytesAcked() - totalBytesAckedBefore

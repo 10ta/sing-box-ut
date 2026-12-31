@@ -62,6 +62,10 @@ type Options struct {
 	Tuning      Tuning
 
 	Trace bool // count what the sender waits for, see LimitsOf
+
+	// Delays returns the queue account of the path in use, nil if the peer
+	// does not report arrivals; then the round trip has to do.
+	Delays func() *Delays
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -162,6 +166,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 		b.h.datagramOverhead = options.DatagramOverhead
 	}
 	b.h.p = options.params()
+	b.h.delays = options.Delays
 	return b
 }
 
@@ -200,22 +205,6 @@ const (
 	phaseCount
 )
 
-type phaseCounter struct {
-	acked uint64
-	lost  uint64
-}
-
-func (c phaseCounter) total() uint64 {
-	return c.acked + c.lost
-}
-
-func (c phaseCounter) lossRate() float64 {
-	if c.total() == 0 {
-		return 0
-	}
-	return float64(c.lost) / float64(c.total())
-}
-
 type hachimiState struct {
 	// Off in a plain BbrSender (the baseline of the simulation test): every
 	// hook then leaves BBR's behaviour unchanged.
@@ -238,8 +227,9 @@ type hachimiState struct {
 	phases [phaseRingSize]sendPhase
 
 	// Per-phase outcome counters for knee detection and loss estimation.
-	knee [phaseCount]phaseCounter
-	loss phaseCounter
+	knee [phaseCount]lossAccount
+	loss lossAccount
+	runs lossRuns
 
 	// Loss rate of the path (EWMA), from drain-phase packets.
 	lossRate float64
@@ -262,6 +252,13 @@ type hachimiState struct {
 	roundStartAcked congestion.ByteCount
 	roundAppLimited bool
 	queuedRounds    int // eligible rounds in a row above the threshold
+	delays          func() *Delays
+	lastQueue       time.Duration // of the last round
+	queueKnown      bool
+
+	longerRounds int // in a row with a much longer RTT, see remeasureUT
+	remeasure    bool
+	remeasured   monotime.Time
 
 	// The sender filled the pipe and has not stayed far below its window for
 	// a min_rtt since (lowSince: when it fell there), see pipeUnfilledUT.
@@ -431,6 +428,7 @@ func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bo
 	for _, p := range ackedPackets {
 		b.countOutcomeUT(p.PacketNumber, false)
 	}
+	b.h.runs.mark(lostPackets, func(pn congestion.PacketNumber) { *b.h.phaseSlot(pn) = phaseNone })
 	for _, p := range lostPackets {
 		b.countOutcomeUT(p.PacketNumber, true)
 	}
@@ -450,20 +448,11 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 	if phase == phaseNone {
 		return
 	}
-	counter := &b.h.knee[phase]
-	if lost {
-		counter.lost++
-	} else {
-		counter.acked++
-	}
+	b.h.knee[phase].add(pn, lost)
 	if phase == phaseDrain && b.h.p.lossCompensation {
-		if lost {
-			b.h.loss.lost++
-		} else {
-			b.h.loss.acked++
-		}
+		b.h.loss.add(pn, lost)
 		if b.h.loss.total() >= lossMinPackets {
-			b.h.lossRate += (b.h.loss.lossRate() - b.h.lossRate) / 4
+			b.h.lossRate += (b.h.loss.rate() - b.h.lossRate) / 4
 			b.h.lossRate = min(b.h.lossRate, b.h.p.lossMaxRate)
 			if b.h.lossRate < 0.001 {
 				b.h.lossRate = 0
@@ -471,7 +460,7 @@ func (b *bbrSender) countOutcomeUT(pn congestion.PacketNumber, lost bool) {
 			if b.h.share != nil {
 				b.h.share.setLoss(b.h.lossRate)
 			}
-			b.h.loss = phaseCounter{}
+			b.h.loss = lossAccount{}
 		}
 	}
 }
@@ -494,7 +483,11 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	eligible := h.p.brake && cruise && h.prevRoundCruise && !h.roundStart.IsZero() && !h.roundAppLimited &&
 		b.minRtt > 0 && delivered >= 4*b.maxDatagramSize && elapsed > 0
 	h.prevRoundCruise = cruise
-	if eligible && h.roundMinRtt > h.p.brakeThreshold(b.minRtt) {
+	queue, known := h.queueUT()
+	if !known {
+		queue = h.roundMinRtt - b.minRtt
+	}
+	if eligible && queue > h.p.brakeThreshold(b.minRtt)-b.minRtt {
 		h.queuedRounds++
 		if rate := BandwidthFromDelta(delivered, elapsed); h.queuedRounds >= brakeRounds && rate < b.bandwidthEstimate() {
 			b.brakeUT(now, rate)
@@ -502,12 +495,48 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 	} else {
 		h.queuedRounds = 0
 	}
+	b.watchLengthUT(now)
 	h.roundMinGain = b.pacingGain
 	h.roundMaxGain = b.pacingGain
 	h.roundMinRtt = 0
 	h.roundStart = now
 	h.roundStartAcked = b.sampler.TotalBytesAcked()
 	h.roundAppLimited = false
+}
+
+// queueUT is the smallest queue on the way to the peer in the last round, if
+// the peer reports arrivals.
+func (h *hachimiState) queueUT() (queue time.Duration, known bool) {
+	if h.delays == nil {
+		return 0, false
+	}
+	h.lastQueue, h.queueKnown = h.delays().Round()
+	return h.lastQueue, h.queueKnown
+}
+
+// watchLengthUT looks for a path that became much longer. The window is made
+// for the old length and lets through only a part of the rate, until min_rtt
+// expires. No queue of ours explains an RTT beyond the window's 1.5 BDP and the
+// ACK allowance: measure now.
+func (b *bbrSender) watchLengthUT(now monotime.Time) {
+	h := &b.h
+	if b.mode != bbrModeProbeBw || b.minRtt == 0 || h.roundMinRtt < b.minRtt*7/4+h.p.queueTarget {
+		h.longerRounds = 0
+		return
+	}
+	if h.longerRounds++; h.longerRounds < 2 || !h.remeasured.IsZero() && now.Sub(h.remeasured) < 5*time.Second {
+		return
+	}
+	h.longerRounds = 0
+	h.remeasure, h.remeasured = true, now
+	b.minRtt, b.minRttTimestamp = h.roundMinRtt, now
+}
+
+// remeasureUT tells once that PROBE_RTT should begin.
+func (b *bbrSender) remeasureUT() bool {
+	due := b.h.remeasure
+	b.h.remeasure = false
+	return due
 }
 
 // brakeUT lowers the estimate to what a round delivered, below it.
@@ -546,18 +575,14 @@ func (b *bbrSender) evaluateKneeUT() {
 	if probe.total() < kneeMinProbe || cruise.total() < kneeMinCruise {
 		return
 	}
-	h.knee[phaseProbe] = phaseCounter{}
-	h.knee[phaseCruise] = phaseCounter{}
-	h.knee[phaseDrain] = phaseCounter{}
+	h.knee = [phaseCount]lossAccount{}
 	if !h.p.knee {
 		return
 	}
-	lp, lc := probe.lossRate(), cruise.lossRate()
-	se := math.Sqrt(lp*(1-lp)/float64(probe.total()) + lc*(1-lc)/float64(cruise.total()))
-	if lp-lc > max(h.p.kneeMinExtraLoss, 2*se) {
+	if probe.exceeds(&cruise, h.p.kneeMinExtraLoss) {
 		// The probe rate does not fit: cap the estimate at what the cruise
 		// phase delivered (its send rate less its own loss).
-		ceiling := Bandwidth(float64(b.bandwidthEstimate()) * (1 - lc))
+		ceiling := Bandwidth(float64(b.bandwidthEstimate()) * (1 - cruise.rate()))
 		if ceiling < minBps*BytesPerSecond {
 			ceiling = minBps * BytesPerSecond
 		}

@@ -22,6 +22,9 @@ type State struct {
 	InFlight     congestion.ByteCount
 	Ceiling      Bandwidth
 	Backoff      int
+	Loss         float64       // of the path, that pacing makes up for
+	Queue        time.Duration // on the way to the peer, the least of the last round
+	QueueKnown   bool          // the peer reports arrivals
 	SentPackets  uint64
 	AckedPackets uint64
 	LostPackets  uint64
@@ -72,6 +75,9 @@ func (b *bbrSender) publishStateUT(now monotime.Time) {
 		InFlight:     b.bytesInFlight,
 		Ceiling:      b.h.ceiling,
 		Backoff:      b.h.backoff,
+		Loss:         b.h.lossRate,
+		Queue:        b.h.lastQueue,
+		QueueKnown:   b.h.queueKnown,
 		SentPackets:  b.h.sentPackets,
 		AckedPackets: b.h.ackedPackets,
 		LostPackets:  b.h.lostPackets,

@@ -21,15 +21,17 @@ import (
 const simPacketSize = congestion.ByteCount(1200)
 
 type simPath struct {
-	rate        float64 // bottleneck, bytes per second
-	buffer      float64 // queue limit, bytes
-	oneWay      time.Duration
-	loss        float64 // random loss before the bottleneck
-	policerRate float64 // bytes per second, 0 = none
-	policerSize float64 // bucket depth, bytes
-	ackEvery    time.Duration
-	jitter      time.Duration // extra delay, a new value up to this every simJitterEvery
-	wakeLate    time.Duration // the sender's timer fires up to this much late
+	rate         float64 // bottleneck, bytes per second
+	buffer       float64 // queue limit, bytes
+	oneWay       time.Duration
+	loss         float64       // random loss before the bottleneck
+	lossRun      float64       // how many are lost each time, on average; 0 = 1
+	policerRate  float64       // bytes per second, 0 = none
+	policerSize  float64       // bucket depth, bytes
+	policerUntil time.Duration // 0 = always
+	ackEvery     time.Duration
+	jitter       time.Duration // extra delay, a new value up to this every simJitterEvery
+	wakeLate     time.Duration // the sender's timer fires up to this much late
 
 	// Bulk until bulkUntil, then burstBytes every burstEvery; 0 = bulk only.
 	bulkUntil  time.Duration
@@ -37,6 +39,11 @@ type simPath struct {
 	burstBytes congestion.ByteCount
 
 	onAck func(now time.Duration)
+
+	cutFrom, cutUntil time.Duration // nothing arrives
+	longerAt          time.Duration // when longerBy is added one way
+	longerBy          time.Duration
+	wayBack           func(now time.Duration) time.Duration // queue that the ACKs wait in
 
 	seed int64 // added to the seeds of the random sources
 }
@@ -139,7 +146,14 @@ type simFlow struct {
 	pending      congestion.ByteCount // left to send after bulkUntil
 	appLimited   bool
 	appLimitedAt time.Duration
+
+	ackedAt time.Duration
+	delays  Delays
+	reports []simReport
 }
+
+// simReport is a one-way delay as the peer reports it, known at the time at.
+type simReport struct{ at, delay time.Duration }
 
 type simulator struct {
 	path     simPath
@@ -152,6 +166,7 @@ type simulator struct {
 	tokens   float64
 	tokensAt time.Duration
 
+	runLeft      int
 	jitterRandom *rand.Rand
 	lateRandom   *rand.Rand
 	jitterUntil  time.Duration
@@ -250,12 +265,21 @@ func (s *simulator) forward(flow int, pn congestion.PacketNumber) {
 			s.lateDropped++
 		}
 	}
-	if s.random.Float64() < s.path.loss {
+	if s.now >= s.path.cutFrom && s.now < s.path.cutUntil {
+		drop()
+		return
+	}
+	if s.runLeft > 0 || s.random.Float64() < s.path.loss {
+		if s.runLeft > 0 {
+			s.runLeft--
+		} else if s.path.lossRun > 1 {
+			s.runLeft = int(s.random.ExpFloat64() * (s.path.lossRun - 1))
+		}
 		drop()
 		return
 	}
 	size := float64(simPacketSize)
-	if s.path.policerRate > 0 {
+	if s.path.policerRate > 0 && (s.path.policerUntil == 0 || s.now < s.path.policerUntil) {
 		s.tokens += s.path.policerRate * (s.now - s.tokensAt).Seconds()
 		s.tokens = min(s.tokens, s.path.policerSize)
 		s.tokensAt = s.now
@@ -279,6 +303,9 @@ func (s *simulator) forward(flow int, pn congestion.PacketNumber) {
 }
 
 func (s *simulator) extraDelay() time.Duration {
+	if s.path.longerAt > 0 && s.now >= s.path.longerAt {
+		return s.path.longerBy
+	}
 	if s.path.jitter > 0 && s.now >= s.jitterUntil {
 		s.jitterNow = time.Duration(s.jitterRandom.Float64() * float64(s.path.jitter))
 		s.jitterUntil = s.now + simJitterEvery
@@ -306,6 +333,13 @@ func (s *simulator) arrive(e *simEvent) {
 		ackAt = (s.now/s.path.ackEvery + 1) * s.path.ackEvery
 	}
 	ackAt += s.path.oneWay
+	if s.path.wayBack != nil {
+		ackAt = max(ackAt+s.path.wayBack(s.now), f.ackedAt) // in order
+		f.ackedAt = ackAt
+	}
+	if sent, ok := f.outstanding[e.pn]; ok && e.pn%16 == 0 {
+		f.reports = append(f.reports, simReport{ackAt, s.now - sent.at})
+	}
 	if f.lastAck != nil && f.lastAck.at == ackAt {
 		f.lastAck.pns = append(f.lastAck.pns, e.pn)
 		return
@@ -320,6 +354,10 @@ func (s *simulator) ack(e *simEvent) {
 		f.lastAck = nil
 	}
 	now := s.mono(s.now)
+	for len(f.reports) > 0 && f.reports[0].at <= s.now {
+		f.delays.Add(time.Unix(0, 0).Add(s.now), f.reports[0].delay-time.Hour) // the clocks do not agree
+		f.reports = f.reports[1:]
+	}
 	priorInFlight := f.inFlight
 	var acked []congestion.AckedPacketInfo
 	var largest congestion.PacketNumber = -1
@@ -415,6 +453,9 @@ func runSim(path simPath, duration time.Duration, makeCC []func() congestion.Con
 	for _, newCC := range makeCC {
 		f := &simFlow{cc: newCC(), outstanding: make(map[congestion.PacketNumber]simSent)}
 		f.cc.SetRTTStatsProvider(&f.rtt)
+		if b, ok := f.cc.(*bbrSender); ok && b.h.enabled {
+			b.h.delays = func() *Delays { return &f.delays }
+		}
 		s.flows = append(s.flows, f)
 	}
 	for i := range s.flows {
@@ -900,8 +941,8 @@ func TestRateLimiter(t *testing.T) {
 func TestHachimiKneeCeiling(t *testing.T) {
 	b := NewSender(simPacketSize, Options{}).(*bbrSender)
 	b.maxBandwidth.Reset(Bandwidth(mbps(20))*BytesPerSecond, 0)
-	b.h.knee[phaseProbe] = phaseCounter{acked: 80, lost: 20}
-	b.h.knee[phaseCruise] = phaseCounter{acked: 990, lost: 10}
+	b.h.knee[phaseProbe] = lossAccount{acked: 80, lost: 20}
+	b.h.knee[phaseCruise] = lossAccount{acked: 990, lost: 10}
 	b.evaluateKneeUT()
 	if b.h.ceiling == 0 {
 		t.Fatal("20 % probe loss against 1 % cruise loss must set a ceiling")
@@ -910,14 +951,14 @@ func TestHachimiKneeCeiling(t *testing.T) {
 		t.Fatal("a knee must back off probing")
 	}
 	b.h.skipLeft = 0
-	b.h.knee[phaseProbe] = phaseCounter{acked: 99, lost: 1}
-	b.h.knee[phaseCruise] = phaseCounter{acked: 990, lost: 10}
+	b.h.knee[phaseProbe] = lossAccount{acked: 99, lost: 1}
+	b.h.knee[phaseCruise] = lossAccount{acked: 990, lost: 10}
 	b.evaluateKneeUT()
 	if b.h.ceiling != 0 || b.h.backoff != 0 {
 		t.Fatalf("a clean probe must lift the ceiling: ceiling %d backoff %d", b.h.ceiling, b.h.backoff)
 	}
-	b.h.knee[phaseProbe] = phaseCounter{acked: 90, lost: 10}
-	b.h.knee[phaseCruise] = phaseCounter{acked: 900, lost: 100}
+	b.h.knee[phaseProbe] = lossAccount{acked: 90, lost: 10}
+	b.h.knee[phaseCruise] = lossAccount{acked: 900, lost: 100}
 	b.evaluateKneeUT()
 	if b.h.ceiling != 0 {
 		t.Fatal("equal loss in both phases is the path's, not a knee")
@@ -966,8 +1007,8 @@ func TestTuningSwitches(t *testing.T) {
 		t.Fatalf("cwnd gain %v, want 2", b.congestionWindowGainConstant)
 	}
 	b.maxBandwidth.Reset(Bandwidth(mbps(20))*BytesPerSecond, 0)
-	b.h.knee[phaseProbe] = phaseCounter{acked: 80, lost: 20}
-	b.h.knee[phaseCruise] = phaseCounter{acked: 990, lost: 10}
+	b.h.knee[phaseProbe] = lossAccount{acked: 80, lost: 20}
+	b.h.knee[phaseCruise] = lossAccount{acked: 990, lost: 10}
 	b.evaluateKneeUT()
 	if b.h.ceiling != 0 {
 		t.Fatal("knee detection is off: no ceiling")

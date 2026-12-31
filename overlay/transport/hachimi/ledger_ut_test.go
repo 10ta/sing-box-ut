@@ -159,12 +159,14 @@ func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, loss
 	now := time.Now()
 	data = slices.Clone(data)
 	kind := byte(0)
-	if frame, ok := codec.Decode(slices.Clone(data), nil); ok && fecKind(frame[0]) <= fecWindowRepair {
+	if frame, ok := codec.Decode(slices.Clone(data), nil); ok && fecKind(frame[0]) <= fecArrivalFrame {
 		switch kind = fecKind(frame[0]); kind {
 		case fecWindowSource:
 			kind = fecSourceFrame
 		case fecWindowRepair:
 			kind = fecRepairFrame
+		case fecArrivalFrame:
+			kind = fecTallyFrame
 		}
 	}
 	r.mu.Lock()
