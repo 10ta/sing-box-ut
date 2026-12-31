@@ -7,7 +7,8 @@
 #   SystemPackageInstaller.kt  the "package installer" method: checks the
 #                              downloaded APK and hands it to the system installer
 #   ApkInstaller.kt            upstream's, except that the package installer
-#                              method no longer stops the VPN first
+#                              method no longer stops the VPN first, and is
+#                              used whenever "Silent Install" is off
 # and appends android/keep-rules.pro to the client's R8 rules, without which
 # the root and Shizuku installs fail in a release build.
 # Fails when an upstream file no longer has the signatures its replacement

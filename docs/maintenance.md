@@ -83,7 +83,7 @@ The interop test pins Xray (`XRAY_VERSION` in `build.yml`) because server defaul
 | `ANDROID_KEYSTORE_BASE64` | ❌ | Base64 of the keystore that signs the APK. Without it each run uses a throwaway key; once a release was signed with a real key, a missing one fails the build |
 | `ANDROID_KEYSTORE_PASS` | with the keystore | Keystore password |
 | `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASS` | ❌ | Key alias (default: the first key in the keystore) and key password (default: the keystore password) |
-| `WINDOWS_SIGNING_P12_BASE64`, `WINDOWS_SIGNING_P12_PASS` | ❌ | Base64 and password of the PKCS#12 certificate that signs the Windows client. Without it each run uses a throwaway self-signed certificate |
+| `WINDOWS_SIGNING_P12_BASE64`, `WINDOWS_SIGNING_P12_PASS` | ❌ | Base64 and password of the PKCS#12 certificate that signs the Windows client. Without it each run uses a throwaway self-signed certificate, and every update in the app asks about a **Signature mismatch** |
 | `TG_BOT_TOKEN`, `TG_CHAT_ID` | ❌ | Telegram summary of every build, successful or not |
 
 `scripts/make-keystore.sh` creates a keystore with openssl and prints the two values to store. Keep the keystore: without it, later APKs cannot update installed ones. `scripts/make-windows-cert.sh` does the same for the Windows certificate (self-signed, which the client accepts as long as the app and its service share it).

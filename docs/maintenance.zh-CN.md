@@ -83,7 +83,7 @@ sing-box-lx 每个 sing-box 小版本一个分支（目前是 `lx-1.15`）。sin
 | `ANDROID_KEYSTORE_BASE64` | ❌ | APK 签名用的 keystore 的 Base64。不设的话每次运行用一次性密钥；已有 release 用真密钥签过名时，缺了它构建会失败 |
 | `ANDROID_KEYSTORE_PASS` | 配了 keystore 就必填 | keystore 密码 |
 | `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS` | ❌ | 密钥别名（默认取 keystore 里的第一个密钥）和密钥密码（默认同 keystore 密码） |
-| `WINDOWS_SIGNING_P12_BASE64`、`WINDOWS_SIGNING_P12_PASS` | ❌ | Windows 客户端签名用的 PKCS#12 证书的 Base64 和密码。不设的话每次运行用一次性自签名证书 |
+| `WINDOWS_SIGNING_P12_BASE64`、`WINDOWS_SIGNING_P12_PASS` | ❌ | Windows 客户端签名用的 PKCS#12 证书的 Base64 和密码。不设的话每次运行用一次性自签名证书，应用内每次更新都会提示**签名不符** |
 | `TG_BOT_TOKEN`、`TG_CHAT_ID` | ❌ | 每次构建后发 Telegram 汇总，成功失败都发 |
 
 `scripts/make-keystore.sh` 用 openssl 生成 keystore，并打印要保存的两个值。keystore 要留好：丢了的话，以后的 APK 无法覆盖升级已安装的版本。`scripts/make-windows-cert.sh` 同样生成 Windows 证书（自签名即可，客户端只要求应用和它的服务是同一个签名者）。
