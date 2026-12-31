@@ -307,7 +307,7 @@ func FuzzReceive(f *testing.F) {
 			return
 		}
 		session := NewSession(0, 1460, rand.Uint32)
-		session.Hold(0, []byte("x"))
+		session.hold(0, []byte("x"))
 		session.Connect(0)
 		length, parts := segment.Len(), 0
 		for more := true; more; {

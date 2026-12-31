@@ -44,7 +44,7 @@ func (o *fakeOutboundUT) ListenPacket(ctx context.Context, destination M.Socksad
 	return nil, net.ErrClosed
 }
 
-func TestURLTestOutboundsUTStoresEachResult(t *testing.T) {
+func TestURLTestMembersUTStoresEachResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -56,7 +56,7 @@ func TestURLTestOutboundsUTStoresEachResult(t *testing.T) {
 	history := urltest.NewHistoryStorage()
 	done := make(chan struct{})
 	go func() {
-		URLTestOutboundsUT(context.Background(), nil, history, log.NewNOPFactory().Logger(), []adapter.Outbound{slow, fast}, server.URL)
+		urlTestMembersUT(context.Background(), nil, history, log.NewNOPFactory().Logger(), []adapter.Outbound{slow, fast}, server.URL, 0)
 		close(done)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -85,7 +85,7 @@ func TestURLTestOutboundsUTStoresEachResult(t *testing.T) {
 	}
 }
 
-func TestURLTestOutboundsUTDeletesFailure(t *testing.T) {
+func TestURLTestMembersUTDeletesFailure(t *testing.T) {
 	history := urltest.NewHistoryStorage()
 	history.StoreURLTestHistory("dead", &adapter.URLTestHistory{Time: time.Now(), Delay: 1})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -95,7 +95,7 @@ func TestURLTestOutboundsUTDeletesFailure(t *testing.T) {
 	address := listener.Addr().String()
 	listener.Close() // nothing listens there now: the dial fails
 	dead := &fakeOutboundUT{tag: "dead", server: address}
-	URLTestOutboundsUT(context.Background(), nil, history, log.NewNOPFactory().Logger(), []adapter.Outbound{dead}, "http://"+address+"/")
+	urlTestMembersUT(context.Background(), nil, history, log.NewNOPFactory().Logger(), []adapter.Outbound{dead}, "http://"+address+"/", 0)
 	if history.LoadURLTestHistory("dead") != nil {
 		t.Fatal("failed member kept its old result")
 	}

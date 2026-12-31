@@ -240,8 +240,6 @@ type hachimiState struct {
 	// Probe backoff: the next skipLeft probes are paced at 1.0.
 	backoff  int
 	skipLeft int
-	// The current cycle's probe was skipped.
-	probeSkipped bool
 
 	// Round accounting for the delay brake.
 	roundMinRtt     time.Duration
@@ -559,10 +557,8 @@ func (b *bbrSender) onGainCycleAdvanceUT() {
 	if b.cycleCurrentOffset == 0 {
 		// A new cycle: judge the last probe, then decide whether to probe now.
 		b.evaluateKneeUT()
-		b.h.probeSkipped = false
 		if b.h.skipLeft > 0 {
 			b.h.skipLeft--
-			b.h.probeSkipped = true
 			b.pacingGain = 1
 		}
 	}

@@ -28,10 +28,8 @@ type Congestion struct {
 	debug      bool
 }
 
-func (c Congestion) Kind() string       { return c.kind }
-func (c Congestion) BBRProfile() string { return c.bbrProfile }
-func (c Congestion) SendBPS() uint64    { return c.sendBPS }
-func (c Congestion) Debug() bool        { return c.debug }
+func (c Congestion) Kind() string    { return c.kind }
+func (c Congestion) SendBPS() uint64 { return c.sendBPS }
 
 // Enabled reports whether a congestion control other than quic-go's default
 // was chosen.

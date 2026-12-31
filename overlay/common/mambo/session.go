@@ -216,12 +216,7 @@ func (s *Session) Outbound(now time.Duration, datagram []byte) (Header, Verdict)
 	return h, Transmit
 }
 
-// Hold keeps a datagram that came before the session could be opened.
-func (s *Session) Hold(now time.Duration, datagram []byte) Verdict {
-	s.localAt = now
-	return s.hold(now, datagram)
-}
-
+// hold keeps a datagram that came before the session could be opened.
 func (s *Session) hold(now time.Duration, datagram []byte) Verdict {
 	s.dropOld(now)
 	if len(s.held) >= maxHeld || s.heldBytes+len(datagram) > maxHeldBytes {

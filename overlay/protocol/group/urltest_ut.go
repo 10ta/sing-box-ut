@@ -52,12 +52,8 @@ func URLTestUT(ctx context.Context, outboundManager adapter.OutboundManager, his
 	return true
 }
 
-// URLTestOutboundsUT tests outbounds member by member with link, storing as
-// it goes, and returns when all are done.
-func URLTestOutboundsUT(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string) {
-	urlTestMembersUT(ctx, outboundManager, history, logger, outbounds, link, 0)
-}
-
+// urlTestMembersUT tests outbounds member by member with link, storing as it
+// goes, and returns when all are done.
 func urlTestMembersUT(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, samples int) {
 	tester := newURLTestStreamUT(ctx, outboundManager, history, logger, samples)
 	tester.urgent = true

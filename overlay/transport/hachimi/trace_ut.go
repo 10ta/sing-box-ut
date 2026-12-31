@@ -243,7 +243,6 @@ func senderFields(state congestion.State, at time.Time) string {
 // tracer turns the steps of one connection into lines.
 type tracer struct {
 	window traceStep
-	total  traceStep
 	tail   int
 	worst  struct {
 		share       float64
@@ -266,7 +265,6 @@ func (t *tracer) add(step traceStep, state *congestion.State, stalled bool) (lin
 		step.pacing = state.PacingRate
 	}
 	t.window.add(step)
-	t.total.add(step)
 	if len(t.steps) == detailSteps {
 		copy(t.steps, t.steps[1:])
 		t.steps = t.steps[:detailSteps-1]
