@@ -55,6 +55,7 @@ on:
       - dashboard/**
       - android/**
       - macos/**
+      - windows/**
       - scripts/**
       - test/**
       - lx-files.txt
@@ -230,7 +231,7 @@ jobs:
                 has() { grep -qE "$1" <<< "$changed"; }
                 ! has '^(android/|android-client\.ref|patches/0009-mambo|overlay/(common/mambo|experimental/libbox)/|scripts/(android-|client\.sh|set-version|find-bump-commit))' || jobs+=" android"
                 # mambo is tried in the clients: the Windows service and the Android root process have the rights.
-                ! has '^(windows-client\.ref|patches/(0009-mambo|0010-)|overlay/common/(mambo|windivert)/|scripts/(windows-|client\.sh|set-version|find-bump-commit))' || jobs+=" sfw"
+                ! has '^(windows/|windows-client\.ref|patches/(0009-mambo|0010-)|overlay/common/(mambo|windivert)/|scripts/(windows-|client\.sh|set-version|find-bump-commit))' || jobs+=" sfw"
                 ! has '^(macos/|scripts/(package-macos|make-cronet-dylib|macos-remote)|test/macos-smoke|\.github/workflows/macos)' || jobs+=" macos"
                 ! has '^(dashboard/|desktop-client\.ref|scripts/(dashboard|client\.sh))' || jobs+=" dashboard"
               fi ;;

@@ -7,11 +7,15 @@
 # GitHub lists the releases of one day by tag as text, ut.9 before ut.13. The
 # client takes the highest version of those it reads, so it has to read more
 # than upstream's three.
+# Windows' emoji font has no flags: it shows a flag as two small letters. The
+# client also gets a font with only the flags (windows/, from Twemoji Mozilla),
+# listed after the usual text font wherever an outbound's name is shown.
 # Fails when upstream's file no longer has the lines edited here.
 #
 # usage: scripts/windows-update.sh CLIENT_DIR REPOSITORY   (work/clients/windows 10ta/sing-box-ut)
 set -euo pipefail
 client=$(cd "$1" && pwd); repo=$2
+fonts="$(cd "$(dirname "$0")/.." && pwd)/windows"
 case "$repo" in */*) ;; *) echo "windows-update: repository must be OWNER/NAME, got \"$repo\"" >&2; exit 1 ;; esac
 
 python3 - "$client" "$repo" <<'PY'
@@ -36,5 +40,45 @@ edit("SFW/Updates/UpdateInfo.cs", [
 edit("SFW/Settings/SettingsPage.xaml.cs", [
     ("https://github.com/SagerNet/sing-box/releases", f"https://github.com/{repo}/releases"),
 ])
+# The first family sets the line height, so the flags come last. Windows 10 has no Segoe UI Variable.
+flags = "ms-appx:///Assets/TwemojiMozilla-flags.ttf#Twemoji Mozilla"
+text_font, mono_font = 'FontFamily="{StaticResource TextFlagsFontUT}"', 'FontFamily="{StaticResource MonoFlagsFontUT}"'
+def resource(key):
+    return f'(Microsoft.UI.Xaml.Media.FontFamily)Microsoft.UI.Xaml.Application.Current.Resources["{key}"]'
+height = '<x:Double x:Key="TitleBarExpandedHeight">32</x:Double>'
+branch = """<Style x:Key="TrayMenuBranchStyle" TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">"""
+edit("SFW/App.xaml", [
+    (height, height + f"""
+            <FontFamily x:Key="TextFlagsFontUT">Segoe UI Variable, Segoe UI, {flags}</FontFamily>
+            <FontFamily x:Key="MonoFlagsFontUT">Consolas, {flags}</FontFamily>
+            <Style TargetType="ToolTip" BasedOn="{{StaticResource DefaultToolTipStyle}}">
+                <Setter Property="FontFamily" Value="{{StaticResource TextFlagsFontUT}}"/>
+            </Style>"""),
+    (branch, branch + """
+                <Setter Property="FontFamily" Value="{StaticResource TextFlagsFontUT}"/>"""),
+])
+edit("SFW/Activity/GroupCard.xaml", [
+    ('<TextBlock x:Name="Title"', '<TextBlock x:Name="Title" ' + text_font),
+    ('<TextBlock Grid.ColumnSpan="2" Text="{x:Bind Tag, Mode=OneWay}"', '<TextBlock Grid.ColumnSpan="2" Text="{x:Bind Tag, Mode=OneWay}" ' + text_font),
+])
+edit("SFW/Activity/ConnectionsPage.xaml", [
+    ('Text="{x:Bind OutboundLabel, Mode=OneWay}" FontFamily="Consolas"', 'Text="{x:Bind OutboundLabel, Mode=OneWay}" ' + mono_font),
+])
+edit("SFW/Activity/ConnectionsPage.xaml.cs", [
+    ('text.FontFamily = new FontFamily("Consolas");', f'text.FontFamily = {resource("MonoFlagsFontUT")};'),
+])
+edit("SFW/Activity/LogsPage.xaml", [
+    ('<TextBlock x:Name="LogText" FontFamily="Consolas"', '<TextBlock x:Name="LogText" ' + mono_font),
+])
+edit("SFW/Tools/Diagnostics.cs", [
+    ("Header = tag,", f'Header = tag, FontFamily = {resource("TextFlagsFontUT")},'),
+])
+edit("SFW/Tray/TrayMenu.cs", [
+    ("new RadioMenuFlyoutItem { Text = text, GroupName = group }", f'new RadioMenuFlyoutItem {{ Text = text, GroupName = group, FontFamily = {resource("TextFlagsFontUT")} }}'),
+])
 PY
+# SFW.csproj ships everything in Assets.
+grep -qF 'Include="Assets\**"' "$client/SFW/SFW.csproj" || { echo "windows-update: SFW.csproj no longer ships Assets/**; add the fonts another way" >&2; exit 1; }
+cp "$fonts"/TwemojiMozilla-* "$client/SFW/Assets/"
+echo "windows-update: flags: $(ls "$client/SFW/Assets" | grep Twemoji | tr '\n' ' ')"
 echo "windows-update: update check → https://github.com/$repo/releases"
