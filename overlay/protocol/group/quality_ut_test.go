@@ -183,7 +183,7 @@ func TestNewURLTestQualityUT(t *testing.T) {
 		t.Fatal("no options must mean no quality tests")
 	}
 	quality, err = newURLTestQualityUTFrom(0, 0, 0)
-	if err != nil || quality.samples != defaultQualitySamplesUT || quality.lossPenalty != defaultQualityLossPenaltyUT || quality.degradeLoss != defaultQualityDegradeLossUT {
+	if err != nil || quality.samples != defaultQualitySamplesUT || quality.lossPenalty != reroute.DefaultLossPenalty || quality.degradeLoss != defaultQualityDegradeLossUT {
 		t.Fatalf("defaults: %+v %v", quality, err)
 	}
 	if _, err = newURLTestQualityUTFrom(MaxQualitySamplesUT+1, 0, 0); err == nil {
