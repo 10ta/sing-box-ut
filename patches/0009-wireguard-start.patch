@@ -1,0 +1,27 @@
+diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
+index 220f0ff..f20fbc5 100644
+--- a/protocol/wireguard/endpoint.go
++++ b/protocol/wireguard/endpoint.go
+@@ -335,6 +335,11 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ 		}
+ 		scope.Add(w.device.Close)
+ 		scope.Add(w.close)
++	case adapter.StartStateStart:
++		// ut: an inbound may bind to this interface
++		if w.startsBeforeInbounds() {
++			return w.start(scope)
++		}
+ 	case adapter.StartStatePostStart:
+ 		err := w.start(scope)
+ 		if err != nil {
+@@ -352,6 +357,10 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+ }
+ 
+ func (w *Endpoint) start(scope *adapter.Scope) error {
++	// ut: done already, see startsBeforeInbounds
++	if w.isActive() {
++		return nil
++	}
+ 	if w.watchBind {
+ 		ctx := scope.Context()
+ 		finder, monitor, err := w.udpDialer.InterfaceFinder(ctx)

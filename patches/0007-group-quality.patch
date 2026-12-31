@@ -22,7 +22,7 @@ index 9ae1ef7..7bcdec5 100644
 +	UTQuality *UTQualityOptions `json:"ut_quality,omitempty"` // ut: option/group_ut.go
  }
 diff --git a/protocol/group/urltest.go b/protocol/group/urltest.go
-index 2bd5573..7078db0 100644
+index 5776909..2a816a6 100644
 --- a/protocol/group/urltest.go
 +++ b/protocol/group/urltest.go
 @@ -49,6 +49,8 @@ type URLTest struct {

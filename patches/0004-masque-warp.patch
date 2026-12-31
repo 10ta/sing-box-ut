@@ -37,10 +37,10 @@ index 7c96ff1..3fa1832 100644
  	if err != nil {
  		return nil, err
 diff --git a/transport/http/client.go b/transport/http/client.go
-index 5930ae4..85900e5 100644
+index 78d0bcc..867d76c 100644
 --- a/transport/http/client.go
 +++ b/transport/http/client.go
-@@ -49,6 +49,8 @@ type ClientOptions struct {
+@@ -48,6 +48,8 @@ type ClientOptions struct {
  	ConnectionRotationInterval time.Duration
  	HTTP2Options               option.HTTP2Options
  	HTTP3Options               option.QUICOptions
@@ -50,7 +50,7 @@ index 5930ae4..85900e5 100644
  
  type http3Client interface {
 diff --git a/transport/http/client_h3.go b/transport/http/client_h3.go
-index 94b6253..5c1bade 100644
+index 94b6253..2d46a95 100644
 --- a/transport/http/client_h3.go
 +++ b/transport/http/client_h3.go
 @@ -27,6 +27,7 @@ import (

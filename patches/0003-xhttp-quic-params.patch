@@ -13,10 +13,10 @@ index 16d9dc7..4a987bd 100644
  	// ---- session / seq placement (core) -------------------------------------
  
 diff --git a/transport/v2rayxhttp/client.go b/transport/v2rayxhttp/client.go
-index 3975cd3..42781e3 100644
+index 54fccb6..82dfa80 100644
 --- a/transport/v2rayxhttp/client.go
 +++ b/transport/v2rayxhttp/client.go
-@@ -162,6 +162,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
+@@ -173,6 +173,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
  	// given stream (SPECS/TASKS/059).
  	realityEnabled := tlsConfigIsReality(tlsConfig)
  	version := decideHTTPVersion(tlsConfig, realityEnabled)
@@ -27,7 +27,7 @@ index 3975cd3..42781e3 100644
  	var (
  		scheme  string
  		newConn func() xmuxConn
-@@ -171,7 +175,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
+@@ -182,7 +186,7 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
  		scheme = "https"
  		// lx: SPEC 060 — lx.sniff_guard for the node this transport serves.
  		sniffGuard := lxsniffguard.FromContext(ctx).Node(adapter.OutboundTagFromContext(ctx))

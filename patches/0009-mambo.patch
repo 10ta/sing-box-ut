@@ -69,10 +69,10 @@ index 8a378de..accea95 100644
  	if err != nil {
  		return tailscale.Environment{}, err
 diff --git a/protocol/wireguard/endpoint.go b/protocol/wireguard/endpoint.go
-index 44eef30..6497050 100644
+index 0c952d6..220f0ff 100644
 --- a/protocol/wireguard/endpoint.go
 +++ b/protocol/wireguard/endpoint.go
-@@ -126,6 +126,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
+@@ -125,6 +125,14 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
  		}
  		ep.watchBind = options.NetNs != "" || ep.udpDialer.BindInterface() != ""
  	}

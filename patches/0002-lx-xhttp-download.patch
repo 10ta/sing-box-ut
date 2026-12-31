@@ -46,7 +46,7 @@ index 0000000..5f84a0c
 +	V2RayXHTTPOptions
 +}
 diff --git a/transport/v2rayxhttp/client.go b/transport/v2rayxhttp/client.go
-index c2f7bc0..086b998 100644
+index 3e1e8a7..54fccb6 100644
 --- a/transport/v2rayxhttp/client.go
 +++ b/transport/v2rayxhttp/client.go
 @@ -84,6 +84,9 @@ type Client struct {
@@ -75,7 +75,7 @@ index c2f7bc0..086b998 100644
  
  	paddingRange, err := parseRangeOr(options.XPaddingBytes, "x_padding_bytes", intRange{100, 1000})
  	if err != nil {
-@@ -239,7 +251,17 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
+@@ -248,7 +260,17 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
  		}
  	}
  
@@ -93,7 +93,7 @@ index c2f7bc0..086b998 100644
  		ctx:            ctx,
  		serverAddr:     serverAddr,
  		xmux:           xmux,
-@@ -312,6 +334,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
+@@ -321,6 +343,9 @@ func (c *Client) dialMode(ctx context.Context, sessionID string, xmuxClient *xmu
  
  func (c *Client) Close() error {
  	c.xmux.Close()
