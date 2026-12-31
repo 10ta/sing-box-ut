@@ -26,6 +26,8 @@ A sender with discovery disabled or unsupported stays at the small size. Path se
 
 `max_mbps` accounts for base IP/UDP headers by peer address family (28 bytes for IPv4, 48 for IPv6), plus 36 bytes for Meow. This excludes extra tunnel headers and is not a packet capture of handshake padding, fragmentation or all control traffic.
 
+`stream_receive_window` (default 8 MB) limits what one stream may have on its way or unread, `connection_receive_window` the same for all streams together; each end sets them for what it receives. The connection window defaults to six stream windows: a paused download fills its stream window, and once more than three quarters of the connection window are unread no stream gets any further. With six, four paused downloads leave room for the others. A connection window set by hand should keep that ratio. Memory is used only for data that actually waits.
+
 Server (`inbounds`):
 
 ```json
@@ -171,7 +173,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 | `tx_kib`, `rx_kib` | UDP payload: sources/repairs/rest |
 | `rtt`, `rtt_min` | smoothed and minimum RTT in ms |
 | `mode` … `backoff` | the congestion controller at the end of the interval; rates in Mbit/s, `cwnd` and `inflight` in KiB |
-| `limit` | what this end's sending waited for, in percent of the time: `data` (nothing to send, or no flow control credit), `window`, `pacing`, `cap` (`max_mbps`) |
+| `limit` | what this end's sending waited for, in percent of the time: `data` (nothing to send), `flow` (data waits for the peer's receive window), `window`, `pacing`, `cap` (`max_mbps`) |
 | `worst` | the second with the highest loss: start, direction, share, lost/total |
 
 `trace: detail` gives one value per 0.5 s for the 10 s around a second with 10% loss or more (of 100 packets), a smoothed RTT above twice the minimum, or a `stall:`. At most one per connection in 30 s.

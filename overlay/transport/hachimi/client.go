@@ -100,22 +100,20 @@ func NewClient(options ClientOptions) (*Client, error) {
 		}
 	}
 	quicConfig := &quic.Config{
-		DisablePathMTUDiscovery:        !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
-		EnableDatagrams:                !options.UDPDisabled,
-		InitialStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
-		MaxStreamReceiveWindow:         hysteria.DefaultStreamReceiveWindow,
-		InitialConnectionReceiveWindow: hysteria.DefaultConnReceiveWindow,
-		MaxConnectionReceiveWindow:     hysteria.DefaultConnReceiveWindow,
-		MaxIdleTimeout:                 hysteria.DefaultMaxIdleTimeout,
-		KeepAlivePeriod:                hysteria.DefaultKeepAlivePeriod,
-		ChromeParrot:                   options.ChromeParrot,
+		DisablePathMTUDiscovery:    !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
+		EnableDatagrams:            !options.UDPDisabled,
+		InitialStreamReceiveWindow: hysteria.DefaultStreamReceiveWindow,
+		MaxStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
+		MaxIdleTimeout:             hysteria.DefaultMaxIdleTimeout,
+		KeepAlivePeriod:            hysteria.DefaultKeepAlivePeriod,
+		ChromeParrot:               options.ChromeParrot,
 	}
 	if options.MeowAdaptiveMTU {
 		if err := validateAdaptiveMTU(options.MeowPassword, options.QUICOptions.InitialPacketSize, options.ChromeParrot); err != nil {
 			return nil, err
 		}
 	}
-	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
+	applyQUICOptions(quicConfig, options.QUICOptions) // hachimi: the connection window
 	if options.PathSelection.Enabled {
 		// hachimi: see plainPathConn; without DF, PMTUD would probe sizes
 		// the network may fragment, so packets stay at the initial size.
@@ -746,6 +744,8 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 // Keep the small-write buffering fast path (a non-nil limiter disables it).
 func (c *clientConn) writeStream(p []byte) (int, error) {
 	c.startup.beforeWrite(c.Stream, len(p))
+	c.parent.watch.writing(+1)
+	defer c.parent.watch.writing(-1)
 	a := c.parent.activity
 	if a != nil && len(p) > int(quicCongestion.MaxPacketBufferSize) {
 		return c.Stream.WriteWithLimit(p, a.admit)

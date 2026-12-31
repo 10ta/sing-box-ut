@@ -66,8 +66,12 @@ type connWatch struct {
 	streams map[*streamWait]M.Socksaddr // guarded by access
 	access  sync.Mutex
 	samples [connSamples]connSample
-	next    int
-	count   int
+
+	writes       int // Write calls under way, see writing
+	writesAccess sync.Mutex
+
+	next  int
+	count int
 }
 
 type senderBox struct {
@@ -201,7 +205,10 @@ func (w *connWatch) setSender(cc quicCongestion.CongestionControlEx) {
 	if w == nil || cc == nil {
 		return
 	}
+	w.writesAccess.Lock()
+	defer w.writesAccess.Unlock()
 	w.sender.Store(&senderBox{cc: cc})
+	w.noteWrites()
 }
 
 // since returns the latest sample taken at or before t, else the oldest kept.

@@ -176,7 +176,7 @@ type serverSplit struct {
 	closeOnce sync.Once
 
 	access  sync.Mutex
-	streams map[uint64]chan *quic.Stream // by the ID on the upload connection
+	streams map[uint64]chan downloadHalf // by the ID on the upload connection
 }
 
 // serverSplits holds the pairs that wait for their other half. The halves may
@@ -203,7 +203,7 @@ func joinServerSplit(password, header string, half *splitHalf) (split *serverSpl
 			key:     key,
 			ready:   make(chan struct{}),
 			done:    make(chan struct{}),
-			streams: make(map[uint64]chan *quic.Stream),
+			streams: make(map[uint64]chan downloadHalf),
 		}
 		split.timer = time.AfterFunc(splitTimeout, split.expire)
 		serverSplits.pending[key] = split
@@ -271,12 +271,12 @@ func (s *serverSplit) replyConn(direction string) *quic.Conn {
 
 // meeting is where the two streams of one TCP connection find each other;
 // either may come first.
-func (s *serverSplit) meeting(streamID uint64) chan *quic.Stream {
+func (s *serverSplit) meeting(streamID uint64) chan downloadHalf {
 	s.access.Lock()
 	defer s.access.Unlock()
 	meeting := s.streams[streamID]
 	if meeting == nil {
-		meeting = make(chan *quic.Stream)
+		meeting = make(chan downloadHalf)
 		s.streams[streamID] = meeting
 	}
 	return meeting
@@ -288,13 +288,19 @@ func (s *serverSplit) endMeeting(streamID uint64) {
 	s.access.Unlock()
 }
 
+// downloadHalf is a stream of the download connection, and who watches it.
+type downloadHalf struct {
+	stream *quic.Stream
+	watch  *connWatch
+}
+
 // bring hands over a stream of the download connection.
-func (s *serverSplit) bring(streamID uint64, stream *quic.Stream) error {
+func (s *serverSplit) bring(streamID uint64, half downloadHalf) error {
 	defer s.endMeeting(streamID)
 	timer := time.NewTimer(splitTimeout)
 	defer timer.Stop()
 	select {
-	case s.meeting(streamID) <- stream:
+	case s.meeting(streamID) <- half:
 		return nil
 	case <-timer.C:
 		return E.New("split: no request for the download stream")
@@ -304,17 +310,17 @@ func (s *serverSplit) bring(streamID uint64, stream *quic.Stream) error {
 }
 
 // fetch waits for the download stream of a request.
-func (s *serverSplit) fetch(streamID uint64) (*quic.Stream, error) {
+func (s *serverSplit) fetch(streamID uint64) (downloadHalf, error) {
 	defer s.endMeeting(streamID)
 	timer := time.NewTimer(splitTimeout)
 	defer timer.Stop()
 	select {
-	case stream := <-s.meeting(streamID):
-		return stream, nil
+	case half := <-s.meeting(streamID):
+		return half, nil
 	case <-timer.C:
-		return nil, E.New("split: no download stream for the request")
+		return downloadHalf{}, E.New("split: no download stream for the request")
 	case <-s.done:
-		return nil, net.ErrClosed
+		return downloadHalf{}, net.ErrClosed
 	}
 }
 
@@ -343,7 +349,7 @@ func (s *serverSession[U]) handleDownloadStream(stream *quic.Stream) error {
 		return E.Cause(err, "read download request")
 	}
 	start := time.Now()
-	err = s.split.bring(streamID, stream)
+	err = s.split.bring(streamID, downloadHalf{stream, s.watch})
 	if err == nil {
 		s.watch.paired(time.Since(start), "after download stream %d the request came", streamID)
 	}

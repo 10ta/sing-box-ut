@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sagernet/quic-go/congestion"
+	"github.com/sagernet/quic-go/monotime"
 )
 
 func TestLimits(t *testing.T) {
@@ -47,4 +48,21 @@ func TestLimits(t *testing.T) {
 	if limits := LimitsOf(NewSender(simPacketSize, Options{})); limits != (Limits{}) {
 		t.Fatal("counted without Options.Trace: ", limits)
 	}
+}
+
+// Allowed to send, a sender waits for data, or for credit if a Write waits.
+func TestLimitFlow(t *testing.T) {
+	at := func(ms int) monotime.Time { return simEpoch.Add(time.Duration(ms) * time.Millisecond) }
+	var c limitClock
+	c.set(at(0), LimitData)
+	c.setWriting(at(10), true)
+	c.set(at(30), LimitPacing)
+	c.set(at(70), LimitData)
+	c.setWriting(at(150), false)
+	want := Limits{LimitData: 20 * time.Millisecond, LimitPacing: 40 * time.Millisecond, LimitFlow: 100 * time.Millisecond}
+	if got := c.read(at(160)); got != want {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	(*limitClock)(nil).setWriting(at(0), true)
+	SetWriting(nil, true)
 }

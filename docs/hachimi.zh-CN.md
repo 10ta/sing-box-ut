@@ -26,6 +26,8 @@
 
 `max_mbps` 按连接对端地址族计入基本 IP/UDP 头（IPv4 为 28 字节，IPv6 为 48 字节），另计 Meow 的 36 字节。不含额外隧道头，也不是对握手填充、分片和全部控制包的逐包抓包计费。
 
+`stream_receive_window`（默认 8 MB）限制一条流在途和未读的数据，`connection_receive_window` 限制所有流加起来的量；两端各自设置自己收的方向。连接窗口默认是流窗口的 6 倍：暂停的下载会占满自己的流窗口，未读数据一旦超过连接窗口的四分之三，所有流都不再前进。6 倍时，暂停 4 条下载，其余的仍有余量。手动设置连接窗口时也应保持这个比例。只有真正积压的数据才占内存。
+
 服务端（`inbounds`）：
 
 ```json
@@ -171,7 +173,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 | `tx_kib`、`rx_kib` | UDP 负载：源包/修复包/其余 |
 | `rtt`、`rtt_min` | 平滑 RTT 和最小 RTT，毫秒 |
 | `mode` 至 `backoff` | 窗口结束时拥塞控制器的状态；速率单位 Mbit/s，`cwnd`、`inflight` 单位 KiB |
-| `limit` | 本端发送在等什么，按时间占比（%）：`data`（没有数据可发，或流控额度用完）、`window`（窗口）、`pacing`（配速）、`cap`（`max_mbps`） |
+| `limit` | 本端发送在等什么，按时间占比（%）：`data`（没有数据可发）、`flow`（有数据，但对端的接收窗口满了）、`window`（窗口）、`pacing`（配速）、`cap`（`max_mbps`） |
 | `worst` | 丢包最多的一秒：开始时刻、方向、比例、丢失/总数 |
 
 某一秒丢包达到 10%（至少 100 个包）、平滑 RTT 超过最小值两倍或出现 `stall:` 时，`trace: detail` 按每 0.5 秒一个值列出前后共 10 秒。每条连接 30 秒内最多一次。

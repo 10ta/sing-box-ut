@@ -75,23 +75,21 @@ type Service[U comparable] struct {
 
 func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 	quicConfig := &quic.Config{
-		DisablePathMTUDiscovery:        !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
-		EnableDatagrams:                !options.UDPDisabled,
-		MaxIncomingStreams:             1 << 60,
-		InitialStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
-		MaxStreamReceiveWindow:         hysteria.DefaultStreamReceiveWindow,
-		InitialConnectionReceiveWindow: hysteria.DefaultConnReceiveWindow,
-		MaxConnectionReceiveWindow:     hysteria.DefaultConnReceiveWindow,
-		MaxIdleTimeout:                 hysteria.DefaultMaxIdleTimeout,
-		KeepAlivePeriod:                hysteria.DefaultKeepAlivePeriod,
-		DisablePathManager:             true,
+		DisablePathMTUDiscovery:    !(runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "android" || runtime.GOOS == "darwin"),
+		EnableDatagrams:            !options.UDPDisabled,
+		MaxIncomingStreams:         1 << 60,
+		InitialStreamReceiveWindow: hysteria.DefaultStreamReceiveWindow,
+		MaxStreamReceiveWindow:     hysteria.DefaultStreamReceiveWindow,
+		MaxIdleTimeout:             hysteria.DefaultMaxIdleTimeout,
+		KeepAlivePeriod:            hysteria.DefaultKeepAlivePeriod,
+		DisablePathManager:         true,
 	}
 	if options.MeowAdaptiveMTU {
 		if err := validateAdaptiveMTU(options.MeowPassword, options.QUICOptions.InitialPacketSize, false); err != nil {
 			return nil, err
 		}
 	}
-	qtls.ApplyQUICOptions(quicConfig, options.QUICOptions)
+	applyQUICOptions(quicConfig, options.QUICOptions) // hachimi: the connection window
 	if options.MasqueradeHandler == nil {
 		options.MasqueradeHandler = http.NotFoundHandler()
 	}
@@ -315,18 +313,18 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 	if s.split != nil {
 		stream.Close() // the response goes the other way
 		start := time.Now()
-		download, err := s.split.fetch(uint64(stream.StreamID()))
+		half, err := s.split.fetch(uint64(stream.StreamID()))
 		if err != nil {
 			return err
 		}
 		s.watch.paired(time.Since(start), "after the request for %s its download stream came", destination)
 		// Both connections of a pair come from one client: what one supports, the other does.
-		pair := &splitServerConn{serverConn: serverConn{Stream: download, quicConn: s.quicConn}, upload: stream}
-		pair.startup.init(download, s.congestion.StreamStartup)
+		pair := &splitServerConn{serverConn: serverConn{Stream: half.stream, quicConn: s.quicConn, watch: half.watch}, upload: stream}
+		pair.startup.init(half.stream, s.congestion.StreamStartup)
 		pair.target = s.watch.target(destination)
 		conn = pair
 	} else {
-		single := &serverConn{Stream: stream, quicConn: s.quicConn}
+		single := &serverConn{Stream: stream, quicConn: s.quicConn, watch: s.watch}
 		single.startup.init(stream, s.congestion.StreamStartup)
 		single.target = s.watch.target(destination)
 		conn = single
@@ -369,6 +367,7 @@ type serverConn struct {
 	startup         streamStartup
 	responseWritten bool
 	target          *targetWait // stall log (event_ut.go)
+	watch           *connWatch  // of the connection it writes to
 }
 
 func (c *serverConn) HandshakeFailure(err error) error {
@@ -406,6 +405,8 @@ func (c *serverConn) Read(p []byte) (n int, err error) {
 
 func (c *serverConn) writeStream(p []byte) (int, error) {
 	c.startup.beforeWrite(c.Stream, len(p))
+	c.watch.writing(+1)
+	defer c.watch.writing(-1)
 	return c.Stream.Write(p)
 }
 
