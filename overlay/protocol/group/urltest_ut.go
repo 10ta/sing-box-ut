@@ -244,17 +244,9 @@ func (t *urlTestStreamUT) testedWithin(tag string) bool {
 
 func (t *urlTestStreamUT) testOne(tag string, detour adapter.Outbound, link string) {
 	if t.samples > 0 {
-		quality, ok := qualityTestUT(t.ctx, link, detour, t.samples)
-		if !ok {
-			return
+		if t.testQuality(tag, detour, link) {
+			t.checkRoute(tag, detour, link)
 		}
-		storeQualityUT(t.history, t.logger, tag, quality)
-		if quality.Failures < quality.Samples {
-			t.access.Lock()
-			t.result[tag] = quality.Median
-			t.access.Unlock()
-		}
-		t.checkRoute(tag, detour, link)
 		return
 	}
 	testCtx, cancel := context.WithTimeout(t.ctx, C.TCPTimeout)
@@ -288,6 +280,22 @@ func (t *urlTestStreamUT) testOne(tag string, detour adapter.Outbound, link stri
 	t.access.Unlock()
 }
 
+// testQuality runs and stores a member's quality test; false when it was cut
+// short.
+func (t *urlTestStreamUT) testQuality(tag string, detour adapter.Outbound, link string) bool {
+	quality, ok := qualityTestUT(t.ctx, link, detour, t.samples)
+	if !ok {
+		return false
+	}
+	storeQualityUT(t.history, t.logger, tag, quality)
+	if quality.Usable() {
+		t.access.Lock()
+		t.result[tag] = quality.Median
+		t.access.Unlock()
+	}
+	return true
+}
+
 // checkRoute checks the route of an outbound that keeps one connection
 // (common/reroute): at once for the dashboard's test, under the outbound's
 // own conditions for a group's checks. When new connections move to
@@ -310,14 +318,5 @@ func (t *urlTestStreamUT) checkRoute(tag string, detour adapter.Outbound, link s
 	// The route moved: the node's quality was measured on the old one.
 	// Probes measure packets, not requests, so measure the new route the
 	// way the node was measured.
-	quality, ok := qualityTestUT(t.ctx, link, detour, t.samples)
-	if !ok {
-		return
-	}
-	storeQualityUT(t.history, t.logger, tag, quality)
-	if quality.Failures < quality.Samples {
-		t.access.Lock()
-		t.result[tag] = quality.Median
-		t.access.Unlock()
-	}
+	t.testQuality(tag, detour, link)
 }

@@ -345,25 +345,16 @@ func (s *streamWait) replied(destination M.Socksaddr, ok bool, message string) {
 
 // received: data arrived, which answers the last write.
 func (s *streamWait) received(destination M.Socksaddr) {
-	if s.watch == nil {
-		return
-	}
-	s.access.Lock()
-	since, replyAt, requestAt := s.since, s.replyAt, s.requestAt
-	s.since = time.Time{}
-	s.access.Unlock()
-	if since.IsZero() {
-		return
-	}
-	wait := time.Since(since)
-	if wait < streamSlowAfter {
-		return
-	}
-	s.answers().stall("stream to ", destination, ": data ", wait.Round(100*time.Millisecond),
-		" after its last write", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
+	s.settle(destination, "data", "")
 }
 
 func (s *streamWait) closed(destination M.Socksaddr) {
+	s.settle(destination, "closed", " without data")
+}
+
+// settle ends the wait for an answer to the last write, and logs it when it
+// was long.
+func (s *streamWait) settle(destination M.Socksaddr, event, note string) {
 	if s.watch == nil {
 		return
 	}
@@ -378,8 +369,8 @@ func (s *streamWait) closed(destination M.Socksaddr) {
 	if wait < streamSlowAfter {
 		return
 	}
-	s.answers().stall("stream to ", destination, ": closed ", wait.Round(100*time.Millisecond),
-		" after its last write without data", s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
+	s.answers().stall("stream to ", destination, ": ", event, " ", wait.Round(100*time.Millisecond),
+		" after its last write", note, s.replyNote(since, replyAt, requestAt), "; ", s.answers().activity(since))
 }
 
 func (s *streamWait) replyNote(since, replyAt, requestAt time.Time) string {

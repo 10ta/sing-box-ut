@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
 
 	"github.com/sagernet/sing-box/common/reroute"
 	"github.com/sagernet/sing-box/protocol/group"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -35,15 +33,7 @@ const routeFieldUT protowire.Number = 9002
 // urlTestSamplesUT returns the samples the caller asked for, 0 when the
 // header is absent or empty.
 func urlTestSamplesUT(ctx context.Context) (int, error) {
-	requestMetadata, loaded := metadata.FromIncomingContext(ctx)
-	if !loaded {
-		return 0, nil
-	}
-	values := requestMetadata.Get(urlTestSamplesHeaderUT)
-	if len(values) == 0 {
-		return 0, nil
-	}
-	value := strings.TrimSpace(values[0])
+	value := headerUT(ctx, urlTestSamplesHeaderUT)
 	if value == "" {
 		return 0, nil
 	}

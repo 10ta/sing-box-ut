@@ -40,26 +40,24 @@ function count(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-export function parseQuality(json: string): Quality | undefined {
+function parseFields(json: string): Record<string, unknown> | undefined {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
     return undefined;
   }
-  if (typeof raw !== "object" || raw === null) {
+  return typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
+}
+
+export function parseQuality(json: string): Quality | undefined {
+  const fields = parseFields(json);
+  const time = count(fields?.t);
+  const result = parseRouteResult(fields);
+  if (fields === undefined || time === null || result === undefined) {
     return undefined;
   }
-  const fields = raw as Record<string, unknown>;
-  const time = count(fields.t);
-  const samples = count(fields.n);
-  const failures = count(fields.f);
-  const median = count(fields.m);
-  const p90 = count(fields.p);
-  if (time === null || samples === null || samples === 0 || failures === null || median === null || p90 === null) {
-    return undefined;
-  }
-  return { time, samples, failures, median, p90, degraded: fields.d === true };
+  return { time, ...result, degraded: fields.d === true };
 }
 
 // The newest value of a string field outside the proto.
@@ -116,16 +114,10 @@ function parseRouteResult(value: unknown): RouteResult | undefined {
 }
 
 export function parseRouteCheck(json: string): RouteCheck | undefined {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(json);
-  } catch {
+  const fields = parseFields(json);
+  if (fields === undefined) {
     return undefined;
   }
-  if (typeof raw !== "object" || raw === null) {
-    return undefined;
-  }
-  const fields = raw as Record<string, unknown>;
   const time = count(fields.t);
   const current = parseRouteResult(fields.c);
   const switches = count(fields.k);
