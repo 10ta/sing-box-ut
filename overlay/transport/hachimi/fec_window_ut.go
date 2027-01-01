@@ -41,6 +41,10 @@ const (
 	// is older QUIC sends again by itself.
 	fecWindowTime = 60 * time.Millisecond
 	fecWindowMost = 240
+	// So few need a wide margin, which a slow path has no room for: under a
+	// cap these get less in a steady flow, and QUIC sends the rest again.
+	fecFew     = 80
+	fecFewSure = 0.9
 
 	fecWindowBody = 4 // number
 	// Fields after the tally, by which an end says what it can read.
@@ -98,8 +102,8 @@ func (w *fecWindow) reach(now time.Time) (count int) {
 }
 
 // missing returns how many repairs to send now and how many sources each
-// covers. end: nothing follows.
-func (w *fecWindow) missing(now time.Time, report uint32, clump float64, end bool) (repairs, count int) {
+// covers. end: nothing follows. capped: the path has no room for more.
+func (w *fecWindow) missing(now time.Time, report uint32, clump float64, capped, end bool) (repairs, count int) {
 	need := &w.flowing
 	if end {
 		need = &w.ending
@@ -107,8 +111,12 @@ func (w *fecWindow) missing(now time.Time, report uint32, clump float64, end boo
 	} else {
 		clump = 1
 	}
-	need.set(lossToRepair(report), clump)
 	count = w.reach(now)
+	sure := fecSure
+	if capped && !end && count < fecFew {
+		sure = fecFewSure
+	}
+	need.set(lossToRepair(report), clump, sure)
 	later := int(w.next - w.due) // not due yet
 	for k := later + 1; k <= count; k++ {
 		since := int(w.repairs - w.sent[(w.next-uint32(k))%fec.Span].repairs)
@@ -132,21 +140,21 @@ func (w *fecWindow) append(frame []byte, count int) []byte {
 
 // fecNeed remembers how many repairs so many sources need at the last loss.
 type fecNeed struct {
-	loss, clump float64
-	repairs     [fecWindowMost + 1]int16 // one more than needed; 0: not known
+	loss, clump, sure float64
+	repairs           [fecWindowMost + 1]int16 // one more than needed; 0: not known
 }
 
-func (n *fecNeed) set(loss, clump float64) {
+func (n *fecNeed) set(loss, clump, sure float64) {
 	loss = math.Ceil(loss*1000) / 1000
-	if loss != n.loss || clump != n.clump {
-		*n = fecNeed{loss: loss, clump: clump}
+	if loss != n.loss || clump != n.clump || sure != n.sure {
+		*n = fecNeed{loss: loss, clump: clump, sure: sure}
 	}
 }
 
 func (n *fecNeed) of(k int) int {
 	if n.repairs[k] == 0 {
 		// Never more than sources, but for a few.
-		n.repairs[k] = 1 + int16(fec.RepairsInClumps(k, n.loss, n.clump, fecSure, max(k, fec.MaxRepairs)))
+		n.repairs[k] = 1 + int16(fec.RepairsInClumps(k, n.loss, n.clump, n.sure, max(k, fec.MaxRepairs)))
 	}
 	return int(n.repairs[k]) - 1
 }
