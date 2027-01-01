@@ -28,13 +28,18 @@ var (
 		{"50-loss13-cap", 50, 50 * time.Millisecond, 0.13, 50, reconnectRoom},
 		{"50-loss13-nocap", 50, 50 * time.Millisecond, 0.13, 1000, reconnectRoom},
 		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},
+		{"50-police", 50, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 		{"5-police", 5, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 	}
 	loadedWays = []struct {
 		name    string
-		startup bool
-		bytes   int
-	}{{"off", false, 0}, {"4K whole writes", true, 0}, {"4K split", true, 4 << 10}, {"32K split", true, 32 << 10}}
+		options congestion.Options
+	}{
+		{"now", congestion.Options{StreamStartup: true}},
+		{"shared", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{ShareRepairs: true}}},
+		{"32K split", congestion.Options{StreamStartup: true, StartupBytes: 32 << 10}},
+		{"32K split, shared", congestion.Options{StreamStartup: true, StartupBytes: 32 << 10, Tuning: congestion.Tuning{ShareRepairs: true}}},
+	}
 )
 
 const (
@@ -177,7 +182,7 @@ func testLoadedPages(t *testing.T, link reconnectLink) {
 	defer cancel()
 	var benches []*reconnectBench
 	for _, way := range loadedWays {
-		sender := congestion.Options{StreamStartup: way.startup, StartupBytes: way.bytes}
+		sender := way.options
 		benches = append(benches, newReconnectBench(t, ctx, link, sender))
 	}
 	rounds := 3
