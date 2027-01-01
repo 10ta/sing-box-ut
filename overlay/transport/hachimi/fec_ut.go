@@ -339,7 +339,7 @@ type fecSender struct {
 	number  uint64    // of the next frame, which seq is the end of
 	marks   *fecMarks // nil while the cap is off
 	pace    fecPace
-	judged  fecTally  // the peer's counters that the cap has seen; read side
+	judged  fecTally // the peer's counters that the cap has seen; read side
 }
 
 func newFECSender(write func([]byte) error, stats *FECStats) *fecSender {
