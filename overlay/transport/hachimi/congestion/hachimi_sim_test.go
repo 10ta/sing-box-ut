@@ -791,7 +791,14 @@ func TestHachimiSimMinRTTProbe(t *testing.T) {
 		if after.queueP90 > c.queueP90 {
 			t.Errorf("%s: queue p90 %v, want at most %v", c.name, after.queueP90, c.queueP90)
 		}
-		if limit := 2*c.path.oneWay + c.path.ackEvery + c.path.jitter + 5*time.Millisecond; after.minRtt > limit {
+		// Where the delay jumps, the one moment that it is low has to meet the
+		// empty queue: the worst of the runs is a few milliseconds later. A
+		// queue that stays is 40 ms or more.
+		limit := 2*c.path.oneWay + c.path.ackEvery + c.path.jitter + 5*time.Millisecond
+		if c.path.jitter > 0 {
+			limit += 10 * time.Millisecond
+		}
+		if after.minRtt > limit {
 			t.Errorf("%s: min_rtt %v, want at most %v: the queue was not empty", c.name, after.minRtt, limit)
 		}
 	}
