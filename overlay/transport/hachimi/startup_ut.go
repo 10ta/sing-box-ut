@@ -6,11 +6,20 @@ import "github.com/sagernet/quic-go"
 // framer alternates between them instead of draining all new streams first.
 // Established streams keep their incremental round robin. Limit the other
 // queue (ordered by stream ID) to a prefix per stream, including headers.
-const startupBytes = 4 << 10
+//
+// The prefix holds a small page. A page arrives as one write: with a prefix of
+// 4 KiB, and the write that crosses it waiting for its turn as a whole, no page
+// was ever ahead. Beside eight downloads over 50 Mbit/s and 100 ms, 30 KiB took
+// 155 ms so and 117 ms with this prefix; the downloads stayed as fast.
+const startupBytes = 32 << 10
 
-type streamStartup struct{ remaining int }
+type streamStartup struct {
+	remaining int
+	over      bool // in round robin, or never ahead
+}
 
 func (s *streamStartup) init(stream *quic.Stream, enabled bool) {
+	s.over = !enabled
 	if enabled {
 		s.remaining = startupBytes
 		stream.SetPriority(3, false)
@@ -18,16 +27,24 @@ func (s *streamStartup) init(stream *quic.Stream, enabled bool) {
 }
 
 // Called under the stream's write lock. Charge before handing bytes to QUIC:
-// a single Write may block for seconds. Move the entire crossing write into
-// round robin rather than splitting it or changing partial-write semantics.
+// a single Write may block for seconds. A write beyond the prefix comes here in
+// two parts, see ahead: the stream joins the round robin with the first write
+// after the prefix, when QUIC has taken what was ahead.
 func (s *streamStartup) beforeWrite(stream *quic.Stream, n int) {
-	if s.remaining == 0 {
-		return
-	}
-	if n >= s.remaining {
-		s.remaining = 0
+	switch {
+	case s.remaining > 0:
+		s.remaining -= n
+	case !s.over:
+		s.over = true
 		stream.SetPriority(3, true)
-		return
 	}
-	s.remaining -= n
+}
+
+// ahead is how much of a write of n bytes goes first, as a write of its own; 0:
+// the write stays whole.
+func (s *streamStartup) ahead(n int) int {
+	if n > s.remaining {
+		return s.remaining
+	}
+	return 0
 }

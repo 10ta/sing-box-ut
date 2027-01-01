@@ -266,7 +266,7 @@ python3 -I ../test/hachimi-lab.py ./hachimi-lab.test --mtu 1500 --up 4
 | `disable_loss_compensation` | `false` | turn loss compensation off |
 | `disable_knee` | `false` | turn policer detection off |
 
-`stream_startup` affects local sends only: outbound for uploads, inbound for downloads. Each stream direction has a 4 KiB cumulative write budget including request or response headers. The entire write reaching the budget moves to regular service, permanently. No packet length, destination or port classification; UDP is unchanged. Alternation gives scheduling opportunities, not a guaranteed bitrate, and QUIC still controls retransmissions.
+`stream_startup` affects local sends only: outbound for uploads, inbound for downloads. The first 32 KiB of each stream direction, request or response headers included, go through the queue of new streams, which is enough for a small page; a write beyond them is split there. The rest gets regular service, permanently. No packet length, destination or port classification; UDP is unchanged. Alternation gives scheduling opportunities, not a guaranteed bitrate, and QUIC still controls retransmissions.
 
 ```json
 {

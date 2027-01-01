@@ -749,6 +749,14 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 // as QUIC admits them, not time spent blocked waiting for flow control.
 // Keep the small-write buffering fast path (a non-nil limiter disables it).
 func (c *clientConn) writeStream(p []byte) (int, error) {
+	if ahead := c.startup.ahead(len(p)); ahead > 0 {
+		n, err := c.writeStream(p[:ahead])
+		if err != nil {
+			return n, err
+		}
+		rest, err := c.writeStream(p[ahead:])
+		return n + rest, err
+	}
 	c.startup.beforeWrite(c.Stream, len(p))
 	c.parent.watch.writing(+1)
 	defer c.parent.watch.writing(-1)

@@ -266,7 +266,7 @@ python3 -I ../test/hachimi-lab.py ./hachimi-lab.test --mtu 1500 --up 4
 | `disable_loss_compensation` | `false` | 关闭丢包补偿 |
 | `disable_knee` | `false` | 关闭限速器识别 |
 
-`stream_startup` 只影响本端发送：出站管上传，入站管下载。每条 TCP 流各方向累计写入预算为 4 KiB（含请求或响应头），达到预算的那次写入整体转入常规队列，之后不再重置。不按端口、目标或包长识别业务，不改变 UDP。交替提供的是发送机会，不是固定带宽保证，重传仍由 QUIC 控制。
+`stream_startup` 只影响本端发送：出站管上传，入站管下载。每条 TCP 流各方向的前 32 KiB（含请求或响应头）走新流队列，够放下一个小页面；跨过的那次写入在此处拆开，其余转入常规队列，之后不再重置。不按端口、目标或包长识别业务，不改变 UDP。交替提供的是发送机会，不是固定带宽保证，重传仍由 QUIC 控制。
 
 ```json
 {

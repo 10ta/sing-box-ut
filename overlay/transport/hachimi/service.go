@@ -405,6 +405,14 @@ func (c *serverConn) Read(p []byte) (n int, err error) {
 }
 
 func (c *serverConn) writeStream(p []byte) (int, error) {
+	if ahead := c.startup.ahead(len(p)); ahead > 0 {
+		n, err := c.writeStream(p[:ahead])
+		if err != nil {
+			return n, err
+		}
+		rest, err := c.writeStream(p[ahead:])
+		return n + rest, err
+	}
 	c.startup.beforeWrite(c.Stream, len(p))
 	c.watch.writing(+1)
 	defer c.watch.writing(-1)

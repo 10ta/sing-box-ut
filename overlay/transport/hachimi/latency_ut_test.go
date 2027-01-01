@@ -181,7 +181,7 @@ func TestStreamStartup(t *testing.T) {
 					t.Fatal(err)
 				}
 				stream := c.(*clientConn)
-				if (stream.startup.remaining == startupBytes) != enabled {
+				if (stream.startup.remaining == startupBytes) != enabled || stream.startup.over == enabled {
 					t.Fatal("startup option not applied")
 				}
 				for sent := 0; sent < startupBytes; sent += chunk {
@@ -191,7 +191,7 @@ func TestStreamStartup(t *testing.T) {
 					t.Fatal("stream retained startup service")
 				}
 				echoOnce(t, c, 1)
-				if stream.startup.remaining != 0 {
+				if stream.startup.remaining != 0 || !stream.startup.over {
 					t.Fatal("startup budget renewed")
 				}
 				c.Close()
