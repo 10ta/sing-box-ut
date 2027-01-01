@@ -116,6 +116,126 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// detourFor has lines of reporter go to an HTTP server of their own.
+func detourFor(t *testing.T, ctx context.Context, reporter *Reporter) *testLogger {
+	t.Helper()
+	logs := newTestLogger(t)
+	server := httptest.NewServer(ReportHandler(logs))
+	t.Cleanup(server.Close)
+	go reporter.ServeDetour(ctx, newTestLogger(t), http.DefaultTransport, server.URL)
+	return logs
+}
+
+const detoured = `client: phone/[0-9a-f]{4} over http #(\d+) \d{4}-\d\d-\d\dT\S+ `
+
+// While the server cannot be reached, the lines go the other way, once and in
+// order.
+func TestReportDetour(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reporter := newTestReporter()
+	logs := detourFor(t, ctx, reporter)
+	options := tracedOptions(t, ctx, fecMode, silentServer(t), nil)
+	options.Report = reporter
+	client := startClient(t, options)
+	const lines = 600 // more than a request takes
+	for i := range lines {
+		reporter.Add(time.Now(), "no way out "+strconv.Itoa(i))
+	}
+	time.Sleep((reportStranded + 5) * reporter.second)
+	if logs.matching("no way out") != nil {
+		t.Fatal("sent before anything had failed")
+	}
+	if err := smallEcho(ctx, client); err == nil {
+		t.Fatal("connected to nobody")
+	}
+	reporter.awaitSent(t)
+	found := logs.matching(detoured + `no way out \d+$`)
+	if len(found) != lines {
+		t.Fatalf("%d of %d lines", len(found), lines)
+	}
+	for i, line := range found {
+		if line[1] != strconv.Itoa(i+1) {
+			t.Fatalf("line %d is %q", i+1, line[0])
+		}
+	}
+}
+
+// With a connection that works, or one that has ended in order, nothing goes
+// the other way.
+func TestReportDetourUnused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serverLogs, reporter := newTestLogger(t), newTestReporter()
+	logs := detourFor(t, ctx, reporter)
+	reporter.works(false)
+	options := tracedOptions(t, ctx, fecMode, startReportService(t, ctx, fecMode, serverLogs, true, nil), nil)
+	options.Report = reporter
+	client := startClient(t, options)
+	if err := smallEcho(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	reporter.Add(time.Now(), "its own way")
+	serverLogs.await(t, reported+"its own way$", 1)
+	client.CloseIdleConnections()
+	reporter.Add(time.Now(), "after the end")
+	time.Sleep((reportStranded + 5) * reporter.second)
+	if logs.matching("client: ") != nil || !reporter.pending() {
+		t.Fatal("went the other way")
+	}
+	reporter.works(false)
+	logs.await(t, detoured+"after the end$", 1)
+}
+
+// A connection that goes silent counts as one that does not work.
+func TestReportSilence(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := newSleeper(t, ctx, testObfs[0], startService(t, ctx, testObfs[0]), false)
+	client.report = newTestReporter()
+	stream := client.open(t, ctx)
+	if client.report.down.Load() {
+		t.Fatal("down with a connection")
+	}
+	client.sleep(time.Hour)
+	checkEnds(t, stream, 10*time.Second)
+	for range 100 { // the stream may end first
+		if client.report.down.Load() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the silence went unnoticed")
+}
+
+func TestReportHandler(t *testing.T) {
+	logs := newTestLogger(t)
+	handler := ReportHandler(logs)
+	for _, test := range []struct {
+		method, offer string
+		code          int
+	}{
+		{http.MethodPost, "phone 3f2a 1767225600000", protocol.StatusLogOK},
+		{http.MethodGet, "phone 3f2a 1767225600000", http.StatusNotFound},
+		{http.MethodPost, "", http.StatusNotFound},
+		{http.MethodPost, "a/b 3f2a 1767225600000", http.StatusNotFound},
+		{http.MethodPost, "phone 3f2a now", http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(test.method, "/", strings.NewReader("#1 line\n"))
+		if test.offer != "" {
+			request.Header.Set(protocol.HeaderLog, test.offer)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != test.code {
+			t.Errorf("%s %q: %d", test.method, test.offer, response.Code)
+		}
+	}
+	if len(logs.matching("")) != 1 || len(logs.matching(`client: phone/3f2a over http #1 line$`)) != 1 {
+		t.Fatalf("%q", logs.matching(".*"))
+	}
+}
+
 // A server that does not say it takes the log gets none of it, and neither
 // does the site it masquerades as. The lines wait for a better one.
 func TestReportNotTaken(t *testing.T) {

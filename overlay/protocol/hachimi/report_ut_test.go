@@ -3,6 +3,8 @@ package hachimi
 import (
 	"context"
 	"io"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +32,64 @@ func TestReportWants(t *testing.T) {
 		if some.wants(test.line) != test.some || all.wants(test.line) != test.all {
 			t.Errorf("some %v, all %v: %s", some.wants(test.line), all.wants(test.line), test.line)
 		}
+	}
+}
+
+// What it takes to send lines makes no lines to send.
+func TestReportWantsNotItsOwn(t *testing.T) {
+	writer := newReportWriter(nil, "out", true)
+	writer.own = "127.0.0.1:27048"
+	if writer.wants("INFO[0001] outbound/anytls[spread]: outbound connection to 127.0.0.1:27048") || !writer.wants("INFO[0001] outbound/anytls[spread]: outbound connection to 127.0.0.1:80") {
+		t.Fatal("wrong lines")
+	}
+}
+
+func TestReportDetourOptions(t *testing.T) {
+	client := &option.HTTPClientOptions{Tag: "spread"}
+	for name, options := range map[string]*option.HachimiLogReport{
+		"no url":      {Name: "phone", HTTPClient: client},
+		"no client":   {Name: "phone", URL: "http://127.0.0.1:1/"},
+		"not HTTP":    {Name: "phone", HTTPClient: client, URL: "127.0.0.1:1"},
+		"no clients":  {Name: "phone", HTTPClient: client, URL: "http://127.0.0.1:1/"},
+		"other kinds": {Name: "phone", HTTPClient: client, URL: "ftp://127.0.0.1:1/"},
+	} {
+		if _, err := newReportDetour(context.Background(), nil, options); err == nil {
+			t.Error(name, " accepted")
+		}
+	}
+	for _, options := range []*option.HachimiLogReport{nil, {Name: "phone"}} {
+		if detour, err := newReportDetour(context.Background(), nil, options); detour != nil || err != nil {
+			t.Error(detour, err)
+		}
+	}
+}
+
+// Nobody but this machine, and who uses a proxy on it, may write to the log.
+func TestReportServer(t *testing.T) {
+	logger := log.NewNOPFactory().Logger()
+	for _, address := range []string{"0.0.0.0:27048", "[::]:27048", "192.0.2.1:27048", "127.0.0.1:0", "127.0.0.1", "localhost:27048"} {
+		if _, err := startReportServer(context.Background(), logger, address); err == nil {
+			t.Error(address, " accepted")
+		}
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := free.Addr().String()
+	free.Close()
+	server, err := startReportServer(context.Background(), logger, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	response, err := http.Get("http://" + address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatal(response.StatusCode)
 	}
 }
 

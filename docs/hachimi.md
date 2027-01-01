@@ -36,6 +36,7 @@ Server (`inbounds`):
   "tag": "hachimi-in",
   "hachimi_trace": false,
   "accept_log_report": false,
+  // "log_report_listen": "127.0.0.1:27048", // where clients send it by http_client; loopback only
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -202,6 +203,14 @@ The first line comes once per connection. It joins the two names of the connecti
 |---|---|
 | `false` | lines about this outbound, its dialer (`mambo`, on Android also from the root process) and changes of the network |
 | `true` | the log of the whole process, including the destinations of all other outbounds. For a short investigation |
+
+A node that does not work cannot send its own log. Give `log_report` an `http_client` and a `url` for that case. While the outbound cannot connect, or after its connection has gone silent, lines that have waited 15 seconds go to `url` that way; once it connects again they take their own connection as before.
+
+- Server: `"log_report_listen": "127.0.0.1:27048"` next to `accept_log_report`, on one Hachimi inbound. Only a loopback address is accepted: it does not ask who is there, so only what comes through a proxy of this server reaches it. The server's route must let its proxy users connect to 127.0.0.1.
+- Client, top level: `"http_clients": [{ "tag": "log", "detour": "another-node" }]`. The detour is another outbound, or a group of them, to the same server, over another protocol.
+- Client, on the Hachimi outbound: `"log_report": { "name": "phone", "all": false, "http_client": "log", "url": "http://127.0.0.1:27048/" }`.
+
+Such lines read `client: phone/3f2a over http #18 …`. Nothing is sent if the detour does not work either; the lines stay in memory.
 
 The client's `log.level` does not matter, but `log.disabled` leaves nothing to send. Add `hachimi_trace` to have `trace:`, `event:` and `stall:` lines among them.
 

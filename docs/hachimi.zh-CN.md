@@ -36,6 +36,7 @@
   "tag": "hachimi-in",
   "hachimi_trace": false,
   "accept_log_report": false,
+  // "log_report_listen": "127.0.0.1:27048", // 客户端的 http_client 把日志发到这里；只能是本机地址
   "listen": "::",
   "listen_port": 443,
   "users": [{ "name": "me", "password": "<PASSWORD>" }],
@@ -202,6 +203,14 @@ client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi
 |---|---|
 | `false` | 和这个出站、它的拨号器（`mambo`，Android 上含 root 进程）、网络变化有关的行 |
 | `true` | 整个进程的日志，包含其他所有出站访问的目标。只在短时间排查时用 |
+
+节点不通时，它自己的日志也发不出去。为此可以给 `log_report` 加上 `http_client` 和 `url`：出站连不上，或者连接因没有声音被放弃之后，等了 15 秒的日志改走这条路发到 `url`；重新连上后，仍走自己的连接。
+
+- 服务端：在一个 Hachimi 入站里，与 `accept_log_report` 同级设 `"log_report_listen": "127.0.0.1:27048"`。只接受本机地址：它不验证来者身份，只有经这台服务器的代理过来的请求才到得了。服务端的路由要允许代理用户访问 127.0.0.1。
+- 客户端顶层：`"http_clients": [{ "tag": "log", "detour": "another-node" }]`。`detour` 是到同一台服务器、走别的协议的另一个出站，或一组这样的出站。
+- 客户端的 Hachimi 出站：`"log_report": { "name": "phone", "all": false, "http_client": "log", "url": "http://127.0.0.1:27048/" }`。
+
+这样送到的行写作 `client: phone/3f2a over http #18 …`。`detour` 也不通时什么都发不出，日志留在内存里。
 
 不受客户端 `log.level` 影响；但 `log.disabled` 打开时没有日志可发。同时打开 `hachimi_trace`，其中才有 `trace:`、`event:`、`stall:`。
 

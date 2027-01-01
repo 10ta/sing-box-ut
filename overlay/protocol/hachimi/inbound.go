@@ -38,6 +38,7 @@ type Inbound struct {
 	tlsConfig    tls.ServerConfig
 	service      *hachimi.Service[int]
 	userNameList []string
+	reportListen string
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HachimiInboundOptions) (adapter.Inbound, error) {
@@ -107,7 +108,8 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			Logger:  logger,
 			Listen:  options.ListenOptions,
 		}),
-		tlsConfig: tlsConfig,
+		tlsConfig:    tlsConfig,
+		reportListen: options.LogReportListen,
 	}
 	var udpTimeout time.Duration
 	if options.UDPTimeout != 0 {
@@ -209,5 +211,12 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return err
 	}
 	scope.Add(h.service.Close)
+	if h.reportListen != "" {
+		server, err := startReportServer(scope.Context(), h.logger, h.reportListen)
+		if err != nil {
+			return err
+		}
+		scope.Add(server.Close)
+	}
 	return nil
 }

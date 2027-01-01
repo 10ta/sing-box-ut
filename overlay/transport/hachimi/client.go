@@ -2,6 +2,7 @@ package hachimi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -257,6 +258,7 @@ func (c *Client) completeOffer(pending *clientOffer, offerCtx context.Context, s
 	} else {
 		pending.conn = conn
 		pending.err = err
+		c.report.works(err == nil) // hachimi: report_ut.go
 		if err == nil {
 			c.conn = conn
 		}
@@ -442,6 +444,9 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	go func() {
 		c.watchSilence(conn) // hachimi: until the connection has ended
 		<-quicConn.Context().Done()
+		if _, silent := errors.AsType[*quic.IdleTimeoutError](context.Cause(quicConn.Context())); silent {
+			c.report.works(false) // hachimi: report_ut.go
+		}
 		conn.closeWithError(context.Cause(quicConn.Context()))
 	}()
 	return conn, nil

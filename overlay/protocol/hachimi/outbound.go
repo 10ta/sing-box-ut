@@ -38,6 +38,9 @@ type Outbound struct {
 	outbound.Adapter
 	logger logger.ContextLogger
 	client *hachimi.Client
+
+	reporter *hachimi.Reporter
+	detour   *reportDetour // nil: lines go to the server over its own connection only
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HachimiOutboundOptions) (adapter.Outbound, error) {
@@ -81,6 +84,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	detour, err := newReportDetour(ctx, logger, options.LogReport)
+	if err != nil {
+		return nil, err
+	}
 	networkList := options.Network.Build()
 	client, err := hachimi.NewClient(hachimi.ClientOptions{
 		Context:         ctx,
@@ -120,6 +127,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeHachimi, tag, networkList, options.DialerOptions),
 		logger:  logger,
 		client:  client,
+
+		reporter: reporter,
+		detour:   detour,
 	}, nil
 }
 
@@ -161,6 +171,9 @@ func (h *Outbound) CloseIdleConnections() {
 }
 
 func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage == adapter.StartStateStarted && h.detour != nil {
+		go h.reporter.ServeDetour(scope.Context(), h.logger, h.detour.transport, h.detour.url)
+	}
 	if stage != adapter.StartStateInitialize {
 		return nil
 	}

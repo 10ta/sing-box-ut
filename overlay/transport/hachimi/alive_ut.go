@@ -132,6 +132,7 @@ func (c *Client) giveUp(conn *clientQUICConnection, silent time.Duration) {
 	if c.logger != nil {
 		c.logger.Info("closing the connection: ", err)
 	}
+	c.report.works(false)
 	conn.closeWithError(err)
 }
 

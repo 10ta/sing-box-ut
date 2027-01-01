@@ -7,6 +7,11 @@ package hachimi
 //     the connection there is. It opens none for them: what happens without a
 //     connection waits for the next one, and the oldest lines go first when
 //     there are too many.
+//   - When the client cannot connect, or a connection has gone silent, lines
+//     that have waited for long go to the same server another way: an HTTP
+//     client of the configuration, which takes another outbound. Otherwise
+//     nobody hears of a node that does not work until it works again, and not
+//     at all if the program is restarted before.
 //   - Each line has a number and the client's time. A gap in the numbers is
 //     lines lost; one that comes twice is one whose receipt got lost.
 //   - A server that has not said it takes them gets none. It would pass the
@@ -16,6 +21,7 @@ package hachimi
 //
 //	client: phone/3f2a connected, there c=… role=…, here c=… role=…; its clock is 2.9s behind
 //	client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi[out]: event: open c=…
+//	client: phone/3f2a over http #18 2026-01-31T07:00:12.456+08:00 INFO[0067] outbound/hachimi[out]: event: fail c=…
 
 import (
 	"context"
@@ -27,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +64,8 @@ const (
 	reportDelay = 5  // after a line: more will follow
 	reportNext  = 1  // between two requests with more to come
 	reportRetry = 30 // after a failure
+
+	reportStranded = 15 // how long a line waits for a connection that fails
 )
 
 // ---- client ----
@@ -68,6 +77,8 @@ type Reporter struct {
 	run    string // the numbers start again with the program
 	second time.Duration
 	wake   chan struct{}
+	detour chan struct{} // wake, for what goes the other way
+	down   atomic.Bool   // the outbound does not work, as far as is known
 
 	sending sync.Mutex // one request at a time
 
@@ -79,6 +90,7 @@ type Reporter struct {
 
 type reportLine struct {
 	number uint64
+	added  time.Time
 	text   string
 }
 
@@ -96,7 +108,7 @@ func CheckReportName(name string) error {
 func NewReporter(name string) *Reporter {
 	var run [2]byte
 	_, _ = rand.Read(run[:])
-	return &Reporter{name: name, run: hex.EncodeToString(run[:]), second: time.Second, wake: make(chan struct{}, 1)}
+	return &Reporter{name: name, run: hex.EncodeToString(run[:]), second: time.Second, wake: make(chan struct{}, 1), detour: make(chan struct{}, 1)}
 }
 
 // Add takes a line. It may be called while a line is being logged: it does not
@@ -105,7 +117,7 @@ func (r *Reporter) Add(at time.Time, text string) {
 	text = printable(text)
 	r.access.Lock()
 	r.number++
-	line := reportLine{r.number, "#" + strconv.FormatUint(r.number, 10) + " " + at.Format(reportTime) + " " + text}
+	line := reportLine{r.number, time.Now(), "#" + strconv.FormatUint(r.number, 10) + " " + at.Format(reportTime) + " " + text}
 	r.lines = append(r.lines, line)
 	r.size += len(line.text) + 1
 	for r.size > reportBuffer {
@@ -122,9 +134,19 @@ func (r *Reporter) dropFirst() {
 }
 
 func (r *Reporter) signal() {
-	select {
-	case r.wake <- struct{}{}:
-	default:
+	for _, wake := range []chan struct{}{r.wake, r.detour} {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// works notes whether the outbound does: it has just connected, or failed to,
+// or lost a connection to silence. r may be nil.
+func (r *Reporter) works(yes bool) {
+	if r != nil && !r.down.Swap(!yes) && !yes {
+		r.signal()
 	}
 }
 
@@ -226,6 +248,79 @@ func (r *Reporter) send(conn *clientQUICConnection) (more bool, err error) {
 	return r.sent(last), nil
 }
 
+// stranded returns how long the first line may still wait for a connection of
+// its own, and not ok if nothing has to go another way.
+func (r *Reporter) stranded() (wait time.Duration, ok bool) {
+	r.access.Lock()
+	defer r.access.Unlock()
+	if !r.down.Load() || len(r.lines) == 0 {
+		return 0, false
+	}
+	return max(reportStranded*r.second-time.Since(r.lines[0].added), 0), true
+}
+
+// ServeDetour sends lines to url by transport while the outbound does not
+// work, until ctx ends. A ReportHandler answers there.
+func (r *Reporter) ServeDetour(ctx context.Context, logger logger.Logger, transport http.RoundTripper, url string) {
+	failing := false
+	for {
+		wait, ok := r.stranded()
+		if !ok {
+			select {
+			case <-r.detour:
+			case <-ctx.Done():
+				return
+			}
+			continue
+		}
+		if wait == 0 {
+			more, err := r.sendDetour(ctx, transport, url)
+			if err != nil && !failing && ctx.Err() == nil {
+				logger.Debug("log_report: http_client: ", err)
+			}
+			failing = err != nil
+			switch {
+			case failing:
+				wait = reportRetry * r.second
+			case more:
+				wait = reportNext * r.second
+			default:
+				continue
+			}
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (r *Reporter) sendDetour(ctx context.Context, transport http.RoundTripper, url string) (more bool, err error) {
+	r.sending.Lock()
+	defer r.sending.Unlock()
+	body, last := r.batch()
+	if last == 0 {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return false, err
+	}
+	request.Header.Set(protocol.HeaderLog, r.offer(time.Now(), nil))
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		return false, err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != protocol.StatusLogOK {
+		return false, E.New("status code ", response.StatusCode)
+	}
+	return r.sent(last), nil
+}
+
 // printable makes one line of text that a log can take.
 func printable(text string) string {
 	if len(text) > reportMaxLine {
@@ -274,25 +369,48 @@ type clientLog struct {
 	access sync.Mutex
 }
 
-// acceptLog answers a client that offers its log.
-func (s *serverSession[U]) acceptLog(offer string, response http.Header) {
+func parseOffer(offer string) (client string, clock int64, there string, ok bool) {
 	fields := strings.SplitN(offer, " ", 4)
-	if !s.takeLogs || s.logger == nil || len(fields) < 3 || CheckReportName(fields[0]) != nil || CheckReportName(fields[1]) != nil {
-		return // no answer in the response: the client sends nothing
+	if len(fields) < 3 || CheckReportName(fields[0]) != nil || CheckReportName(fields[1]) != nil {
+		return
 	}
 	clock, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil {
 		return
 	}
-	response.Set(protocol.HeaderLog, "1")
-	there, here := "unnamed", s.quicConn.RemoteAddr().String()
+	there = "unnamed"
 	if len(fields) == 4 {
 		there = printable(fields[3])
 	}
+	return fields[0] + "/" + fields[1], clock, there, true
+}
+
+// ReportHandler takes the lines that clients send by their HTTP client. It
+// does not ask who they are: only what has come through a proxy of this
+// server, or runs on it, may reach it.
+func ReportHandler(logger logger.Logger) http.Handler {
+	pace := new(reportPace)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client, _, _, ok := parseOffer(r.Header.Get(protocol.HeaderLog))
+		if r.Method != http.MethodPost || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		(&clientLog{logger: logger, pace: pace, client: client + " over http"}).ServeHTTP(w, r)
+	})
+}
+
+// acceptLog answers a client that offers its log.
+func (s *serverSession[U]) acceptLog(offer string, response http.Header) {
+	client, clock, there, ok := parseOffer(offer)
+	if !s.takeLogs || s.logger == nil || !ok {
+		return // no answer in the response: the client sends nothing
+	}
+	response.Set(protocol.HeaderLog, "1")
+	here := s.quicConn.RemoteAddr().String()
 	if s.watch != nil {
 		here = s.watch.label
 	}
-	client := fields[0] + "/" + fields[1]
 	// Half a round trip is part of it.
 	behind := time.Since(time.UnixMilli(clock)).Seconds()
 	way := "behind"

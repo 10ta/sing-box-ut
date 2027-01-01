@@ -24,6 +24,9 @@ type HachimiInboundOptions struct {
 	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
 	// AcceptLogReport logs what clients with log_report send.
 	AcceptLogReport bool `json:"accept_log_report,omitempty"`
+	// LogReportListen is a loopback address and port where they send it by
+	// their http_client.
+	LogReportListen string `json:"log_report_listen,omitempty"`
 }
 
 type HachimiOutboundOptions struct {
@@ -56,10 +59,14 @@ type HachimiOutboundOptions struct {
 // HachimiLogReport sends log lines through the tunnel to the server, which logs
 // them if it has accept_log_report. Without All these are the lines about this
 // outbound, its dialer and the network; with it all of the process, and so the
-// destinations of every other outbound too.
+// destinations of every other outbound too. While the outbound does not work
+// they go to URL by HTTPClient, whose detour is another outbound to the same
+// server; URL leads to its log_report_listen.
 type HachimiLogReport struct {
-	Name string `json:"name"` // names this device in the server's log
-	All  bool   `json:"all,omitempty"`
+	Name       string             `json:"name"` // names this device in the server's log
+	All        bool               `json:"all,omitempty"`
+	HTTPClient *HTTPClientOptions `json:"http_client,omitempty"`
+	URL        string             `json:"url,omitempty"`
 }
 
 // HachimiDownloadOptions gives the download a connection of its own, as the
