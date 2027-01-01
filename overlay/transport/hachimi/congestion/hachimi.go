@@ -52,6 +52,10 @@ import (
 type Options struct {
 	// StreamStartup selects the bounded new-stream queue in the transport.
 	StreamStartup bool
+	// StartupBytes has that many bytes of a new stream go ahead, also of a
+	// write that is longer. 0: 4 KiB, and a write that goes beyond them waits
+	// for its turn as a whole. Only the tests set it.
+	StartupBytes int
 	// Limiter is shared by every connection of one inbound or outbound; nil
 	// means no rate cap.
 	Limiter *RateLimiter

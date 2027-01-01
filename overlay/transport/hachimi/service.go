@@ -321,12 +321,12 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 		s.watch.paired(time.Since(start), "after the request for %s its download stream came", destination)
 		// Both connections of a pair come from one client: what one supports, the other does.
 		pair := &splitServerConn{serverConn: serverConn{Stream: half.stream, quicConn: s.quicConn, watch: half.watch}, upload: stream}
-		pair.startup.init(half.stream, s.congestion.StreamStartup)
+		pair.startup.init(half.stream, s.congestion)
 		pair.target = s.watch.target(destination)
 		conn = pair
 	} else {
 		single := &serverConn{Stream: stream, quicConn: s.quicConn, watch: s.watch}
-		single.startup.init(stream, s.congestion.StreamStartup)
+		single.startup.init(stream, s.congestion)
 		single.target = s.watch.target(destination)
 		conn = single
 	}
@@ -405,6 +405,14 @@ func (c *serverConn) Read(p []byte) (n int, err error) {
 }
 
 func (c *serverConn) writeStream(p []byte) (int, error) {
+	if ahead := c.startup.ahead(len(p)); ahead > 0 { // hachimi: startup_ut.go
+		n, err := c.writeStream(p[:ahead])
+		if err != nil {
+			return n, err
+		}
+		rest, err := c.writeStream(p[ahead:])
+		return n + rest, err
+	}
 	c.startup.beforeWrite(c.Stream, len(p))
 	c.watch.writing(+1)
 	defer c.watch.writing(-1)

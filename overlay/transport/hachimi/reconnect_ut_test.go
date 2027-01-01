@@ -326,9 +326,11 @@ func TestReconnect(t *testing.T) {
 	}
 }
 
-func newReconnectBench(t *testing.T, ctx context.Context, link reconnectLink, tuning congestion.Tuning) *reconnectBench {
+func newReconnectBench(t *testing.T, ctx context.Context, link reconnectLink, sender congestion.Options) *reconnectBench {
 	t.Helper()
-	sender := congestion.Options{Limiter: congestion.NewRateLimiter(link.cap * 1_000_000 / 8), Tuning: tuning}
+	if sender.Limiter == nil {
+		sender.Limiter = congestion.NewRateLimiter(link.cap * 1_000_000 / 8)
+	}
 	b := &reconnectBench{startLedgerWith(t, ctx, link.delay, link.loss, sender), t, ctx, link}
 	b.options.HandshakePorts = 3
 	b.shape(link.loss)
@@ -338,7 +340,7 @@ func newReconnectBench(t *testing.T, ctx context.Context, link reconnectLink, tu
 func testReconnect(t *testing.T, link reconnectLink) {
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Minute)
 	defer cancel()
-	b := newReconnectBench(t, ctx, link, congestion.Tuning{})
+	b := newReconnectBench(t, ctx, link, congestion.Options{})
 	rounds, drops := ledgerRounds(), ledgerDrops()
 	order := rand.New(rand.NewSource(314))
 	type job struct {
@@ -443,7 +445,7 @@ func testStartupWays(t *testing.T, link reconnectLink) {
 	defer cancel()
 	var benches []*reconnectBench
 	for _, way := range startupWays {
-		benches = append(benches, newReconnectBench(t, ctx, link, way.tuning))
+		benches = append(benches, newReconnectBench(t, ctx, link, congestion.Options{Tuning: way.tuning}))
 	}
 	sizes := reconnectSizes
 	if link.mbps > 10 {
