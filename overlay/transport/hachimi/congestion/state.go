@@ -21,6 +21,7 @@ type State struct {
 	Window       congestion.ByteCount
 	InFlight     congestion.ByteCount
 	Ceiling      Bandwidth
+	SelfCap      Bandwidth // see self_cap_ut.go; 0: none
 	Backoff      int
 	Loss         float64       // of the path, that pacing makes up for
 	Queue        time.Duration // on the way to the peer, the least of the last round
@@ -65,6 +66,10 @@ func (b *bbrSender) publishStateUT(now monotime.Time) {
 	if int(b.mode) >= 0 && int(b.mode) < len(modeNames) {
 		mode = modeNames[b.mode]
 	}
+	selfCap := Bandwidth(0)
+	if b.h.selfCap != nil {
+		selfCap = Bandwidth(b.h.selfCap.rate) * BytesPerSecond
+	}
 	b.h.state.Store(&State{
 		At:           now.ToTime(),
 		Mode:         mode,
@@ -74,6 +79,7 @@ func (b *bbrSender) publishStateUT(now monotime.Time) {
 		Window:       b.GetCongestionWindow(),
 		InFlight:     b.bytesInFlight,
 		Ceiling:      b.h.ceiling,
+		SelfCap:      selfCap,
 		Backoff:      b.h.backoff,
 		Loss:         b.h.lossRate,
 		Queue:        b.h.lastQueue,

@@ -13,6 +13,7 @@
 - A new connection raises its rate and window 2.885 times per round trip until the path is full, as BBR does.
 - After a reconnect the server starts a download at half of the last speed to the same user and address (an IPv6 /64), if the round trip is between half and twice what it was. It keeps the speed and the loss rate for 10 minutes, in memory only. Nothing to configure; clients need no update.
 - `max_mbps`: an optional cap in Mbit/s on the wire, shared by all connections of the inbound (what the server sends) or outbound (what the client sends). Connections that want more than an equal part split the cap evenly, weighted by 1 − their loss rate; one that needs less (a slower path, an idle or light application) keeps what it needs and leaves the rest to the others; a single connection gets all of it. Recomputed every 50 ms from what each one sent.
+- With `fec` on both ends, a cap that each sender finds by itself: repairs hide what a full path drops, and crowd it further. When clearly more is lost than the path loses by itself, the sender goes slightly below the rate that arrived, keeps the cut only if it helps, and then rises step by step. Nothing to configure; `max_mbps` still applies. For downloads on fast paths the client has to be of this version too: older ones report their loss too seldom, and then there is no such cap.
 
 Differences from hysteria2's options: no `up_mbps`, `down_mbps`, `ignore_client_bandwidth`, `bbr_profile`, `brutal_debug` or `realm`. `obfs` supports `meow` only, neither `gecko` nor `salamander`. Without obfuscation, hachimi and hysteria2 clients and servers interoperate (a hachimi server controls downloads without Brutal). `ut_reroute` does not apply to hachimi yet.
 
@@ -171,14 +172,15 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 | `tx`, `rx` | QUIC traffic in Mbit/s, without outer framing |
 | `sent`, `recv`, `lost` | QUIC packets; `lost` is what FEC did not repair |
 | `late` | packets the sender took for lost that arrived after all |
-| `tx_net`, `rx_net` | with FEC: datagrams arrived/lost/rebuilt, counted by the receiving end. The peer reports `tx_net` every 2 s |
+| `tx_net`, `rx_net` | with FEC: datagrams arrived/lost/rebuilt, counted by the receiving end. The peer reports `tx_net` every 2 s, during a download every 0.2 s |
 | `tx_runs`, `rx_runs` | consecutive losses by length: 1, 2–3, 4–7, 8–15, 16–31, 32+ |
 | `tx_miss`, `rx_miss` | sources missing for good: no repair arrived / too few did |
 | `tx_kib`, `rx_kib` | UDP payload: sources/repairs/rest |
 | `rtt`, `rtt_min` | smoothed and minimum RTT in ms |
 | `mode` … `backoff` | the congestion controller at the end of the interval; rates in Mbit/s, `cwnd` and `inflight` in KiB |
 | `loss`, `queue` | the loss that pacing makes up for, in percent; with `fec` on both ends, the queue in this end's direction in ms |
-| `limit` | what this end's sending waited for, in percent of the time: `data` (nothing to send), `flow` (data waits for the peer's receive window), `window`, `pacing`, `cap` (`max_mbps`) |
+| `limit` | what this end's sending waited for, in percent of the time: `data` (nothing to send), `flow` (data waits for the peer's receive window), `window`, `pacing`, `cap` (`max_mbps` or `selfcap`) |
+| `selfcap` | with FEC: the cap the sender found by itself, Mbit/s; absent without one |
 | `worst` | the second with the highest loss: start, direction, share, lost/total |
 
 `trace: detail` gives one value per 0.5 s for the 10 s around a second with 10% loss or more (of 100 packets), a smoothed RTT above twice the minimum, or a `stall:`. At most one per connection in 30 s.

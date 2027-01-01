@@ -224,6 +224,9 @@ func senderFields(state congestion.State, at time.Time) string {
 	if state.Ceiling > 0 {
 		line += fmt.Sprintf(" ceiling=%.1f", rate(state.Ceiling))
 	}
+	if state.SelfCap > 0 {
+		line += fmt.Sprintf(" selfcap=%.1f", rate(state.SelfCap))
+	}
 	if state.Backoff > 0 {
 		line += fmt.Sprintf(" backoff=%d", state.Backoff)
 	}

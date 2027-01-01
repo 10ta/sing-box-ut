@@ -39,6 +39,8 @@ package congestion
 //     path is most of a page; a slow deep queue fills further meanwhile.
 //  9. A server starts from what it last reached to the same user at the same
 //     address, see path_speed_ut.go.
+// 10. With FEC, a cap that the sender finds by itself when it crowds its path,
+//     see self_cap_ut.go.
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -71,6 +73,8 @@ type Options struct {
 	// Delays returns the queue account of the path in use, nil if the peer
 	// does not report arrivals; then the round trip has to do.
 	Delays func() *Delays
+	// PathCap returns the self-found cap of the path in use, nil without FEC.
+	PathCap func() *SelfCap
 
 	// Speed is what earlier connections to the same place reached, and where
 	// this one keeps its own; nil: neither.
@@ -181,6 +185,9 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	}
 	b.h.p = options.params()
 	b.h.delays = options.Delays
+	if b.h.pathCap = options.PathCap; b.h.pathCap != nil {
+		b.h.datagramOverhead = options.DatagramOverhead
+	}
 	return b
 }
 
@@ -234,6 +241,9 @@ type hachimiState struct {
 
 	speed            *PathSpeed
 	pathLoss         func() uint32
+	pathCap          func() *SelfCap
+	selfCap          *RateLimiter // of it, in force
+	selfCapAt        monotime.Time
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter
@@ -358,19 +368,24 @@ func (b *bbrSender) onPacketSentUT(sentTime monotime.Time, packetNumber congesti
 	if b.h.limiter != nil {
 		b.h.limiter.consume(b.h.share, sentTime, b.wireSizeUT(bytes))
 	}
+	if b.h.selfCap != nil {
+		b.h.selfCap.consume(nil, sentTime, b.wireSizeUT(bytes))
+	}
 }
 
 func (b *bbrSender) hasLimiterBudgetUT(now monotime.Time) bool {
-	return b.h.limiter == nil || b.h.limiter.available(now, b.wireSizeUT(b.maxDatagramSize))
+	size := b.wireSizeUT(b.maxDatagramSize)
+	return (b.h.limiter == nil || b.h.limiter.available(now, size)) && (b.h.selfCap == nil || b.h.selfCap.available(now, size))
 }
 
 func (b *bbrSender) timeUntilSendUT(pacerTime monotime.Time) monotime.Time {
-	if b.h.limiter == nil {
-		return pacerTime
-	}
-	limiterTime := b.h.limiter.timeUntil(b.wireSizeUT(b.maxDatagramSize))
-	if limiterTime.After(pacerTime) {
-		return limiterTime
+	for _, limiter := range [2]*RateLimiter{b.h.limiter, b.h.selfCap} {
+		if limiter == nil {
+			continue
+		}
+		if limiterTime := limiter.timeUntil(b.wireSizeUT(b.maxDatagramSize)); limiterTime.After(pacerTime) {
+			pacerTime = limiterTime
+		}
 	}
 	return pacerTime
 }
@@ -378,6 +393,9 @@ func (b *bbrSender) timeUntilSendUT(pacerTime monotime.Time) monotime.Time {
 // clampPacerUT keeps one connection's pacing rate within its share of
 // max_rate (share.go).
 func (b *bbrSender) clampPacerUT(bytesPerSecond congestion.ByteCount) congestion.ByteCount {
+	if b.h.selfCap != nil {
+		bytesPerSecond = max(min(bytesPerSecond, congestion.ByteCount(b.h.selfCap.rate)), minBps)
+	}
 	if b.h.limiter == nil {
 		return bytesPerSecond
 	}
@@ -438,6 +456,7 @@ func (b *bbrSender) onCongestionEventUT(eventTime monotime.Time, isRoundStart bo
 	if !b.h.enabled {
 		return
 	}
+	b.selfCapUT(eventTime)
 	b.noteGainUT()
 	for _, p := range ackedPackets {
 		b.countOutcomeUT(p.PacketNumber, false)

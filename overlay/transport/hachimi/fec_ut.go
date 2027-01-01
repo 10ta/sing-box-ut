@@ -56,11 +56,15 @@ package hachimi
 // Repairs count towards max_mbps: they go at once, and data then waits until
 // they are paid for (congestion.RateLimiter.Repair).
 //
-// Known gaps (see protocol/NOTES.md): repairs bypass the congestion
-// controller, which without max_mbps sees them only as a smaller path; QUIC
-// still declares a rebuilt packet lost when three later ones are acknowledged
-// first; path probes on candidate paths get repairs like data; no port
-// hopping or adaptive MTU with fec; generation numbers do not wrap.
+// Repairs also hide from QUIC what a full path drops. Where they crowd it, the
+// sender finds a cap by itself (congestion.SelfCap, fec_cap_ut.go), from the
+// tallies, which come every fecTallySoon during a download. Repairs count
+// towards that cap too.
+//
+// Known gaps (see protocol/NOTES.md): QUIC still declares a rebuilt packet lost
+// when three later ones are acknowledged first; path probes on candidate paths
+// get repairs like data; no port hopping or adaptive MTU with fec; generation
+// numbers do not wrap.
 
 import (
 	"container/list"
@@ -109,6 +113,7 @@ const (
 	fecReportEvery = 16
 	// How often, at most, a receiver tells its peer its counters.
 	fecTallyEvery = 2 * time.Second
+	fecTallySoon  = 200 * time.Millisecond // during a download, see SelfCap
 	// Frames a later one may overtake before an earlier one counts as lost.
 	fecReorder = 32
 	// Generations a receiver keeps per peer: a source or repair of an older
@@ -295,6 +300,7 @@ type FECStats struct {
 	windows       atomic.Bool // the peer reads windows
 	arrivals      atomic.Bool // the peer reads arrivals
 	delays        fecDelays   // of what this end sends
+	selfCap       congestion.SelfCap
 
 	received atomic.Pointer[fecTally] // of what this end receives
 	peer     atomic.Pointer[fecTally] // of what it sends, as the peer said
@@ -334,6 +340,10 @@ type fecSender struct {
 	timer   *time.Timer
 	soon    bool // the timer waits for the end of data
 	closed  bool
+	number  uint64    // of the next frame, which seq is the end of
+	marks   *fecMarks // nil before the first
+	pace    fecPace
+	judged  fecTally // the peer's counters that the cap has seen; read side
 }
 
 func newFECSender(write func([]byte) error, stats *FECStats) *fecSender {
@@ -355,6 +365,7 @@ func (s *fecSender) send(p []byte) error {
 		frame, repairs = s.groupLocked(p)
 	} else {
 		now := time.Now()
+		s.pace.sent(now)
 		frame = append(binary.BigEndian.AppendUint32(s.headLocked(fecWindowSource, fecWindowBody+len(p)), s.window.put(p, now)), p...)
 		if len(p) >= fecSmall && s.stats.arrivals.Load() {
 			s.stats.delays.leave(binary.BigEndian.Uint16(frame[1:]), now)
@@ -375,6 +386,7 @@ func (s *fecSender) headLocked(kind byte, body int) []byte {
 	frame := make([]byte, fecPrefix, fecPrefix+fecReportSize+fecClumpSize+body)
 	binary.BigEndian.PutUint16(frame[1:], s.seq)
 	s.seq++
+	s.markLocked(body)
 	if kind != fecTallyFrame && kind != fecArrivalFrame && !fecIsRepair(kind) && s.stats.reportDue.Swap(false) {
 		frame = binary.BigEndian.AppendUint32(frame, s.stats.measured.Load())
 		if kind == fecWindowSource {
@@ -418,13 +430,13 @@ func (s *fecSender) waitLocked(small bool) {
 	case small:
 		s.timer.Reset(fecSmallTime)
 	default:
-		s.timer.Reset(fecTime)
+		s.timer.Reset(s.pace.quiet())
 	}
 }
 
 // dueLocked makes the repairs that windows want now.
 func (s *fecSender) dueLocked(now time.Time, end bool) (repairs [][]byte) {
-	n, count := s.window.missing(now, s.loss(), unpackClump(byte(s.stats.toldClump.Load())), end)
+	n, count := s.window.missing(now, s.loss(), unpackClump(byte(s.stats.toldClump.Load())), s.stats.selfCap.On(), end)
 	for range n {
 		repairs = append(repairs, s.window.append(s.headLocked(fecWindowRepair, fecRepairBody+fec.SymbolSize(fecMaxPacket)), count))
 	}
@@ -470,6 +482,11 @@ func (s *fecSender) sendRepairs(repairs [][]byte) {
 // before one, what this end measures on the other direction, or a guess.
 func (s *fecSender) loss() uint32 {
 	if v := s.stats.told.Load(); v != 0 {
+		if loss, ok := s.stats.selfCap.Loss(); ok {
+			if rate, _ := unpackLoss(v); loss < rate {
+				return packLoss(loss, congestion.SelfCapFrames)
+			}
+		}
 		return v
 	}
 	if v := s.stats.measured.Load(); v&0xffff >= lossGuessFrames {
@@ -496,6 +513,7 @@ func (s *fecSender) closeLocked() [][]byte {
 		frame[0] = fecRepairFrame
 		binary.BigEndian.PutUint16(frame[1:], s.seq)
 		s.seq++
+		s.markLocked(len(frame) - fecPrefix)
 		binary.BigEndian.PutUint32(frame[fecPrefix:], s.gen)
 		frame[fecPrefix+4] = byte(k)
 		binary.BigEndian.PutUint16(frame[fecPrefix+5:], uint16(seed))
@@ -525,9 +543,11 @@ type fecReceiver struct {
 	memory   *fecMemory // nil on the server
 	arrivals fecArrivals
 	tallied  time.Time // when the last tally was due
+	counted  uint32    // frames in it
 	shown    time.Time // see show
 	latest   fecLatest
 	arrival  func(body []byte, now time.Time) // takes the peer's arrival frames
+	judge    func(t *fecTally, now time.Time) // and its counters
 	fresh    bool                             // anything but a tally arrived since
 	gens     map[uint32]*fec.Decoder
 	order    []uint32
@@ -589,10 +609,12 @@ func (r *fecReceiver) retire(d *fec.Decoder) {
 // does not call for one back: idle ends would keep answering each other.
 func (r *fecReceiver) dueTally(now time.Time) *fecTally {
 	r.show(now)
-	if !r.fresh || now.Sub(r.tallied) < fecTallyEvery {
+	counted := r.arrivals.tally.arrived + r.arrivals.tally.lost
+	soon := counted-r.counted >= congestion.SelfCapFrames && now.Sub(r.tallied) >= fecTallySoon
+	if !r.fresh || !soon && now.Sub(r.tallied) < fecTallyEvery {
 		return nil
 	}
-	r.tallied, r.fresh = now, false
+	r.tallied, r.fresh, r.counted = now, false, counted
 	t := r.tally()
 	r.stats.received.Store(&t)
 	return &t
@@ -658,6 +680,9 @@ func (r *fecReceiver) receive(frame []byte) (packet []byte, rebuilt [][]byte) {
 	case fecTallyFrame:
 		if t := new(fecTally); t.parse(body) {
 			r.stats.peer.Store(t)
+			if r.judge != nil {
+				r.judge(t, time.Now())
+			}
 			if abilities := body[fecTallySize:]; len(abilities) >= fecAbilitiesSize {
 				can := binary.BigEndian.Uint32(abilities)
 				if can&fecReadsWindows != 0 {
@@ -775,12 +800,13 @@ func newFECClientConn(conn net.Conn, password string, memory *fecMemory, trace b
 			}
 			if fecIsRepair(frame[0]) && err == nil {
 				c.limiter.Repair(uint64(len(d)) + header)
+				c.stats.selfCap.Repair(uint64(len(d)) + header)
 			}
 			return err
 		})
 	}, &c.stats)
 	c.recv = newFECReceiver(&c.stats, memory)
-	c.recv.arrival = c.sender.told
+	c.recv.arrival, c.recv.judge = c.sender.told, c.sender.judge
 	return c
 }
 
@@ -889,12 +915,13 @@ func (c *fecServerConn) peer(addr net.Addr, answer bool) *fecPeer {
 				}
 				if fecIsRepair(frame[0]) && err == nil {
 					c.limiter.Repair(uint64(len(d)) + header)
+					p.stats.selfCap.Repair(uint64(len(d)) + header)
 				}
 				return err
 			})
 		}, &p.stats)
 		p.recv = newFECReceiver(&p.stats, nil)
-		p.recv.arrival = p.sender.told
+		p.recv.arrival, p.recv.judge = p.sender.told, p.sender.judge
 		c.peers[key] = p
 		if !answer {
 			if c.strangers.Len() >= fecMaxStrangers {
