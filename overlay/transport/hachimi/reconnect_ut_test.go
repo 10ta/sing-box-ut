@@ -417,14 +417,14 @@ var (
 		tuning congestion.Tuning
 	}{
 		{"now", congestion.Tuning{}},
-		{"2.9/2", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2}},
+		{"shared", congestion.Tuning{ShareRepairs: true}},
 		{"2.9/2.9", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
-		{"64", congestion.Tuning{InitialWindow: 64}},
-		{"2.9/2.9+64", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, InitialWindow: 64}},
+		{"2.9/2.9 shared", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, ShareRepairs: true}},
 	}
 	startupLinks = append([]reconnectLink{
 		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},
 		{"50-shallow", 50, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
+		{"50-loss13-nocap", 50, 50 * time.Millisecond, 0.13, 1000, reconnectRoom},
 	}, reconnectLinks...)
 )
 

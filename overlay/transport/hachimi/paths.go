@@ -788,7 +788,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 	// quic-go resets its own controller on migration but keeps an injected
 	// one, which still holds the old path's minimum RTT and bandwidth.
 	cc := pathCongestion(s.client.congestion, s.remote)
-	cc.Delays = delaysOf(next.socket.conn)
+	cc.Delays, cc.Repairs = delaysOf(next.socket.conn), repairsOf(next.socket.conn)
 	s.sender = congestion.NewSender(s.initialSize, cc)
 	s.quicConn.SetCongestionControl(s.sender)
 	s.using, s.stats = s.sender, fecStatsOf(next.socket.conn)

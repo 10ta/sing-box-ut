@@ -147,3 +147,30 @@ func (s *serverSession[U]) delays() func() *congestion.Delays {
 		return nil
 	}
 }
+
+// repairsOf returns the count of data and repairs sent on a client's path; nil
+// without FEC.
+func repairsOf(conn any) func() (sources, repairs uint64) {
+	stats := fecStatsOf(conn)
+	if stats == nil {
+		return nil
+	}
+	return stats.sentCounts
+}
+
+// repairs is the same for a server's connection, whose path the client changes.
+func (s *serverSession[U]) repairs() func() (sources, repairs uint64) {
+	if s.fecConn == nil {
+		return nil
+	}
+	return func() (sources, repairs uint64) {
+		if stats, ok := s.fecConn.PeerStats(s.quicConn.RemoteAddr()); ok {
+			return stats.sentCounts()
+		}
+		return 0, 0
+	}
+}
+
+func (s *FECStats) sentCounts() (sources, repairs uint64) {
+	return s.SourcesSent.Load(), s.RepairsSent.Load()
+}

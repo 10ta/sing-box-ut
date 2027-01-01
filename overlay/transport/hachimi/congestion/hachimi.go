@@ -70,6 +70,10 @@ type Options struct {
 	// Delays returns the queue account of the path in use, nil if the peer
 	// does not report arrivals; then the round trip has to do.
 	Delays func() *Delays
+
+	// Repairs returns the packets sent on the path in use, data and repairs,
+	// if Tuning.ShareRepairs asks for them.
+	Repairs func() (sources, repairs uint64)
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -91,6 +95,8 @@ type Tuning struct {
 	StartupGain     float64 // pacing in startup (2.25)
 	StartupCwndGain float64 // and the window (1.75)
 	InitialWindow   int     // packets (32)
+
+	ShareRepairs bool // data makes room for repairs, see repair_share_ut.go; only the tests set it
 }
 
 // params are the resolved settings of one connection.
@@ -179,6 +185,9 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	}
 	b.h.p = options.params()
 	b.h.delays = options.Delays
+	if options.Tuning.ShareRepairs {
+		b.h.repairs.counts = options.Repairs
+	}
 	return b
 }
 
@@ -230,6 +239,7 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
+	repairs          repairShare
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter
@@ -552,7 +562,7 @@ func (b *bbrSender) remeasureUT() bool {
 // brakeUT lowers the estimate to what a round delivered, below it.
 func (b *bbrSender) brakeUT(now monotime.Time, delivered Bandwidth) {
 	least := Bandwidth(brakeMinShare * float64(b.bandwidthEstimate()))
-	b.maxBandwidth.Reset(max(delivered, least), b.roundTripCount)
+	b.maxBandwidth.Reset(b.wireRateUT(max(delivered, least)), b.roundTripCount)
 	b.h.queuedRounds = 0
 	b.h.increaseBackoff(b.h.p.brakeMaxBackoff)
 	// Drain the queue now: the 0.75 phase, then cruise.

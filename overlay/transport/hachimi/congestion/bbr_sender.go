@@ -570,8 +570,12 @@ func (b *bbrSender) OnCongestionEventEx(priorInFlight congestion.ByteCount, even
 		b.updateRecoveryState(lastAckedPacket, len(lostPackets) != 0, isRoundStart)
 	}
 
+	if isRoundStart {
+		b.countRepairsUT() // hachimi
+	}
+
 	sample := b.sampler.OnCongestionEvent(eventTime,
-		ackedPackets, lostPackets, b.maxBandwidth.GetBest(), infBandwidth, b.roundTripCount)
+		ackedPackets, lostPackets, b.dataRateUT(b.maxBandwidth.GetBest()), infBandwidth, b.roundTripCount)
 	if sample.lastPacketSendState.isValid {
 		b.lastSampleIsAppLimited = sample.lastPacketSendState.isAppLimited
 		b.hasNoAppLimitedSample = b.hasNoAppLimitedSample || !b.lastSampleIsAppLimited
@@ -581,8 +585,8 @@ func (b *bbrSender) OnCongestionEventEx(priorInFlight congestion.ByteCount, even
 	// ack-only packets). In both cases, sampler_.total_bytes_acked() will not
 	// change.
 	if totalBytesAckedBefore != b.sampler.TotalBytesAcked() {
-		if !sample.sampleIsAppLimited || sample.sampleMaxBandwidth > b.maxBandwidth.GetBest() {
-			b.maxBandwidth.Update(sample.sampleMaxBandwidth, b.roundTripCount)
+		if rate := b.wireRateUT(sample.sampleMaxBandwidth); !sample.sampleIsAppLimited || rate > b.maxBandwidth.GetBest() { // hachimi: with repairs
+			b.maxBandwidth.Update(rate, b.roundTripCount)
 		}
 	}
 
@@ -650,7 +654,7 @@ func (b *bbrSender) setHighCwndGain(highCwndGain float64) {
 
 // What's the current estimated bandwidth in bytes per second.
 func (b *bbrSender) bandwidthEstimate() Bandwidth {
-	return b.capBandwidthUT(b.maxBandwidth.GetBest()) // hachimi: knee ceiling
+	return b.capBandwidthUT(b.dataRateUT(b.maxBandwidth.GetBest())) // hachimi: repairs, knee ceiling
 }
 
 func (b *bbrSender) bandwidthForPacer() congestion.ByteCount {
@@ -791,8 +795,8 @@ func (b *bbrSender) checkIfFullBandwidthReached(lastPacketSendState *sendTimeSta
 	}
 
 	target := Bandwidth(float64(b.bandwidthAtLastRound) * startupGrowthTarget)
-	if b.bandwidthEstimate() >= target {
-		b.bandwidthAtLastRound = b.bandwidthEstimate()
+	if estimate := b.wireRateUT(b.bandwidthEstimate()); estimate >= target { // hachimi: with repairs
+		b.bandwidthAtLastRound = estimate
 		b.roundsWithoutBandwidthGain = 0
 		if b.expireAckAggregationInStartup {
 			// Expire old excess delivery measurements now that bandwidth increased.

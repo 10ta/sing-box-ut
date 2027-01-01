@@ -64,7 +64,7 @@ jobs:
       matrix:
         # test/reconnect-startup… and test/reconnect-loaded… measure these instead
         test: ["${{ contains(github.ref, 'loaded') && 'TestLoadedPages' || contains(github.ref, 'startup') && 'TestStartupWays' || 'TestReconnect' }}"]
-        link: ${{ fromJSON(contains(github.ref, 'loaded') && '["50-cap", "50-nocap", "50-loss13-cap", "50-loss13-nocap", "5-deep", "5-police"]' || contains(github.ref, 'startup') && '["5-deep", "50-shallow", "300", "50", "50-loss13", "80-loss16"]' || '["300", "50", "50-loss13", "80-loss16"]') }}
+        link: ${{ fromJSON(contains(github.ref, 'loaded') && '["50-cap", "50-nocap", "50-loss13-cap", "50-loss13-nocap", "5-deep", "5-police"]' || contains(github.ref, 'startup') && '["5-deep", "50-shallow", "50-loss13-nocap", "300", "50", "50-loss13", "80-loss16"]' || '["300", "50", "50-loss13", "80-loss16"]') }}
     name: ${{ matrix.link }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
