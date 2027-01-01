@@ -98,16 +98,20 @@ func (w *fecWindow) reach(now time.Time) (count int) {
 }
 
 // missing returns how many repairs to send now and how many sources each
-// covers. end: nothing follows.
-func (w *fecWindow) missing(now time.Time, report uint32, clump float64, end bool) (repairs, count int) {
+// covers. end: nothing follows. sure: the probability while more follows, 0 for
+// fecSure.
+func (w *fecWindow) missing(now time.Time, report uint32, clump, sure float64, end bool) (repairs, count int) {
 	need := &w.flowing
 	if end {
-		need = &w.ending
+		need, sure = &w.ending, 0
 		w.due = w.next
 	} else {
 		clump = 1
 	}
-	need.set(lossToRepair(report), clump)
+	if sure == 0 {
+		sure = fecSure
+	}
+	need.set(lossToRepair(report), clump, sure)
 	count = w.reach(now)
 	later := int(w.next - w.due) // not due yet
 	for k := later + 1; k <= count; k++ {
@@ -132,21 +136,21 @@ func (w *fecWindow) append(frame []byte, count int) []byte {
 
 // fecNeed remembers how many repairs so many sources need at the last loss.
 type fecNeed struct {
-	loss, clump float64
-	repairs     [fecWindowMost + 1]int16 // one more than needed; 0: not known
+	loss, clump, sure float64
+	repairs           [fecWindowMost + 1]int16 // one more than needed; 0: not known
 }
 
-func (n *fecNeed) set(loss, clump float64) {
+func (n *fecNeed) set(loss, clump, sure float64) {
 	loss = math.Ceil(loss*1000) / 1000
-	if loss != n.loss || clump != n.clump {
-		*n = fecNeed{loss: loss, clump: clump}
+	if loss != n.loss || clump != n.clump || sure != n.sure {
+		*n = fecNeed{loss: loss, clump: clump, sure: sure}
 	}
 }
 
 func (n *fecNeed) of(k int) int {
 	if n.repairs[k] == 0 {
 		// Never more than sources, but for a few.
-		n.repairs[k] = 1 + int16(fec.RepairsInClumps(k, n.loss, n.clump, fecSure, max(k, fec.MaxRepairs)))
+		n.repairs[k] = 1 + int16(fec.RepairsInClumps(k, n.loss, n.clump, n.sure, max(k, fec.MaxRepairs)))
 	}
 	return int(n.repairs[k]) - 1
 }

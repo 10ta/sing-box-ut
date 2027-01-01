@@ -47,6 +47,7 @@ var (
 	}{
 		{"now", congestion.Options{StreamStartup: true}},
 		{"self cap", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{SelfCap: true}}},
+		{"self cap 90", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{SelfCap: true, SelfCapSure: 0.9}}},
 	}
 )
 
@@ -234,12 +235,12 @@ func testLoadedPages(t *testing.T, link reconnectLink) {
 		for round := range rounds {
 			for k := range benches {
 				i := (k + round) % len(benches) // who goes first changes
-				told := watchCap(loadedWays[i].options.Tuning.SelfCap && round < 2)
+				told := watchCap(loadedWays[i].options.Tuning.SelfCap && round == 0)
 				if err := benches[i].loaded(flows, &rows[i]); err != nil {
 					t.Errorf("%s: %v", loadedWays[i].name, err)
 				}
 				if line := told(); line != "" {
-					t.Logf("%d flows, cap in round %d, seconds:sent,lost,own,cap in Mbit/s and %%, ? on trial:%s", flows, round, line)
+					t.Logf("%s: %d flows, cap in round %d, seconds:sent,lost,own,cap in Mbit/s and %%, ? on trial:%s", loadedWays[i].name, flows, round, line)
 				}
 			}
 		}

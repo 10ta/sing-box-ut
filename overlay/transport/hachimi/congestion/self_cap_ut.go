@@ -34,6 +34,7 @@ const (
 	selfCapHold   = 500 * time.Millisecond // between steps
 	selfCapIdle   = 5 * time.Second        // without a count: it says nothing any more
 	selfCapLeast  = 16 << 10               // bytes per second
+	selfCapFirst  = 0.3                    // loss of a path nobody knows, at most
 	selfCapBurst  = 3                      // packets: a short queue has no room for more
 )
 
@@ -45,10 +46,13 @@ type SelfCap struct {
 	counted atomic.Int64  // unix nanoseconds of the last count
 	lately  atomic.Uint64 // loss of the last count as float64 bits, while there is a cap
 
-	own  float64 // loss of the path
-	rate float64 // the cap, bytes per second; 0: none
-	step float64
-	at   time.Time // of the last change
+	sure atomic.Uint64 // see Sure
+
+	known bool    // own was measured
+	own   float64 // loss of the path
+	rate  float64 // the cap, bytes per second; 0: none
+	step  float64
+	at    time.Time // of the last change
 
 	testing      bool
 	before       float64 // loss,
@@ -91,6 +95,15 @@ func (c *SelfCap) Loss() (loss float64, ok bool) {
 // SelfCapWatch sees every count, for a diagnosis: bytes per second and shares.
 var SelfCapWatch atomic.Pointer[func(now time.Time, rate, loss, own, limit float64, testing bool)]
 
+// Sure returns how certain the repairs of a flow under way have to be while
+// there is a cap, 0 for as certain as ever.
+func (c *SelfCap) Sure() float64 {
+	if c.current() == nil {
+		return 0
+	}
+	return math.Float64frombits(c.sure.Load())
+}
+
 // Count takes what became of frames sent from a time on, at a rate in bytes
 // per second while there was something to send.
 func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
@@ -120,10 +133,18 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 		loss = float64(c.lost) / float64(c.frames)
 		gone := max(c.own, 1-(1-c.before)*c.sent/c.rate) // if the sender caused it
 		if loss > (c.before+gone)/2 {
-			c.own = loss
+			c.own, c.known = loss, true
 			c.set(now, c.back)
 			return
 		}
+		if !c.known { // what is left is the path's own, and hid some of its speed
+			c.own, c.known = loss, true
+			c.set(now, c.rate/(1-loss))
+			return
+		}
+	}
+	if !c.known && loss <= selfCapFirst {
+		c.own, c.known = loss, true // the first frames hardly fill a path
 	}
 	switch {
 	case loss < c.own:
@@ -156,6 +177,7 @@ func (b *bbrSender) selfCapUT() {
 	b.h.selfCap = nil
 	if c := b.h.pathCap(); c != nil {
 		c.on.Store(true)
+		c.sure.Store(math.Float64bits(b.h.selfCapSure))
 		b.h.selfCap = c.current()
 	}
 }
