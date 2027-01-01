@@ -35,19 +35,21 @@ type reconnectLink struct {
 	delay time.Duration // one way
 	loss  float64       // of what the server sends
 	cap   uint64        // max_mbps of the server
+	room  time.Duration // queue before the bottleneck
 }
 
 var reconnectLinks = []reconnectLink{
-	{"300", 300, 30 * time.Millisecond, 0, 1000},
-	{"50", 50, 50 * time.Millisecond, 0, 50},
-	{"50-loss13", 50, 50 * time.Millisecond, 0.13, 50},
-	{"80-loss16", 80, 75 * time.Millisecond, 0.16, 200},
+	{"300", 300, 30 * time.Millisecond, 0, 1000, reconnectRoom},
+	{"50", 50, 50 * time.Millisecond, 0, 50, reconnectRoom},
+	{"50-loss13", 50, 50 * time.Millisecond, 0.13, 50, reconnectRoom},
+	{"80-loss16", 80, 75 * time.Millisecond, 0.16, 200, reconnectRoom},
 }
 
 var reconnectSizes = []int{100<<10 + 1, 1 << 20} // one byte more than the mark at 100 KiB
 
 const (
 	reconnectGap   = time.Second
+	reconnectRoom  = 50 * time.Millisecond
 	reconnectTrips = 8 // round trips of the sender to report
 )
 
@@ -63,6 +65,7 @@ type reconnectSample struct {
 	memory   float64           // loss of the downlink known beforehand, -1: none
 	resumed  bool              // the TLS session
 	full     uint64            // dropped by the bottleneck
+	deepest  time.Duration     // its longest queue
 	window   ledgerState
 	balanced bool
 }
@@ -80,12 +83,12 @@ func (r *ledgerRelay) set(mbps, loss float64, room time.Duration) {
 	r.rate, r.loss, r.room = mbps*1e6/8, loss, room
 }
 
-func (r *ledgerRelay) watch(on bool) (flight []ledgerFlight, full uint64) {
+func (r *ledgerRelay) watch(on bool) (flight []ledgerFlight, full uint64, deepest time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	flight, full = r.flight, r.full
-	r.flight, r.full, r.watching = nil, 0, on
-	return flight, full
+	flight, full, deepest = r.flight, r.full, r.deepest
+	r.flight, r.full, r.deepest, r.watching = nil, 0, 0, on
+	return flight, full, deepest
 }
 
 func (c *Client) currentForTest() *clientQUICConnection {
@@ -169,7 +172,7 @@ func (b *reconnectBench) fetch(client *Client, main ledgerMain, size int, before
 		s.limits = s.limits.Since(spent)
 	}
 	var flight []ledgerFlight
-	flight, s.full = b.relay.watch(false)
+	flight, s.full, s.deepest = b.relay.watch(false)
 	s.sent = make([]uint64, reconnectTrips)
 	for _, f := range flight {
 		for i := range s.sent {
@@ -238,7 +241,7 @@ func (b *reconnectBench) one(kind string, size int, gap time.Duration) (s reconn
 }
 
 func (b *reconnectBench) shape(loss float64) {
-	b.relay.set(b.link.mbps, loss, 50*time.Millisecond)
+	b.relay.set(b.link.mbps, loss, b.link.room)
 }
 
 type reconnectRows map[string][]*reconnectSample // by round; nil: failed
@@ -323,12 +326,19 @@ func TestReconnect(t *testing.T) {
 	}
 }
 
+func newReconnectBench(t *testing.T, ctx context.Context, link reconnectLink, tuning congestion.Tuning) *reconnectBench {
+	t.Helper()
+	sender := congestion.Options{Limiter: congestion.NewRateLimiter(link.cap * 1_000_000 / 8), Tuning: tuning}
+	b := &reconnectBench{startLedgerWith(t, ctx, link.delay, link.loss, sender), t, ctx, link}
+	b.options.HandshakePorts = 3
+	b.shape(link.loss)
+	return b
+}
+
 func testReconnect(t *testing.T, link reconnectLink) {
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Minute)
 	defer cancel()
-	b := &reconnectBench{startLedgerWith(t, ctx, link.delay, link.loss, link.cap), t, ctx, link}
-	b.options.HandshakePorts = 3
-	b.shape(link.loss)
+	b := newReconnectBench(t, ctx, link, congestion.Tuning{})
 	rounds, drops := ledgerRounds(), ledgerDrops()
 	order := rand.New(rand.NewSource(314))
 	type job struct {
@@ -393,5 +403,88 @@ func testReconnect(t *testing.T, link reconnectLink) {
 	}
 	if n := b.switches.Load(); n > 0 {
 		t.Errorf("%d switches between equal paths", n)
+	}
+}
+
+// Ways for a new connection to find its speed sooner, and what they cost: the
+// queue and the drops at the bottleneck, and a long download. Each way has a
+// server of its own; the samples of a round follow one another.
+var (
+	startupWays = []struct {
+		name   string
+		tuning congestion.Tuning
+	}{
+		{"now", congestion.Tuning{}},
+		{"2.9/2", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2}},
+		{"2.9/2.9", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
+		{"64", congestion.Tuning{InitialWindow: 64}},
+		{"2.9/2.9+64", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, InitialWindow: 64}},
+	}
+	startupLinks = append([]reconnectLink{
+		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},
+		{"50-shallow", 50, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
+	}, reconnectLinks...)
+)
+
+func TestStartupWays(t *testing.T) {
+	if os.Getenv("HACHIMI_METER") != "1" {
+		t.Skip("set HACHIMI_METER=1 to compare ways to start")
+	}
+	only := os.Getenv("HACHIMI_RECONNECT")
+	for _, link := range startupLinks {
+		if only == "" || only == link.name {
+			t.Run(link.name, func(t *testing.T) { testStartupWays(t, link) })
+		}
+	}
+}
+
+func testStartupWays(t *testing.T, link reconnectLink) {
+	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Minute)
+	defer cancel()
+	var benches []*reconnectBench
+	for _, way := range startupWays {
+		benches = append(benches, newReconnectBench(t, ctx, link, way.tuning))
+	}
+	sizes := reconnectSizes
+	if link.mbps > 10 {
+		sizes = append(sizes[:len(sizes):len(sizes)], 8<<20)
+	}
+	rounds, order, failed := ledgerRounds(), rand.New(rand.NewSource(314)), 0
+	for _, size := range sizes {
+		rows := make([][]*reconnectSample, len(benches))
+		for range rounds {
+			for _, i := range order.Perm(len(benches)) {
+				s, err := benches[i].one("cold", size, 0)
+				kept := &s
+				if err != nil {
+					failed++
+					kept = nil
+					t.Logf("%s %d failed: %v", startupWays[i].name, size, err)
+				}
+				rows[i] = append(rows[i], kept)
+			}
+		}
+		for i, way := range startupWays {
+			var done, gain, queue []time.Duration
+			var drops, repairs, down uint64
+			for round, s := range rows[i] {
+				if s == nil {
+					continue
+				}
+				done, queue = append(done, s.done), append(queue, s.deepest)
+				drops, repairs, down = drops+s.full, repairs+s.window.conn.down.in[2], down+s.window.conn.down.ip()
+				if base := rows[0][round]; base != nil {
+					gain = append(gain, s.done-base.done)
+				}
+			}
+			if n := uint64(len(done)); n > 0 && len(gain) > 0 {
+				t.Logf("%s %dK: %v (p95 %v) against now %v (%v, %v); queue %v (most %v), drops %.1f, repairs %d KiB, down %d KiB; %d/%d",
+					way.name, size>>10, reconnectMedian(done), ledgerRank(done, 95), reconnectMedian(gain), ledgerRank(gain, 25), ledgerRank(gain, 75),
+					reconnectMedian(queue), ledgerRank(queue, 100), float64(drops)/float64(n), repairs/n>>10, down/n>>10, n, rounds)
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("%d samples failed", failed)
 	}
 }

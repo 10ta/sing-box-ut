@@ -82,6 +82,11 @@ type Tuning struct {
 	DisableBrake            bool
 	DisableLossCompensation bool
 	DisableKnee             bool
+
+	// How a new connection finds its speed. Only the tests set these.
+	StartupGain     float64 // pacing in startup (2.25)
+	StartupCwndGain float64 // and the window (1.75)
+	InitialWindow   int     // packets (32)
 }
 
 // params are the resolved settings of one connection.
@@ -155,7 +160,10 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	if options.Tuning.CwndGain > 0 {
 		profile.congestionWindowGainConstant = options.Tuning.CwndGain
 	}
-	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
+	profile.highGain = pick(options.Tuning.StartupGain, profile.highGain)
+	profile.highCwndGain = pick(options.Tuning.StartupCwndGain, profile.highCwndGain)
+	initialWindow := congestion.ByteCount(pick(options.Tuning.InitialWindow, initialCongestionWindowPackets))
+	b := newBbrSender(initialMaxDatagramSize, initialWindow*initialMaxDatagramSize, congestion.MaxCongestionWindowPackets*initialMaxDatagramSize, profile)
 	b.h.enabled = true
 	b.h.limiter = options.Limiter
 	if options.Trace {

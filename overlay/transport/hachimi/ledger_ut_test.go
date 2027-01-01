@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -97,6 +98,7 @@ type ledgerRelay struct {
 	room      time.Duration // the most it queues
 	free      time.Time     // when it has sent all it holds
 	full      uint64        // dropped for want of room
+	deepest   time.Duration // the longest queue
 	flight    []ledgerFlight
 	watching  bool // fills flight
 	rand      *rand.Rand
@@ -198,6 +200,7 @@ func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, down
 				r.full++
 			} else {
 				r.free = r.free.Add(time.Duration(float64(size) / r.rate * float64(time.Second)))
+				r.deepest = max(r.deepest, r.free.Sub(now))
 				due = r.free
 			}
 		}
@@ -315,14 +318,17 @@ type ledger struct {
 
 func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss float64) *ledger {
 	t.Helper()
-	return startLedgerWith(t, ctx, delay, loss, 100)
+	return startLedgerWith(t, ctx, delay, loss, congestion.Options{Limiter: congestion.NewRateLimiter(100_000_000 / 8)})
 }
 
-// startLedgerWith takes the max_mbps of the server.
-func startLedgerWith(t *testing.T, ctx context.Context, delay time.Duration, loss float64, mbps uint64) *ledger {
+// startLedgerWith takes the settings of the server's senders.
+func startLedgerWith(t *testing.T, ctx context.Context, delay time.Duration, loss float64, sender congestion.Options) *ledger {
 	t.Helper()
 	l := &ledger{watch: new(atomic.Pointer[connWatch]), serverLogs: new(testLogger), clientLogs: new(testLogger)}
-	server := startLoggedService(t, ctx, fecMode, ledgerHandler{watch: l.watch}, nil, "127.0.0.1:0", mbps, false, l.serverLogs, true)
+	server := startServiceWith(t, ctx, nil, "127.0.0.1:0", ServiceOptions{
+		Logger: l.serverLogs, Trace: true, MeowPassword: fecMode.meow, MeowFEC: fecMode.fec,
+		Handler: ledgerHandler{watch: l.watch}, Congestion: sender,
+	})
 	l.relay = startLedgerRelay(t, server, fecMode.meow, delay, loss)
 	l.options = tracedOptions(t, ctx, fecMode, M.SocksaddrFromNet(l.relay.listener.LocalAddr()), l.clientLogs)
 	l.options.ChromeParrot = true

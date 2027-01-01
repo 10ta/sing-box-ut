@@ -62,7 +62,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        link: ["300", "50", "50-loss13", "80-loss16"]
+        # test/reconnect-startup…: ways to start instead
+        test: ["${{ contains(github.ref, 'startup') && 'TestStartupWays' || 'TestReconnect' }}"]
+        link: ${{ fromJSON(contains(github.ref, 'startup') && '["5-deep", "50-shallow", "300", "50", "50-loss13", "80-loss16"]' || '["300", "50", "50-loss13", "80-loss16"]') }}
     name: ${{ matrix.link }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -80,4 +82,4 @@ jobs:
         run: |
           chmod +x hachimi.test
           sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
-          ./hachimi.test -test.v -test.timeout 25m -test.run '^TestReconnect$'
+          ./hachimi.test -test.v -test.timeout 25m -test.run '^${{ matrix.test }}$'
