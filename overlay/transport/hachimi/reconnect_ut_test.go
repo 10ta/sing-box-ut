@@ -410,7 +410,7 @@ func testReconnect(t *testing.T, link reconnectLink) {
 
 // Ways for a new connection to find its speed sooner, and what they cost: the
 // queue and the drops at the bottleneck, and a long download. Each way has a
-// server of its own; the samples of a round follow one another.
+// server of its own. The samples of a round follow one another.
 var (
 	startupWays = []struct {
 		name   string
