@@ -21,7 +21,7 @@ type fecMarks struct {
 	bytes uint64
 	busy  time.Duration // without the pauses
 	last  time.Time
-	ring          [fecMarks16]fecMark
+	ring  [fecMarks16]fecMark
 }
 
 type fecMark struct {
