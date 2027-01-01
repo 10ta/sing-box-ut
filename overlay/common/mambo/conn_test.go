@@ -27,6 +27,7 @@ type memoryLink struct {
 	mode   string // "", "silent", "refusing", "failing" or "narrow"
 	resets int
 	sent   int
+	echoed int // datagrams that reached the server before a reset
 	skew   time.Duration
 }
 
@@ -84,6 +85,9 @@ func (l *memoryLink) send(frame []byte) error {
 		l.inbound <- received{tcp: reply}
 	}
 	if datagram != nil {
+		if l.resets == 0 {
+			l.echoed++
+		}
 		l.inbound <- received{tcp: l.peer.Send(datagram)}
 	}
 	return nil
