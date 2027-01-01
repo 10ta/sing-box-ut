@@ -39,7 +39,7 @@ var (
 		{"80-loss16", 80, 75 * time.Millisecond, 0.16, 200, reconnectRoom},
 		{"5-police", 5, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 	}
-	// Random loss that begins with the measurement.
+	// Random loss that begins when the measurement does.
 	loadedOnset = map[string]float64{"50-onset13": 0.13, "50-onset30": 0.3}
 	loadedWays  = []struct {
 		name    string
