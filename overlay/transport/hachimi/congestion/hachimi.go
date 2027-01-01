@@ -34,6 +34,9 @@ package congestion
 //  7. PROBE_RTT: to measure min_rtt anew, every 10 s, BBR lets the pipe run
 //     empty, which stops a download for two round trips. Half a BDP in flight
 //     empties the queue as well and keeps the data coming (as BBRv2).
+//  8. Startup: pacing and window grow 2.885 times a round trip, as in BBR
+//     (the conservative profile: 2.25 and 1.75). The first megabyte of a fast
+//     path is most of a page; a slow deep queue fills further meanwhile.
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -134,11 +137,12 @@ func (p params) brakeThreshold(minRtt time.Duration) time.Duration {
 	return minRtt + min(max(queue, p.brakeQueueMin), p.queueTarget)
 }
 
-// ProfileHachimi is the conservative profile with a lower ProbeBW cwnd gain.
+// ProfileHachimi is the conservative profile with a lower ProbeBW cwnd gain
+// and the startup of BBR.
 var ProfileHachimi = Profile{
 	name:                                "hachimi",
-	highGain:                            2.25,
-	highCwndGain:                        1.75,
+	highGain:                            defaultHighGain,
+	highCwndGain:                        defaultHighGain,
 	congestionWindowGainConstant:        1.5,
 	numStartupRtts:                      2,
 	drainToTarget:                       true,
