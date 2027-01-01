@@ -240,7 +240,7 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authenticated = true
 		// hachimi: always our own controller; a client's Rx (Brutal) is ignored.
 		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()))
-		cc.Delays = s.delays()
+		cc.Delays, cc.PathCap = s.delays(), s.pathCap()
 		sender := congestion.NewSender(s.quicConn.InitialPacketSize(), cc)
 		s.quicConn.SetCongestionControl(sender)
 		if s.split == nil {
