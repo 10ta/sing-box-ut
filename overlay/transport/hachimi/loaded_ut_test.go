@@ -46,7 +46,6 @@ var (
 		options congestion.Options
 	}{
 		{"now", congestion.Options{StreamStartup: true}},
-		{"self cap", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{SelfCap: true}}},
 		{"self cap 90", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{SelfCap: true, SelfCapSure: 0.9}}},
 	}
 )

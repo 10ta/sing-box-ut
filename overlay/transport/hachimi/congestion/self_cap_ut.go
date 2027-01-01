@@ -34,6 +34,7 @@ const (
 	selfCapHold   = 500 * time.Millisecond // between steps
 	selfCapIdle   = 5 * time.Second        // without a count: it says nothing any more
 	selfCapLeast  = 16 << 10               // bytes per second
+	selfCapNear   = 1.25                   // times the cap: as good as kept
 	selfCapFirst  = 0.3                    // loss of a path nobody knows, at most
 	selfCapBurst  = 3                      // packets: a short queue has no room for more
 )
@@ -121,7 +122,9 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 	loss := float64(lost) / float64(frames)
 	c.lately.Store(math.Float64bits(loss))
 	if c.testing {
-		if from.Before(c.at) {
+		// Repairs go at once, for loss from before too: until they are paid
+		// for, more leaves than the cap allows and nothing is tried out.
+		if from.Before(c.at) || rate > selfCapNear*c.rate {
 			return
 		}
 		c.frames += frames
@@ -137,7 +140,7 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 			c.set(now, c.back)
 			return
 		}
-		if !c.known { // what is left is the path's own, and hid some of its speed
+		if !c.known && loss <= selfCapFirst { // what is left is the path's own, and hid some of its speed
 			c.own, c.known = loss, true
 			c.set(now, c.rate/(1-loss))
 			return

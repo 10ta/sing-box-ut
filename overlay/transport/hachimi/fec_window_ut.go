@@ -41,6 +41,8 @@ const (
 	// is older QUIC sends again by itself.
 	fecWindowTime = 60 * time.Millisecond
 	fecWindowMost = 240
+	// So few need a wide margin, which a slow path has no room for.
+	fecFew = 80
 
 	fecWindowBody = 4 // number
 	// Fields after the tally, by which an end says what it can read.
@@ -108,11 +110,11 @@ func (w *fecWindow) missing(now time.Time, report uint32, clump, sure float64, e
 	} else {
 		clump = 1
 	}
-	if sure == 0 {
+	count = w.reach(now)
+	if sure == 0 || count >= fecFew {
 		sure = fecSure
 	}
 	need.set(lossToRepair(report), clump, sure)
-	count = w.reach(now)
 	later := int(w.next - w.due) // not due yet
 	for k := later + 1; k <= count; k++ {
 		since := int(w.repairs - w.sent[(w.next-uint32(k))%fec.Span].repairs)
