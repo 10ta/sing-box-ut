@@ -1,18 +1,18 @@
-# Weekly: the releases of all but the newest two sing-box versions, such as
+# Weekly: deletes the releases of all but the newest two sing-box versions, such as
 # v1.15.0-beta.7-ut* and v1.15.0-beta.8-ut*; alpha, beta and final versions
 # count alike. The previous version stays as the way back: a server downloads
 # the package of the version it runs before it upgrades, and the update checks
 # of the Android and macOS clients pass over a release that lacks their file.
 #
-# The weekly run and a push of this file only list. Deleting takes
-# Run workflow with "delete". Git tags stay, so the source of a deleted release
-# can still be found and built. Releases with other names, and drafts, are left
-# alone.
+# The weekly run deletes, and so does Run workflow with "delete"; without it, and
+# on a push of this file, the run only lists. Git tags stay, so the source of a
+# deleted release can still be found and built. Releases with other names, and
+# drafts, are left alone.
 name: prune-releases
 
 on:
   schedule:
-    - cron: "23 5 * * 1"
+    - cron: "23 2 * * 1" # away from the runs of update.yml
   push:
     branches: [main]
     paths: [.github/workflows/prune-releases.yml]
@@ -39,7 +39,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       KEEP: 2
-      DELETE: ${{ github.event_name == 'workflow_dispatch' && inputs.delete }}
+      DELETE: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.delete) }}
     steps:
       - name: List
         run: |
@@ -72,7 +72,10 @@ jobs:
           set -euo pipefail
           running=$(gh run list --branch main --limit 50 --json status,workflowName \
             --jq '[.[] | select(.status != "completed" and (.workflowName == "build" or .workflowName == "update"))] | length')
-          if [ "$running" != 0 ]; then
+          if [ "$running" != 0 ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "::notice::a build or update of main is running, nothing was deleted: next week's run does it"
+            exit 0
+          elif [ "$running" != 0 ]; then
             echo "::error::a build or update of main is running, nothing was deleted: start this again after it"
             exit 1
           fi

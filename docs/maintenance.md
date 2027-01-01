@@ -26,7 +26,7 @@ Each is published as a full release marked latest. If one turns out bad, point l
 
 ## Old releases
 
-`prune-releases` runs every Monday. It keeps the releases of the newest two sing-box versions (alpha, beta and final versions count alike) and lists the older ones, in the run's summary. To delete those, run **Actions → prune-releases → Run workflow** with `delete`. Deleted files cannot be restored; git tags stay. Releases with other names and drafts are left alone. Nothing is deleted while a build or update of `main` runs, or when the release marked latest belongs to an older version.
+`prune-releases` runs every Monday. It keeps the releases of the newest two sing-box versions (alpha, beta and final versions count alike), deletes the older ones and lists them in the run's summary. **Actions → prune-releases → Run workflow** only lists them, or deletes them at once with `delete`. Deleted files cannot be restored; git tags stay. Releases with other names and drafts are left alone. Nothing is deleted while a build or update of `main` runs, or when the release marked latest belongs to an older version.
 
 The previous version stays as the way back from a bad first build, and for the clients: their update checks pass over a release that lacks their file.
 

@@ -26,7 +26,7 @@ GitHub 经常没有空闲的 macOS 机器，所以每个 macOS 包都在单独�
 
 ## 旧 release
 
-`prune-releases` 每周一运行：保留最新两个 sing-box 版本的 release（alpha、beta、正式版同样算），更早的列在这次运行的摘要里。要删除它们，运行 **Actions → prune-releases → Run workflow**，勾选 `delete`。删掉的文件无法恢复；git 标签保留。其他名字的 release 和草稿不动。`main` 的构建或更新正在运行，或者标为 latest 的 release 属于更早的版本时，一个都不删。
+`prune-releases` 每周一运行：保留最新两个 sing-box 版本的 release（alpha、beta、正式版同样算），更早的删除，并列在这次运行的摘要里。手动运行 **Actions → prune-releases → Run workflow** 只列出，勾选 `delete` 才立即删除。删掉的文件无法恢复；git 标签保留。其他名字的 release 和草稿不动。`main` 的构建或更新正在运行，或者标为 latest 的 release 属于更早的版本时，一个都不删。
 
 上一个版本留着，是为了新版本第一次构建有问题时能退回；客户端也需要它：更新检查会跳过缺少对应文件的 release。
 
