@@ -88,6 +88,9 @@ func (c *SelfCap) Loss() (loss float64, ok bool) {
 	return math.Float64frombits(c.lately.Load()), c.current() != nil
 }
 
+// SelfCapWatch sees every count, for a diagnosis: bytes per second and shares.
+var SelfCapWatch atomic.Pointer[func(now time.Time, rate, loss, own, limit float64, testing bool)]
+
 // Count takes what became of frames sent from a time on, at a rate in bytes
 // per second while there was something to send.
 func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
@@ -97,6 +100,10 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 	if last := c.counted.Swap(now.UnixNano()); now.UnixNano()-last > int64(selfCapIdle) {
 		c.set(now, 0)
 		c.testing = false
+	}
+	if watch := SelfCapWatch.Load(); watch != nil {
+		counted := float64(lost) / float64(frames)
+		defer func() { (*watch)(now, rate, counted, c.own, c.rate, c.testing) }()
 	}
 	loss := float64(lost) / float64(frames)
 	c.lately.Store(math.Float64bits(loss))
