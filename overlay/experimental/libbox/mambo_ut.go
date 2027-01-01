@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"syscall"
+	"time"
 
 	"github.com/sagernet/sing-box/common/mambo"
 	"github.com/sagernet/sing/common/control"
@@ -110,15 +111,26 @@ func newMamboService(content []byte, handler AutoRedirectHandler) (AutoRedirectS
 		_ = pipe.Close()
 		return nil, err
 	}
-	go mambo.Serve(conn, pipe)
-	return &mamboSession{conn}, nil
+	served := make(chan struct{})
+	go func() {
+		mambo.Serve(conn, pipe)
+		close(served)
+	}()
+	return &mamboSession{conn, served}, nil
 }
 
 type mamboSession struct {
-	conn *mambo.Conn
+	conn   *mambo.Conn
+	served chan struct{}
 }
 
+// Close comes right after the app has closed its end of the pipe, which ends
+// the connection by itself once the last datagrams are sent.
 func (s *mamboSession) Close() error {
+	select {
+	case <-s.served:
+	case <-time.After(mambo.RelayDrain):
+	}
 	return s.conn.Close()
 }
 

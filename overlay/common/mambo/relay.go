@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/sagernet/sing/common/buf"
@@ -25,10 +26,16 @@ const (
 const (
 	relayBuffer       = 1 + 64<<10
 	relayHelloTimeout = 5 * time.Second
+
+	// RelayDrain is the time there is, after the user has closed a connection,
+	// to send what was written before.
+	RelayDrain = time.Second
 )
 
 // Serve carries datagrams between conn and pipe until either ends, and closes
-// both.
+// both. What the user wrote before closing still goes out: the last datagram
+// of QUIC says that the connection has ended, and without it the server keeps
+// the connection until its idle timeout.
 func Serve(conn *Conn, pipe net.Conn) {
 	defer pipe.Close()
 	defer conn.Close()
@@ -36,11 +43,18 @@ func Serve(conn *Conn, pipe net.Conn) {
 	if err != nil {
 		return
 	}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		defer conn.Close()
 		buffer := make([]byte, relayBuffer)
 		for {
 			n, err := pipe.Read(buffer)
+			if errors.Is(err, syscall.ECONNRESET) {
+				// Closed with datagrams unread on the other side. The system says
+				// so once, before it hands over what is left.
+				continue
+			}
 			if err != nil || n == 0 {
 				return
 			}
@@ -65,6 +79,10 @@ func Serve(conn *Conn, pipe net.Conn) {
 		}
 		_, err = pipe.Write(buffer[:1+n])
 		if err != nil {
+			select {
+			case <-drained:
+			case <-time.After(RelayDrain):
+			}
 			return
 		}
 	}

@@ -73,6 +73,27 @@ func TestRelayEcho(t *testing.T) {
 	require.Equal(t, 1, link.resets, "the server is told")
 }
 
+// What was written before Close reaches the server before the reset, also when
+// answers are left unread: the last datagram is the one that ends QUIC.
+func TestRelayCloseSendsTheRest(t *testing.T) {
+	const count = 20
+	for round := range 200 {
+		link, _, relayed, served := newRelay(t, "")
+		echo(t, relayed, payload(100))
+		for range count {
+			_, err := relayed.Write(payload(50))
+			require.NoError(t, err)
+		}
+		require.NoError(t, relayed.Close())
+		waitServed(t, served)
+		link.access.Lock()
+		echoed, resets := link.echoed, link.resets
+		link.access.Unlock()
+		require.Equal(t, 1+count, echoed, "round %d", round)
+		require.Equal(t, 1, resets)
+	}
+}
+
 func TestRelayBurst(t *testing.T) {
 	_, _, relayed, _ := newRelay(t, "")
 	echo(t, relayed, payload(10))
