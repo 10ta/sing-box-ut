@@ -338,6 +338,7 @@ type fecSender struct {
 	closed  bool
 	number  uint64    // of the next frame, which seq is the end of
 	marks   *fecMarks // nil while the cap is off
+	pace    fecPace
 	judged  fecTally  // the peer's counters that the cap has seen; read side
 }
 
@@ -360,6 +361,7 @@ func (s *fecSender) send(p []byte) error {
 		frame, repairs = s.groupLocked(p)
 	} else {
 		now := time.Now()
+		s.pace.sent(now)
 		frame = append(binary.BigEndian.AppendUint32(s.headLocked(fecWindowSource, fecWindowBody+len(p)), s.window.put(p, now)), p...)
 		if len(p) >= fecSmall && s.stats.arrivals.Load() {
 			s.stats.delays.leave(binary.BigEndian.Uint16(frame[1:]), now)
@@ -423,6 +425,8 @@ func (s *fecSender) waitLocked(small bool) {
 		s.timer.Reset(fecQuiet)
 	case small:
 		s.timer.Reset(fecSmallTime)
+	case s.stats.selfCap.On():
+		s.timer.Reset(s.pace.quiet())
 	default:
 		s.timer.Reset(fecTime)
 	}

@@ -107,3 +107,31 @@ func (s *serverSession[U]) pathCap() func() *congestion.SelfCap {
 		return nil
 	}
 }
+
+const (
+	fecPaceMost  = 30 * time.Millisecond
+	fecPaceBreak = 50 * time.Millisecond // a longer gap is no pace
+)
+
+// fecPace tells how long a silence has to be to mean that nothing follows. On
+// a slow path, or under a cap, packets of one flow are further apart than
+// fecTime. Each was then taken for the last one and got all the repairs that a
+// last one needs, which a slow path has the least room for.
+type fecPace struct {
+	last time.Time
+	gap  time.Duration // the longest lately
+}
+
+func (p *fecPace) sent(now time.Time) {
+	gap := now.Sub(p.last)
+	p.last = now
+	if gap > fecPaceBreak {
+		p.gap = 0
+		return
+	}
+	p.gap = max(gap, p.gap-p.gap/8)
+}
+
+func (p *fecPace) quiet() time.Duration {
+	return min(max(p.gap+p.gap/2, fecTime), fecPaceMost)
+}
