@@ -68,6 +68,11 @@ func (s *fecSender) judge(t *fecTally, now time.Time) {
 		return
 	}
 	s.judged = *t
+	if last.arrived+last.lost == 0 {
+		// Startup went from nothing to too much in it. The mean of that looks
+		// like a path that loses some by itself.
+		return
+	}
 	s.mu.Lock()
 	var from, to fecMark
 	var known, until bool
