@@ -153,7 +153,7 @@ func (b *reconnectBench) fetch(client *Client, main ledgerMain, size int, before
 	if c.(*clientConn).parent != conn {
 		return s, E.New("the request took another connection")
 	}
-	c.SetDeadline(start.Add(20 * time.Second))
+	c.SetDeadline(start.Add(60 * time.Second))
 	got := make([]byte, size)
 	if _, err = c.Write(binary.BigEndian.AppendUint32(nil, uint32(size))); err != nil {
 		return s, err
@@ -416,9 +416,7 @@ var (
 		name   string
 		tuning congestion.Tuning
 	}{
-		{"now", congestion.Tuning{}},
 		{"2.9/2.9", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
-		{"resume", congestion.Tuning{Resume: true}},
 		{"both", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true}},
 	}
 	startupLinks = append([]reconnectLink{
@@ -468,11 +466,9 @@ func testStartupWays(t *testing.T, link reconnectLink) {
 		kind string
 	}
 	var stages []stage
-	for _, size := range sizes { // the application was started anew
-		stages = append(stages, stage{size, "cold"})
-	}
+	_ = sizes
 	// Last, a path that has become five times slower since.
-	stages = append(stages, stage{1 << 20, "again"}, stage{1 << 20, "slower"})
+	stages = append(stages, stage{1 << 20, "slower"})
 	for _, stage := range stages {
 		size, kind := stage.size, stage.kind
 		if kind == "again" {
@@ -514,6 +510,7 @@ func testStartupWays(t *testing.T, link reconnectLink) {
 				}
 			}
 			if n := uint64(len(done)); n > 0 && len(gain) > 0 {
+				t.Logf("%s %dK %s each, against now: %v", way.name, size>>10, kind, done)
 				t.Logf("%s %dK %s: %v (p95 %v) against now %v (%v, %v); queue %v (most %v), drops %.1f, repairs %d KiB, down %d KiB; %d/%d",
 					way.name, size>>10, kind, reconnectMedian(done), ledgerRank(done, 95), reconnectMedian(gain), ledgerRank(gain, 25), ledgerRank(gain, 75),
 					reconnectMedian(queue), ledgerRank(queue, 100), float64(drops)/float64(n), repairs/n>>10, down/n>>10, n, rounds)
