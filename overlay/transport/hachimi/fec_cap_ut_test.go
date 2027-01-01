@@ -40,12 +40,14 @@ func TestFECJudge(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		every  time.Duration // between counts of 2000 frames
-		lost   uint32
+		early  uint32        // lost of the first
+		lost   uint32        // and of the second
 		capped bool
 	}{
-		{"nothing lost", 200 * time.Millisecond, 0, false},
-		{"half lost", 200 * time.Millisecond, 1000, true},
-		{"half lost, told late", 2 * time.Second, 1000, false},
+		{"nothing lost", 200 * time.Millisecond, 0, 0, false},
+		{"half lost", 200 * time.Millisecond, 0, 1000, true},
+		{"half lost, told late", 2 * time.Second, 0, 1000, false},
+		{"lost from the start", 200 * time.Millisecond, 500, 620, true},
 	} {
 		stats := new(FECStats)
 		s := newFECSender(func([]byte) error { return nil }, stats)
@@ -66,7 +68,7 @@ func TestFECJudge(t *testing.T) {
 			if round == 1 {
 				told = &fecTally{arrived: told.arrived + 2000 - c.lost - 32, lost: told.lost + c.lost}
 			} else {
-				told = &fecTally{arrived: 1984}
+				told = &fecTally{arrived: 1984 - c.early, lost: c.early}
 			}
 			s.judge(told, time.Now())
 		}
