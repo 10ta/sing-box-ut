@@ -47,3 +47,75 @@ index 6a677d6..f512a9c 100644
  		ExposedHeaders:      []string{"Grpc-Status", "Grpc-Message", "Grpc-Status-Details-Bin"},
  		AllowPrivateNetwork: options.AccessControlAllowPrivateNetwork,
  		MaxAge:              300,
+diff --git a/box.go b/box.go
+index 2a80eb3..1641b9a 100644
+--- a/box.go
++++ b/box.go
+@@ -166,6 +166,10 @@ func New(options Options) (*Box, error) {
+ 	if service.PtrFromContext[urltest.HistoryStorage](ctx) == nil {
+ 		ctx = service.ContextWithPtr(ctx, urltest.NewHistoryStorage())
+ 	}
++	ctx, err = urltest.ContextWithLinkUT(ctx, experimentalOptions.UTURLTestURL) // ut:
++	if err != nil {                                                             // ut:
++		return nil, err // ut:
++	} // ut:
+ 	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
+ 	var defaultLogWriter io.Writer
+ 	if platformInterface != nil {
+diff --git a/common/urltest/urltest.go b/common/urltest/urltest.go
+index 46461fe..29bc9ff 100644
+--- a/common/urltest/urltest.go
++++ b/common/urltest/urltest.go
+@@ -108,6 +108,7 @@ func URLTest(ctx context.Context, link string, detour N.Dialer) (uint16, error)
+ }
+ 
+ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err error) {
++	link = LinkUT(ctx, link) // ut: experimental.ut_urltest_url
+ 	if link == "" {
+ 		link = "https://www.gstatic.com/generate_204"
+ 	}
+diff --git a/experimental/clashapi/api_meta_group.go b/experimental/clashapi/api_meta_group.go
+index 725f372..be82c8c 100644
+--- a/experimental/clashapi/api_meta_group.go
++++ b/experimental/clashapi/api_meta_group.go
+@@ -8,6 +8,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
++	"github.com/sagernet/sing-box/common/urltest" // ut:
+ 	"github.com/sagernet/sing-box/protocol/group"
+ 	"github.com/sagernet/sing/common"
+ 	"github.com/sagernet/sing/common/json/badjson"
+@@ -68,6 +69,7 @@ func getGroupDelay(server *Server) func(w http.ResponseWriter, r *http.Request)
+ 		if strings.HasPrefix(url, "http://") {
+ 			url = ""
+ 		}
++		url = urltest.LinkUT(server.ctx, url) // ut: the test context has no services
+ 		timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 32)
+ 		if err != nil {
+ 			render.Status(r, http.StatusBadRequest)
+diff --git a/experimental/clashapi/proxies.go b/experimental/clashapi/proxies.go
+index 967c9f5..bbc1285 100644
+--- a/experimental/clashapi/proxies.go
++++ b/experimental/clashapi/proxies.go
+@@ -214,6 +214,7 @@ func getProxyDelay(server *Server) func(w http.ResponseWriter, r *http.Request)
+ 		if strings.HasPrefix(url, "http://") {
+ 			url = ""
+ 		}
++		url = urltest.LinkUT(server.ctx, url) // ut: the test context has no services
+ 		timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 16)
+ 		if err != nil {
+ 			render.Status(r, http.StatusBadRequest)
+diff --git a/option/experimental.go b/option/experimental.go
+index 8ae58ef..cc37e6a 100644
+--- a/option/experimental.go
++++ b/option/experimental.go
+@@ -10,6 +10,8 @@ type ExperimentalOptions struct {
+ 	ClashAPI  *ClashAPIOptions  `json:"clash_api,omitempty"`
+ 	V2RayAPI  *V2RayAPIOptions  `json:"v2ray_api,omitempty"`
+ 	Debug     *DebugOptions     `json:"debug,omitempty"`
++
++	UTURLTestURL string `json:"ut_urltest_url,omitempty"` // ut: common/urltest/link_ut.go
+ }
+ 
+ type CacheFileOptions struct {

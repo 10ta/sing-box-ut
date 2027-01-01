@@ -26,7 +26,7 @@ index efdcac2..d41e631 100644
  import { consumeBatches, StreamStore } from "./stream";
  import { unifiedVPN, type VPNData, type VPNResponse, type VPNService } from "./vpn";
  import { legacyVPN } from "./vpnLegacy";
-+import { TEST_URL_HEADER, loadTestUrl } from "../ut/settings"; // ut:
++import { testUrlHeaders } from "../ut/settings"; // ut:
 +import { withWebSocketStreams } from "../ut/transport"; // ut:
 +import { qualityTestHeaders } from "../ut/quality"; // ut:
  
@@ -53,7 +53,7 @@ index efdcac2..d41e631 100644
  
    async urlTest(outboundTag: string): Promise<void> {
 -    await this.client.uRLTest({ outboundTag });
-+    await this.client.uRLTest({ outboundTag }, { headers: { [TEST_URL_HEADER]: loadTestUrl() } }); // ut: dashboard test URL
++    await this.client.uRLTest({ outboundTag }, { headers: testUrlHeaders() }); // ut: dashboard test URL
    }
  
 +  // ut: several requests per node: delay spread and loss (src/ut/quality.ts)

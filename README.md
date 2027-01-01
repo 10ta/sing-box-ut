@@ -117,6 +117,7 @@ The additions are new types and objects in an ordinary sing-box config; an offic
 | `urltest` group | `ut_quality` | [docs/groups.md](docs/groups.md) |
 | outbounds | `type: ut_balance` (group) | [docs/groups.md](docs/groups.md) |
 | `hysteria2` outbound | `ut_reroute` | [docs/groups.md](docs/groups.md) |
+| `experimental` | `ut_urltest_url`, the test URL of every client | [docs/groups.md](docs/groups.md#test-url) |
 | `api` service | the dashboard from the `dashboard-pages` branch | [docs/dashboard.md](docs/dashboard.md) |
 
 Complete commented configs are in [`examples/`](examples/), with an Xray server and a Caddyfile for the XHTTP pair. Xray settings that have no counterpart here are listed at the end of [docs/xhttp.md](docs/xhttp.md#xray-settings-without-a-counterpart).

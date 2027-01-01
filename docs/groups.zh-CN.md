@@ -50,8 +50,26 @@
       "samples": 6, // 每条通路的 URL 测试数，1-50，默认 6；只在所有通路都没有探测包回来时使用（服务端关了 UDP）
       "interval": "10m", // 默认 10m，至少 1m；节点有真实流量时才做定时检查
       "margin": 30 // 毫秒，默认 30；分数 = p90 往返 + 每 1 % 丢包 10 毫秒；新通路的分数要比当前通路低这么多，且低于当前分数的 15 %
-      // "url": "" // URL 测试用的地址；默认用 urltest 的默认地址；面板的质量测试用面板设置的测速地址
+      // "url": "" // URL 测试用的地址；默认用 ut_urltest_url；面板的质量测试用那次测试的地址
     }
   }
 ]
 ```
+
+## 测速地址
+
+`experimental.ut_urltest_url` 是所有没有指定地址的测速所用的地址。Android 和 Windows 客户端、面板、Clash API 面板都由内核执行测速，所以配置里写一行就全部生效：
+
+```json
+{
+  "experimental": {
+    "ut_urltest_url": "https://cp.cloudflare.com",
+    "cache_file": {
+      "enabled": true
+    }
+  }
+}
+```
+
+- 没写 `url` 的 `urltest`、`ut_balance` 组和 `ut_reroute` 也用它。组或出站里写的 `url`、面板里填写的地址、Clash API 面板发来的 `https://` 地址优先。
+- 必须是 `http://` 或 `https://` 地址。不写这一项时，内核用 sing-box 的默认值 `https://www.gstatic.com/generate_204`。

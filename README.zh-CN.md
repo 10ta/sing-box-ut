@@ -117,6 +117,7 @@ scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut sing-box_amd64.deb
 | `urltest` 组 | `ut_quality` | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | 出站 | `type: ut_balance`（组） | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
 | `hysteria2` 出站 | `ut_reroute` | [docs/groups.zh-CN.md](docs/groups.zh-CN.md) |
+| `experimental` | `ut_urltest_url`，所有客户端的测速地址 | [docs/groups.zh-CN.md](docs/groups.zh-CN.md#测速地址) |
 | `api` 服务 | 从 `dashboard-pages` 分支取面板 | [docs/dashboard.zh-CN.md](docs/dashboard.zh-CN.md) |
 
 带注释的完整配置在 [`examples/`](examples/)，XHTTP 那一对还有 Xray 服务端和 Caddyfile。没有对应项的 Xray 设置列在 [docs/xhttp.zh-CN.md](docs/xhttp.zh-CN.md#没有对应项的-xray-设置) 末尾。

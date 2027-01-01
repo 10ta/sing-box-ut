@@ -6,7 +6,7 @@
 import { BinaryReader } from "@bufbuild/protobuf/wire";
 
 import { urlTestDelayTone, type DelayTone } from "../api/format";
-import { SAMPLES_HEADER, TEST_URL_HEADER, loadQualitySamples, loadTestUrl } from "./settings";
+import { SAMPLES_HEADER, loadQualitySamples, testUrlHeaders } from "./settings";
 
 export const QUALITY_FIELD = 9001;
 // A node with ut_reroute: its last route check (common/reroute in the
@@ -222,5 +222,5 @@ export function qualityTimeout(samples: number): number {
 }
 
 export function qualityTestHeaders(): Record<string, string> {
-  return { [TEST_URL_HEADER]: loadTestUrl(), [SAMPLES_HEADER]: String(loadQualitySamples()) };
+  return { ...testUrlHeaders(), [SAMPLES_HEADER]: String(loadQualitySamples()) };
 }

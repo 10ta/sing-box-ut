@@ -4,8 +4,9 @@
 // preference names it knows ("unknown renderer preference").
 import { useSyncExternalStore } from "react";
 
-export const DEFAULT_TEST_URL = "https://cp.cloudflare.com";
-// Sent with every URL test; the kernel reads it in daemon/urltest_ut.go.
+// Sent with a URL test when a test URL is set here; the kernel reads it in
+// daemon/urltest_ut.go. Without it the kernel uses experimental.ut_urltest_url,
+// as for every other client.
 export const TEST_URL_HEADER = "X-UT-URLTest-URL";
 // Sent with a quality test: requests per node (daemon/quality_ut.go).
 export const SAMPLES_HEADER = "X-UT-URLTest-Samples";
@@ -101,12 +102,12 @@ export function isValidTestUrl(value: string): boolean {
   }
 }
 
-export function testUrlOf(stored: string | null): string {
-  return stored !== null && isValidTestUrl(stored) ? stored.trim() : DEFAULT_TEST_URL;
+export function testUrlHeadersOf(stored: string | null): Record<string, string> {
+  return stored !== null && isValidTestUrl(stored) ? { [TEST_URL_HEADER]: stored.trim() } : {};
 }
 
-export function loadTestUrl(): string {
-  return testUrlOf(loadStoredString(KEYS.testUrl));
+export function testUrlHeaders(): Record<string, string> {
+  return testUrlHeadersOf(loadStoredString(KEYS.testUrl));
 }
 
 export function loadQualitySamples(): number {

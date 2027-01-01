@@ -13,7 +13,6 @@ import { deleteLocalImage, saveLocalImage } from "./imageStore";
 import {
   BLUR,
   CARD_OPACITY,
-  DEFAULT_TEST_URL,
   KEYS,
   LOCAL_IMAGE,
   MASK,
@@ -140,10 +139,10 @@ export function PreferencesUT() {
             <Icon name="speed" size={15} />
             <span className="settings-row-label">{s("Test URL")}</span>
             <UrlField
-              stored={storedTestUrl || DEFAULT_TEST_URL}
-              placeholder={DEFAULT_TEST_URL}
+              stored={storedTestUrl}
+              placeholder={s("From the configuration")}
               valid={isValidTestUrl}
-              onSave={(value) => saveSetting(KEYS.testUrl, value === DEFAULT_TEST_URL ? null : value)}
+              onSave={(value) => saveSetting(KEYS.testUrl, value)}
               onError={setTestUrlInvalid}
             />
             <Button

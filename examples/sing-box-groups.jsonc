@@ -37,7 +37,7 @@
       "samples": 6, // URL tests per route, 1-50, default 6; only when no probe came back on any route (UDP off on the server)
       "interval": "10m", // default 10m, at least 1m; a timed check runs only if real traffic used the node
       "margin": 30 // ms, default 30; score = p90 round trip + 10 ms per % of loss; a fresh route must beat the one in use by this and by 15 % of its score
-      // "url": "" // the URL tests' URL; default: urltest's default; the dashboard's quality test uses its own test URL
+      // "url": "" // the URL tests' URL; default: ut_urltest_url; the dashboard's quality test uses the URL of that test
     }
   }
 ]

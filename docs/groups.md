@@ -50,8 +50,26 @@ The groups below, and a member with `ut_reroute`, go into `outbounds`; the membe
       "samples": 6, // URL tests per route, 1-50, default 6; only when no probe came back on any route (UDP off on the server)
       "interval": "10m", // default 10m, at least 1m; a timed check runs only if real traffic used the node
       "margin": 30 // ms, default 30; score = p90 round trip + 10 ms per % of loss; a fresh route must beat the one in use by this and by 15 % of its score
-      // "url": "" // the URL tests' URL; default: urltest's default; the dashboard's quality test uses its own test URL
+      // "url": "" // the URL tests' URL; default: ut_urltest_url; the dashboard's quality test uses the URL of that test
     }
   }
 ]
 ```
+
+## Test URL
+
+`experimental.ut_urltest_url` is the URL of every test that names none. The Android and Windows clients, the dashboard and Clash API panels all have the core run their tests, so one line in the configuration covers them:
+
+```json
+{
+  "experimental": {
+    "ut_urltest_url": "https://cp.cloudflare.com",
+    "cache_file": {
+      "enabled": true
+    }
+  }
+}
+```
+
+- It also applies to `urltest` and `ut_balance` groups without a `url`, and to `ut_reroute` without one. A `url` in a group or outbound, a URL set in the dashboard, and an `https://` URL sent by a Clash API panel take precedence.
+- It must be an `http://` or `https://` URL. Without the option the core uses sing-box's default, `https://www.gstatic.com/generate_204`.
