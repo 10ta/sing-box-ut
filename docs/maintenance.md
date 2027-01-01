@@ -24,6 +24,12 @@ A release does not wait for the APK, whose build takes about twice as long as ev
 
 Each is published as a full release marked latest. If one turns out bad, point latest back at the previous release: `gh release edit <tag> --latest` (its files then answer `releases/latest/download/`; the Android and macOS clients take the newest release that has their file, so mark the bad one as a draft to hide it from them).
 
+## Old releases
+
+`prune-releases` runs every Monday. It keeps the releases of the newest two sing-box versions (alpha, beta and final versions count alike) and lists the older ones, in the run's summary. To delete those, run **Actions → prune-releases → Run workflow** with `delete`. Deleted files cannot be restored; git tags stay. Releases with other names and drafts are left alone. Nothing is deleted while a build or update of `main` runs, or when the release marked latest belongs to an older version.
+
+The previous version stays as the way back from a bad first build, and for the clients: their update checks pass over a release that lacks their file.
+
 ## Green and red
 
 Every workflow has two results. Green: nothing to do. Red: something has to be fixed. The Telegram message starts with ✅ or ❌ accordingly, and the last job of a build, `Result`, names what is wrong.
