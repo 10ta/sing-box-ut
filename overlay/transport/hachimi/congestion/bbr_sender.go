@@ -419,6 +419,7 @@ func (b *bbrSender) applyProfile(profile Profile) {
 
 func (b *bbrSender) SetRTTStatsProvider(provider congestion.RTTStatsProvider) {
 	b.rttStats = provider
+	b.resumeUT() // hachimi: the last speed to the same place
 }
 
 // TimeUntilSend implements the SendAlgorithm interface.

@@ -37,6 +37,8 @@ package congestion
 //  8. Startup: pacing and window grow 2.885 times a round trip, as in BBR
 //     (the conservative profile: 2.25 and 1.75). The first megabyte of a fast
 //     path is most of a page; a slow deep queue fills further meanwhile.
+//  9. A server starts from what it last reached to the same user at the same
+//     address, see path_speed_ut.go.
 //
 // Options.QueueTarget is the user's trade-off (queue against throughput);
 // Options.Tuning overrides the other constants for field experiments.
@@ -69,6 +71,13 @@ type Options struct {
 	// Delays returns the queue account of the path in use, nil if the peer
 	// does not report arrivals; then the round trip has to do.
 	Delays func() *Delays
+
+	// Speed is what earlier connections to the same place reached, and where
+	// this one keeps its own; nil: neither.
+	Speed *PathSpeed
+	// PathLoss returns the peer's last report of loss, to remember with it; 0:
+	// none. nil without FEC.
+	PathLoss func() uint32
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -162,6 +171,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b := NewBbrSenderWithProfile(initialMaxDatagramSize, profile)
 	b.h.enabled = true
 	b.h.limiter = options.Limiter
+	b.h.speed, b.h.pathLoss = options.Speed, options.PathLoss
 	if options.Trace {
 		b.h.limits = new(limitClock)
 	}
@@ -222,6 +232,8 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
+	speed            *PathSpeed
+	pathLoss         func() uint32
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter
@@ -498,6 +510,7 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 		h.queuedRounds = 0
 	}
 	b.watchLengthUT(now)
+	b.rememberUT()
 	h.roundMinGain = b.pacingGain
 	h.roundMaxGain = b.pacingGain
 	h.roundMinRtt = 0

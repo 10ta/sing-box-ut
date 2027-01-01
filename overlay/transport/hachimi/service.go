@@ -70,6 +70,7 @@ type Service[U comparable] struct {
 	quicListener      io.Closer
 	congestion        congestion.Options
 	takeLogs          bool
+	speeds            congestion.PathSpeeds
 	reportPace        reportPace
 }
 
@@ -241,6 +242,8 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// hachimi: always our own controller; a client's Rx (Brutal) is ignored.
 		cc := pathCongestion(s.congestion, M.SocksaddrFromNet(s.quicConn.RemoteAddr()))
 		cc.Delays = s.delays()
+		cc.Speed = s.speeds.Of(speedPlace[U]{user, placeOf(s.quicConn.RemoteAddr())})
+		cc.PathLoss = s.pathLoss(cc.Speed)
 		sender := congestion.NewSender(s.quicConn.InitialPacketSize(), cc)
 		s.quicConn.SetCongestionControl(sender)
 		if s.split == nil {
