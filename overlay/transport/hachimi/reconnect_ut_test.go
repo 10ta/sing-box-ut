@@ -418,8 +418,9 @@ var (
 	}{
 		{"now", congestion.Tuning{}},
 		{"2.9/2.9", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
-		{"self cap", congestion.Tuning{SelfCap: true}},
 		{"2.9/2.9+self cap", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, SelfCap: true}},
+		{"resume", congestion.Tuning{Resume: true}},
+		{"all three", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, SelfCap: true, Resume: true}},
 	}
 	startupLinks = append([]reconnectLink{
 		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},
@@ -451,12 +452,37 @@ func testStartupWays(t *testing.T, link reconnectLink) {
 	if link.mbps > 10 {
 		sizes = append(sizes[:len(sizes):len(sizes)], 8<<20)
 	}
+	// What a way remembers it has from a download of two seconds.
+	heat := func(i int) {
+		if startupWays[i].tuning.Resume {
+			if _, err := benches[i].one("cold", max(1<<20, int(link.mbps*2e6/8)), 0); err != nil {
+				t.Logf("%s: the download before: %v", startupWays[i].name, err)
+			}
+		}
+	}
+	for i := range benches {
+		heat(i)
+	}
 	rounds, order, failed := ledgerRounds(), rand.New(rand.NewSource(314)), 0
+	sizes = append(sizes[:len(sizes):len(sizes)], -1<<20)
 	for _, size := range sizes {
+		// Last, a path that has become five times slower since.
+		kind := ""
+		if size < 0 {
+			size, kind = -size, " slower"
+			rounds = (rounds + 1) / 2
+		}
 		rows := make([][]*reconnectSample, len(benches))
 		for range rounds {
 			for _, i := range order.Perm(len(benches)) {
+				if kind != "" {
+					heat(i)
+					benches[i].relay.set(link.mbps/5, link.loss, link.room)
+				}
 				s, err := benches[i].one("cold", size, 0)
+				if kind != "" {
+					benches[i].shape(link.loss)
+				}
 				kept := &s
 				if err != nil {
 					failed++
@@ -480,8 +506,8 @@ func testStartupWays(t *testing.T, link reconnectLink) {
 				}
 			}
 			if n := uint64(len(done)); n > 0 && len(gain) > 0 {
-				t.Logf("%s %dK: %v (p95 %v) against now %v (%v, %v); queue %v (most %v), drops %.1f, repairs %d KiB, down %d KiB; %d/%d",
-					way.name, size>>10, reconnectMedian(done), ledgerRank(done, 95), reconnectMedian(gain), ledgerRank(gain, 25), ledgerRank(gain, 75),
+				t.Logf("%s %dK%s: %v (p95 %v) against now %v (%v, %v); queue %v (most %v), drops %.1f, repairs %d KiB, down %d KiB; %d/%d",
+					way.name, size>>10, kind, reconnectMedian(done), ledgerRank(done, 95), reconnectMedian(gain), ledgerRank(gain, 25), ledgerRank(gain, 75),
 					reconnectMedian(queue), ledgerRank(queue, 100), float64(drops)/float64(n), repairs/n>>10, down/n>>10, n, rounds)
 			}
 		}

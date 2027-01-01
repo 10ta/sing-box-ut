@@ -70,6 +70,10 @@ type Options struct {
 	// PathCap returns the self-found cap of the path in use, nil without FEC;
 	// used with Tuning.SelfCap.
 	PathCap func() *SelfCap
+
+	// Speed is what earlier connections to the same place reached, and where
+	// this one keeps its own; nil: neither.
+	Speed *PathSpeed
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -93,6 +97,7 @@ type Tuning struct {
 	InitialWindow   int     // packets (32)
 
 	SelfCap bool // see self_cap_ut.go; only the tests set it
+	Resume  bool // see path_speed_ut.go; likewise
 }
 
 // params are the resolved settings of one connection.
@@ -181,6 +186,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	}
 	b.h.p = options.params()
 	b.h.delays = options.Delays
+	b.h.speed = options.Speed
 	if options.Tuning.SelfCap {
 		b.h.pathCap = options.PathCap
 		b.h.datagramOverhead = options.DatagramOverhead
@@ -236,6 +242,7 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
+	speed            *PathSpeed
 	pathCap          func() *SelfCap // nil: off
 	selfCap          *RateLimiter    // of it, in force
 	limiter          *RateLimiter
@@ -523,6 +530,7 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 		h.queuedRounds = 0
 	}
 	b.watchLengthUT(now)
+	b.rememberUT()
 	h.roundMinGain = b.pacingGain
 	h.roundMaxGain = b.pacingGain
 	h.roundMinRtt = 0
