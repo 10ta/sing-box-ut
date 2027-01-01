@@ -764,7 +764,9 @@ func TestHachimiSimMinRTTProbe(t *testing.T) {
 		path     simPath
 	}{
 		{"repaired", 2, 3, 75 * time.Millisecond, simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.01}},
-		{"loss", 2, 3, 75 * time.Millisecond, simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.15}},
+		// BBR starts its cycles at random, and at such a loss much hangs on it:
+		// means of two runs are 1.5 Mbit/s apart, half of what there is to see.
+		{"loss", 8, 3, 75 * time.Millisecond, simPath{rate: mbps(35), buffer: mbps(35) * 0.2, oneWay: 145 * time.Millisecond, loss: 0.15}},
 		{"queue", 1, 3, 75 * time.Millisecond, simPath{rate: mbps(40), buffer: mbps(40) * 1, oneWay: 120 * time.Millisecond, ackEvery: 20 * time.Millisecond}},
 		{"jitter", 4, 1, 110 * time.Millisecond, simPath{rate: mbps(40), buffer: mbps(40) * 0.2, oneWay: 47 * time.Millisecond, loss: 0.01, jitter: 45 * time.Millisecond}},
 	} {
