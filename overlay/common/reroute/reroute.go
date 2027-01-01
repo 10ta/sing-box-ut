@@ -26,6 +26,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/urltest"
+	"github.com/sagernet/sing/common"
 	N "github.com/sagernet/sing/common/network"
 )
 
@@ -91,21 +92,53 @@ func NewSampler(link string, samples int) Sampler {
 		samples = DefaultSamples
 	}
 	return func(ctx context.Context, dialer N.Dialer) (Result, bool) {
-		_, _ = sample(ctx, link, dialer)
-		return Measure(ctx, link, dialer, samples)
+		var running sync.WaitGroup
+		_, _ = sample(ctx, link, dialer, &running)
+		// The check has told its clients whether to keep their connections.
+		return measure(ctx, samples, func(bool) (uint16, error) { return sample(ctx, link, dialer, &running) })
 	}
 }
 
 // Measure runs samples URL tests of link one after another. ok is false when
 // ctx ended first: a partial measurement says nothing.
+//
+// All samples share the outbound's connection, and the last one lets go of it.
+// Otherwise an outbound no route uses would open one for each of them, from
+// several source ports with hachimi, and a NAT with few ports to give takes
+// them from connections in use.
 func Measure(ctx context.Context, link string, dialer N.Dialer, samples int) (result Result, ok bool) {
+	var (
+		keepCtx  = urltest.ContextWithKeepSessionUT(ctx)
+		released bool
+		running  sync.WaitGroup
+	)
+	result, ok = measure(ctx, samples, func(last bool) (uint16, error) {
+		sampleCtx := keepCtx
+		if last {
+			sampleCtx = ctx
+		}
+		delay, err := sample(sampleCtx, link, dialer, &running)
+		released = last && err == nil
+		return delay, err
+	})
+	if keeper, isKeeper := common.Cast[adapter.IdleConnectionKeeper](dialer); isKeeper && !released {
+		// Cut short, or the last sample did not get as far as letting go.
+		go func() {
+			running.Wait()
+			keeper.CloseIdleConnections()
+		}()
+	}
+	return result, ok
+}
+
+func measure(ctx context.Context, samples int, sample func(last bool) (uint16, error)) (result Result, ok bool) {
 	delays := make([]uint16, 0, samples)
 	failures := 0
-	for range samples {
+	for i := range samples {
 		if ctx.Err() != nil {
 			return Result{}, false
 		}
-		delay, err := sample(ctx, link, dialer)
+		delay, err := sample(i == samples-1)
 		if err != nil {
 			failures++
 			continue
@@ -118,7 +151,9 @@ func Measure(ctx context.Context, link string, dialer N.Dialer, samples int) (re
 	return ResultOf(delays, failures), true
 }
 
-func sample(ctx context.Context, link string, dialer N.Dialer) (uint16, error) {
+// sample is one URL test. It returns when its time is up; running ends when
+// the test has.
+func sample(ctx context.Context, link string, dialer N.Dialer, running *sync.WaitGroup) (uint16, error) {
 	sampleCtx, cancel := context.WithTimeout(ctx, sampleTimeout)
 	defer cancel()
 	type outcome struct {
@@ -126,7 +161,9 @@ func sample(ctx context.Context, link string, dialer N.Dialer) (uint16, error) {
 		err   error
 	}
 	done := make(chan outcome, 1)
+	running.Add(1)
 	go func() {
+		defer running.Done()
 		delay, err := urltest.URLTest(sampleCtx, link, dialer)
 		done <- outcome{delay, err}
 	}()

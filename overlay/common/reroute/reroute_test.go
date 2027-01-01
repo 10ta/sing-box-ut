@@ -116,6 +116,75 @@ func TestSamplerWarmsUpOnce(t *testing.T) {
 	}
 }
 
+// idleCloser is an outbound no route uses: it has a connection from the first
+// dial until one without keep.
+type idleCloser struct {
+	adapter.Outbound
+	open   atomic.Bool
+	opened atomic.Int32
+	closed atomic.Int32 // by CloseIdleConnections
+}
+
+func (d *idleCloser) MultiplexEnabled() bool      { return true }
+func (d *idleCloser) SetKeepIdleConnections(bool) {}
+
+func (d *idleCloser) CloseIdleConnections() {
+	d.open.Store(false)
+	d.closed.Add(1)
+}
+
+func (d *idleCloser) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	if !d.open.Swap(true) {
+		d.opened.Add(1)
+	}
+	if !adapter.KeepSessionFromContext(ctx) {
+		d.open.Store(false)
+	}
+	return N.SystemDialer.DialContext(ctx, network, destination)
+}
+
+func TestMeasureKeepsOneConnection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	dialer := &idleCloser{}
+	result, ok := Measure(context.Background(), server.URL, dialer, 6)
+	if !ok || result.Samples != 6 || result.Failures != 0 {
+		t.Fatalf("result %+v ok %v", result, ok)
+	}
+	if opened := dialer.opened.Load(); opened != 1 {
+		t.Errorf("%d connections for 6 samples", opened)
+	}
+	if dialer.open.Load() {
+		t.Error("the last sample did not let go of the connection")
+	}
+}
+
+func TestMeasureLetsGoWhenCutShort(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 3 { // the second sample: each takes two requests
+			cancel()
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	dialer := &idleCloser{}
+	if _, ok := Measure(ctx, server.URL, dialer, 6); ok {
+		t.Fatal("a cancelled measurement reported a result")
+	}
+	for range 100 {
+		if dialer.closed.Load() == 1 && !dialer.open.Load() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the connection was left open")
+}
+
 func TestSamplerStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
