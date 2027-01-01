@@ -12,7 +12,13 @@ func TestPathSpeed(t *testing.T) {
 	if _, ok := p.recall(now, 100*ms); ok {
 		t.Fatal("a speed from nowhere")
 	}
-	p.store(now, 1000, 100*ms)
+	if p.Loss() != 0 {
+		t.Fatal("a loss from nowhere")
+	}
+	p.store(now, 1000, 100*ms, 7)
+	if p.Loss() != 7 {
+		t.Fatal("the loss is gone")
+	}
 	for _, c := range []struct {
 		later time.Duration
 		rtt   time.Duration

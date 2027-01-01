@@ -244,6 +244,7 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cc.Delays, cc.PathCap = s.delays(), s.pathCap()
 		if cc.Tuning.Resume {
 			cc.Speed = s.speeds.Of(speedPlace[U]{user, placeOf(s.quicConn.RemoteAddr())})
+			cc.PathLoss = s.pathLoss(cc.Speed)
 		}
 		sender := congestion.NewSender(s.quicConn.InitialPacketSize(), cc)
 		s.quicConn.SetCongestionControl(sender)

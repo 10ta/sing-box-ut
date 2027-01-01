@@ -74,6 +74,9 @@ type Options struct {
 	// Speed is what earlier connections to the same place reached, and where
 	// this one keeps its own; nil: neither.
 	Speed *PathSpeed
+	// PathLoss returns the peer's last report of loss, to remember with it; 0:
+	// none. nil without FEC.
+	PathLoss func() uint32
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -187,6 +190,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b.h.p = options.params()
 	b.h.delays = options.Delays
 	b.h.speed = options.Speed
+	b.h.pathLoss = options.PathLoss
 	if options.Tuning.SelfCap {
 		b.h.pathCap = options.PathCap
 		b.h.datagramOverhead = options.DatagramOverhead
@@ -244,7 +248,8 @@ type hachimiState struct {
 
 	speed            *PathSpeed
 	pathCap          func() *SelfCap // nil: off
-	selfCap          *RateLimiter    // of it, in force
+	pathLoss         func() uint32
+	selfCap          *RateLimiter // of it, in force
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter

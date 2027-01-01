@@ -13,6 +13,9 @@ import (
 // remembered rate, if the round trip is about what it was, and goes on with
 // startup from there. Where the path has become slower, the usual signs of
 // too much, loss and queue, slow it down.
+//
+// The loss is remembered too. Much leaves before the peer's first report, and
+// without a figure the FEC layer would take the path for a lossy one.
 
 const (
 	pathSpeedKeep = 10 * time.Minute
@@ -24,12 +27,13 @@ type PathSpeed struct {
 	access sync.Mutex
 	rate   Bandwidth // of data
 	rtt    time.Duration
+	loss   uint32 // as Options.PathLoss returned it
 	at     time.Time
 }
 
-func (p *PathSpeed) store(now time.Time, rate Bandwidth, rtt time.Duration) {
+func (p *PathSpeed) store(now time.Time, rate Bandwidth, rtt time.Duration, loss uint32) {
 	p.access.Lock()
-	p.rate, p.rtt, p.at = rate, rtt, now
+	p.rate, p.rtt, p.loss, p.at = rate, rtt, loss, now
 	p.access.Unlock()
 }
 
@@ -41,6 +45,16 @@ func (p *PathSpeed) recall(now time.Time, rtt time.Duration) (rate Bandwidth, ok
 		return 0, false
 	}
 	return p.rate, true
+}
+
+// Loss returns the last loss if it is recent, 0 for none.
+func (p *PathSpeed) Loss() uint32 {
+	if p.expired(time.Now()) {
+		return 0
+	}
+	p.access.Lock()
+	defer p.access.Unlock()
+	return p.loss
 }
 
 func (p *PathSpeed) expired(now time.Time) bool {
@@ -114,6 +128,10 @@ func (b *bbrSender) rememberUT() {
 		return
 	}
 	if rate := b.bandwidthEstimate(); rate > 0 {
-		b.h.speed.store(time.Now(), rate, b.minRtt)
+		var loss uint32
+		if b.h.pathLoss != nil {
+			loss = b.h.pathLoss()
+		}
+		b.h.speed.store(time.Now(), rate, b.minRtt, loss)
 	}
 }
