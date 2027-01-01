@@ -116,6 +116,69 @@ func TestReport(t *testing.T) {
 	}
 }
 
+// The lines of an outbound whose server is gone arrive at the server of
+// another one, once, in order and under the run they belong to; without a
+// group they wait.
+func TestReportForAnother(t *testing.T) {
+	for _, grouped := range []bool{true, false} {
+		t.Run(strconv.FormatBool(grouped), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logs := newTestLogger(t)
+			options := tracedOptions(t, ctx, fecMode, startReportService(t, ctx, fecMode, logs, true, nil), nil)
+			alive, dead := newTestReporter(), newTestReporter()
+			if grouped {
+				group := new(ReportGroup)
+				alive.SetGroup(group)
+				dead.SetGroup(group)
+			}
+			options.Report = alive
+			client := startClient(t, options)
+			if err := smallEcho(ctx, client); err != nil {
+				t.Fatal(err)
+			}
+			const lines = 600 // more than a request takes
+			for i := range lines {
+				dead.Add(time.Now(), "no way out "+strconv.Itoa(i))
+			}
+			alive.Add(time.Now(), "its own")
+			logs.await(t, reported+"its own$", 1)
+			if !grouped {
+				time.Sleep((reportStranded + 2*reportLook) * dead.second)
+				if logs.matching("no way out") != nil || !dead.pending() {
+					t.Fatal("sent to a server it was not meant for")
+				}
+				return
+			}
+			dead.awaitSent(t)
+			found := logs.matching(`client: phone/` + alive.run + ` for ` + dead.run + ` #(\d+) \S+ no way out \d+$`)
+			if len(found) != lines {
+				t.Fatalf("%d of %d lines", len(found), lines)
+			}
+			for i, line := range found {
+				if line[1] != strconv.Itoa(i+1) {
+					t.Fatalf("line %d is %q", i+1, line[0])
+				}
+			}
+		})
+	}
+}
+
+func TestReportGroup(t *testing.T) {
+	a, b, group := NewReporter("phone"), NewReporter("phone"), new(ReportGroup)
+	a.SetGroup(group)
+	b.SetGroup(group)
+	b.SetGroup(group) // the service restarts
+	if others := a.others(); len(others) != 1 || others[0] != b || len(b.others()) != 1 {
+		t.Fatal(others)
+	}
+	b.SetGroup(nil)
+	if a.others() != nil && len(a.others()) != 0 || b.others() != nil {
+		t.Fatal("still in the group")
+	}
+}
+
 // A server that does not say it takes the log gets none of it, and neither
 // does the site it masquerades as. The lines wait for a better one.
 func TestReportNotTaken(t *testing.T) {
@@ -221,7 +284,7 @@ func TestReporterBuffer(t *testing.T) {
 	if sum != reporter.size {
 		t.Fatalf("%d bytes counted as %d", sum, reporter.size)
 	}
-	body, last := reporter.batch()
+	body, last := reporter.batch("")
 	if len(body) > reportBatch || len(body) < reportBatch/2 || strings.Count(body, "\n") != int(last-reporter.lines[0].number)+1 {
 		t.Fatal(len(body), last)
 	}
@@ -231,7 +294,7 @@ func TestReporterBuffer(t *testing.T) {
 	if reporter.sent(lines) || reporter.size != 0 {
 		t.Fatal("not empty: ", reporter.size)
 	}
-	if body, last = reporter.batch(); body != "" || last != 0 {
+	if body, last = reporter.batch(""); body != "" || last != 0 {
 		t.Fatal(body, last)
 	}
 }

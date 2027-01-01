@@ -60,7 +60,7 @@
   // "max_mbps": 0, // 客户端发出的速率上限，Mbit/s，按线上字节；0 = 不限
   // "queue_target": "30ms", // 客户端发出方向上，延迟刹车最多容忍的排队；越小延迟越低，速度可能略降
   // "handshake_ports": 2, // 新连接同时从几个源端口握手，1-4；1 为关闭
-  // "log_report": { "name": "phone", "all": false }, // 把日志发给服务端，服务端要开 accept_log_report
+  // "log_report": { "name": "phone", "all": false, "any_server": false }, // 把日志发给服务端，服务端要开 accept_log_report
   // "path_selection": { "enabled": true }, // 测量其它源端口，换到明显更快的路由；不能和 server_ports 同用
   // "download": { "server_port": 8443, "mambo": false }, // 下载单独用一条连接
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -189,7 +189,7 @@ event: close c=1a2b3c4d role=up by=timeout life=93.1s sent=61203344 received=182
 手机上的日志只留几分钟。打开 `log_report` 后，客户端把日志行经隧道发给服务端，由服务端写进自己的日志。两端默认都关闭：
 
 - 服务端：在 Hachimi 入站顶层（与 `tag` 同级）设 `"accept_log_report": true`。
-- 客户端：在 Hachimi 出站顶层（与 `tag` 同级）设 `"log_report": { "name": "phone", "all": false }`。`name` 用来区分设备，1–32 个字母、数字、`-`、`_`、`.`。
+- 客户端：在 Hachimi 出站顶层（与 `tag` 同级）设 `"log_report": { "name": "phone", "all": false, "any_server": false }`。`name` 用来区分设备，1–32 个字母、数字、`-`、`_`、`.`。
 
 ```text
 client: phone/3f2a connected, there c=5c6d7e8f role=both, here c=1a2b3c4d role=both; its clock is 2.9s behind
@@ -203,9 +203,11 @@ client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi
 | `false` | 和这个出站、它的拨号器（`mambo`，Android 上含 root 进程）、网络变化有关的行 |
 | `true` | 整个进程的日志，包含其他所有出站访问的目标。只在短时间排查时用 |
 
+打开 `any_server` 后，同样打开它且 `name` 相同的出站互相代送：自己的服务器连不上、日志等了 15 秒还没送出时，改走其中另一个出站的连接，送到那个出站的服务器。那边显示为 `client: phone/77b0 for 3f2a #18 …`，`3f2a` 是这行原本所属的那次运行。这样只要还有一个节点能用，坏掉的节点在坏着的时候就能查。代价是每台服务器都可能收到其他出站访问的目标，所以只在这些服务器都是自己的时候用。旧客户端不认识这个选项，会拒绝启动；服务端不用升级。
+
 不受客户端 `log.level` 影响；但 `log.disabled` 打开时没有日志可发。同时打开 `hachimi_trace`，其中才有 `trace:`、`event:`、`stall:`。
 
-客户端不写磁盘。内存里最多攒 1 MiB，满了先丢最旧的；没有连接时发生的事，等下一条连接补发。服务重启后还在，进程退出就没了。客户端不会为了发日志去建连接。服务端没有表示接收就什么都不发，所以旧服务端和 Hysteria 2 不受影响。日志里有这个出站访问的目标，只对自己的服务端使用。服务端只收已认证的客户端，合计每秒最多 32 KiB。
+客户端不写磁盘。内存里最多攒 1 MiB，满了先丢最旧的；没有连接时发生的事，等下一条连接补发；开了 `any_server` 也可以走别的出站的连接。服务重启后还在，进程退出就没了。客户端不会为了发日志去建连接。服务端没有表示接收就什么都不发，所以旧服务端和 Hysteria 2 不受影响。日志里有这个出站访问的目标，只对自己的服务端使用。服务端只收已认证的客户端，合计每秒最多 32 KiB。
 
 ### 本机测量
 

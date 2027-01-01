@@ -435,6 +435,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	}
 	if c.report != nil && response.Header.Get(protocol.HeaderLog) != "" {
 		go c.report.serve(conn)
+		go c.report.carry(conn)
 	}
 	if !c.udpDisabled {
 		go c.loopMessages(conn)
@@ -584,6 +585,7 @@ type clientQUICConnection struct {
 	pathAddr     atomic.Pointer[pathLocalAddr]
 	activity     *pathActivity
 	watch        *connWatch // stall log (stall.go); nil without a logger
+	reporting    sync.Mutex // held during a request with log lines (report_ut.go)
 
 	// Of a pair (split_ut.go): the upload connection has download, the
 	// download connection has upload.

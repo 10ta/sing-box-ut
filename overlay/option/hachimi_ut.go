@@ -56,10 +56,13 @@ type HachimiOutboundOptions struct {
 // HachimiLogReport sends log lines through the tunnel to the server, which logs
 // them if it has accept_log_report. Without All these are the lines about this
 // outbound, its dialer and the network; with it all of the process, and so the
-// destinations of every other outbound too.
+// destinations of every other outbound too. Outbounds with the same Name and
+// AnyServer send each other's lines when those cannot be sent for a while: a
+// server then also gets lines about the others.
 type HachimiLogReport struct {
-	Name string `json:"name"` // names this device in the server's log
-	All  bool   `json:"all,omitempty"`
+	Name      string `json:"name"` // names this device in the server's log
+	All       bool   `json:"all,omitempty"`
+	AnyServer bool   `json:"any_server,omitempty"`
 }
 
 // HachimiDownloadOptions gives the download a connection of its own, as the

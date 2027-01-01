@@ -18,6 +18,8 @@ import (
 // process, as in the apps, the lines from before go to the server too.
 var reporters sync.Map // of *hachimi.Reporter
 
+var reportGroups sync.Map // by name, of *hachimi.ReportGroup
+
 type reporterKey struct {
 	tag, name, server string
 }
@@ -39,6 +41,12 @@ func newReporter(ctx context.Context, tag string, options option.HachimiOutbound
 	key := reporterKey{tag, options.LogReport.Name, options.ServerOptions.Build().String()}
 	kept, _ := reporters.LoadOrStore(key, hachimi.NewReporter(options.LogReport.Name))
 	reporter := kept.(*hachimi.Reporter)
+	var group *hachimi.ReportGroup
+	if options.LogReport.AnyServer {
+		shared, _ := reportGroups.LoadOrStore(options.LogReport.Name, new(hachimi.ReportGroup))
+		group = shared.(*hachimi.ReportGroup)
+	}
+	reporter.SetGroup(group)
 	factory.AttachPlatformWriter(newReportWriter(reporter.Add, tag, options.LogReport.All))
 	return reporter, nil
 }

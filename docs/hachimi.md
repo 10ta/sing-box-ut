@@ -60,7 +60,7 @@ Client (`outbounds`):
   // "max_mbps": 0, // cap on what the client sends, Mbit/s on the wire; 0 = none
   // "queue_target": "30ms", // most queue the delay brake tolerates on what the client sends; lower = less delay, maybe less speed
   // "handshake_ports": 2, // source ports a new connection shakes hands from at once, 1-4; 1 = off
-  // "log_report": { "name": "phone", "all": false }, // send log lines to the server, which needs accept_log_report
+  // "log_report": { "name": "phone", "all": false, "any_server": false }, // send log lines to the server, which needs accept_log_report
   // "path_selection": { "enabled": true }, // measure other source ports, move to a clearly faster route; not with server_ports
   // "download": { "server_port": 8443, "mambo": false }, // a connection of its own for the download
   "tls": { "enabled": true, "server_name": "example.com" }
@@ -189,7 +189,7 @@ A client TCP stream closing after at least 64 KiB read logs `trace: fec_close` a
 A phone keeps a few minutes of its log. With `log_report` the client sends the lines through the tunnel, and the server writes them into its own log. Off by default, on both sides:
 
 - Server: `"accept_log_report": true` next to `tag` on the Hachimi inbound.
-- Client: `"log_report": { "name": "phone", "all": false }` next to `tag` on the Hachimi outbound. `name` tells devices apart: 1–32 letters, digits, `-`, `_` and `.`.
+- Client: `"log_report": { "name": "phone", "all": false, "any_server": false }` next to `tag` on the Hachimi outbound. `name` tells devices apart: 1–32 letters, digits, `-`, `_` and `.`.
 
 ```text
 client: phone/3f2a connected, there c=5c6d7e8f role=both, here c=1a2b3c4d role=both; its clock is 2.9s behind
@@ -203,9 +203,11 @@ The first line comes once per connection. It joins the two names of the connecti
 | `false` | lines about this outbound, its dialer (`mambo`, on Android also from the root process) and changes of the network |
 | `true` | the log of the whole process, including the destinations of all other outbounds. For a short investigation |
 
+With `any_server`, outbounds that have it and the same `name` help each other: lines that have waited 15 seconds, because their own server cannot be reached, go over the connection of another of them to its server. There they read `client: phone/77b0 for 3f2a #18 …`, `3f2a` being the run they belong to. So a node that does not work is heard of while it does not work, as long as another one does. Each of these servers may then get the destinations of the others: use it only if all of them are yours. An older client refuses the option; the server needs no update.
+
 The client's `log.level` does not matter, but `log.disabled` leaves nothing to send. Add `hachimi_trace` to have `trace:`, `event:` and `stall:` lines among them.
 
-Nothing is written to the client's disk. Up to 1 MiB waits in memory, the oldest lines go first, and what happened without a connection follows on the next one. Lines survive a restart of the service, not of the process. The client opens no connection for them. It sends nothing to a server that has not said it accepts them, so older servers and Hysteria 2 are not affected. The lines name the destinations of the outbound: use it with a server of your own. The server takes them from authenticated clients only, at most 32 KiB/s in total.
+Nothing is written to the client's disk. Up to 1 MiB waits in memory, the oldest lines go first, and what happened without a connection follows on the next one, or with `any_server` on that of another outbound. Lines survive a restart of the service, not of the process. The client opens no connection for them. It sends nothing to a server that has not said it accepts them, so older servers and Hysteria 2 are not affected. The lines name the destinations of the outbound: use it with a server of your own. The server takes them from authenticated clients only, at most 32 KiB/s in total.
 
 ### Local measurements
 

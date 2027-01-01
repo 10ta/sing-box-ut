@@ -9,6 +9,10 @@ package hachimi
 //     there are too many.
 //   - Each line has a number and the client's time. A gap in the numbers is
 //     lines lost; one that comes twice is one whose receipt got lost.
+//   - Reporters of a group help each other: lines that have waited for long go
+//     over the connection of another outbound, to its server, marked with the
+//     run they belong to. Otherwise nobody hears of a node that does not work
+//     until it works again.
 //   - A server that has not said it takes them gets none. It would pass the
 //     request on to the site it masquerades as.
 //   - The server takes them only from who has authenticated, up to reportRate,
@@ -16,6 +20,7 @@ package hachimi
 //
 //	client: phone/3f2a connected, there c=… role=…, here c=… role=…; its clock is 2.9s behind
 //	client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi[out]: event: open c=…
+//	client: phone/77b0 for 3f2a #18 2026-01-31T07:00:12.456+08:00 INFO[0067] outbound/hachimi[out]: event: fail c=…
 
 import (
 	"context"
@@ -24,9 +29,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -57,6 +64,9 @@ const (
 	reportDelay = 5  // after a line: more will follow
 	reportNext  = 1  // between two requests with more to come
 	reportRetry = 30 // after a failure
+
+	reportLook     = 5  // between two looks at the rest of the group
+	reportStranded = 15 // a line that has waited this long goes another way
 )
 
 // ---- client ----
@@ -71,6 +81,8 @@ type Reporter struct {
 
 	sending sync.Mutex // one request at a time
 
+	group atomic.Pointer[ReportGroup] // nil: its lines go to its own server only
+
 	access sync.Mutex
 	lines  []reportLine
 	size   int
@@ -79,7 +91,43 @@ type Reporter struct {
 
 type reportLine struct {
 	number uint64
+	at     time.Time // when it was added
 	text   string
+}
+
+// ReportGroup is the reporters of one device that may use each other's
+// connections.
+type ReportGroup struct {
+	access  sync.Mutex
+	members []*Reporter
+}
+
+// SetGroup has r join group, or leave the one it is in if group is nil.
+func (r *Reporter) SetGroup(group *ReportGroup) {
+	old := r.group.Swap(group)
+	if old == group {
+		return
+	}
+	if old != nil {
+		old.access.Lock()
+		old.members = slices.DeleteFunc(old.members, func(it *Reporter) bool { return it == r })
+		old.access.Unlock()
+	}
+	if group != nil {
+		group.access.Lock()
+		group.members = append(group.members, r)
+		group.access.Unlock()
+	}
+}
+
+func (r *Reporter) others() []*Reporter {
+	group := r.group.Load()
+	if group == nil {
+		return nil
+	}
+	group.access.Lock()
+	defer group.access.Unlock()
+	return slices.DeleteFunc(slices.Clone(group.members), func(it *Reporter) bool { return it == r })
 }
 
 // CheckReportName says whether name can stand for a client in a log.
@@ -105,7 +153,7 @@ func (r *Reporter) Add(at time.Time, text string) {
 	text = printable(text)
 	r.access.Lock()
 	r.number++
-	line := reportLine{r.number, "#" + strconv.FormatUint(r.number, 10) + " " + at.Format(reportTime) + " " + text}
+	line := reportLine{r.number, time.Now(), "#" + strconv.FormatUint(r.number, 10) + " " + at.Format(reportTime) + " " + text}
 	r.lines = append(r.lines, line)
 	r.size += len(line.text) + 1
 	for r.size > reportBuffer {
@@ -134,15 +182,23 @@ func (r *Reporter) pending() bool {
 	return len(r.lines) > 0
 }
 
-// batch returns the first lines and the number of the last of them.
-func (r *Reporter) batch() (body string, last uint64) {
+func (r *Reporter) stranded() bool {
+	r.access.Lock()
+	defer r.access.Unlock()
+	return len(r.lines) > 0 && time.Since(r.lines[0].at) >= reportStranded*r.second
+}
+
+// batch returns the first lines, each after mark, and the number of the last
+// of them.
+func (r *Reporter) batch(mark string) (body string, last uint64) {
 	r.access.Lock()
 	defer r.access.Unlock()
 	var b strings.Builder
 	for _, line := range r.lines {
-		if b.Len() > 0 && b.Len()+len(line.text) >= reportBatch {
+		if b.Len() > 0 && b.Len()+len(mark)+len(line.text) >= reportBatch {
 			break
 		}
+		b.WriteString(mark)
 		b.WriteString(line.text)
 		b.WriteByte('\n')
 		last = line.number
@@ -199,10 +255,55 @@ func (r *Reporter) serve(conn *clientQUICConnection) {
 	}
 }
 
+// carry sends over conn what the others of the group cannot send themselves,
+// until conn has ended.
+func (r *Reporter) carry(conn *clientQUICConnection) {
+	ticker := time.NewTicker(reportLook * r.second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+		case <-conn.connDone:
+			return
+		}
+		for _, other := range r.others() {
+			for more := true; more && other.stranded(); {
+				var err error
+				more, err = other.sendFor(conn)
+				if err != nil {
+					break
+				}
+				select {
+				case <-time.After(reportNext * r.second):
+				case <-conn.connDone:
+					return
+				}
+			}
+		}
+	}
+}
+
 func (r *Reporter) send(conn *clientQUICConnection) (more bool, err error) {
 	r.sending.Lock()
 	defer r.sending.Unlock()
-	body, last := r.batch()
+	return r.sendBatch(conn, "")
+}
+
+// sendFor sends over the connection of another outbound, unless a request of
+// r is under way.
+func (r *Reporter) sendFor(conn *clientQUICConnection) (more bool, err error) {
+	if !r.sending.TryLock() {
+		return false, nil
+	}
+	defer r.sending.Unlock()
+	return r.sendBatch(conn, "for "+r.run+" ")
+}
+
+func (r *Reporter) sendBatch(conn *clientQUICConnection, mark string) (more bool, err error) {
+	// The server takes one request of a connection at a time.
+	conn.reporting.Lock()
+	defer conn.reporting.Unlock()
+	body, last := r.batch(mark)
 	if last == 0 {
 		return false, nil
 	}
