@@ -1,0 +1,85 @@
+# What a new hachimi connection costs the first megabyte, by link and stage:
+# TestReconnect, about a quarter of an hour for each link. Numbers, not limits,
+# so it runs on request only: by hand, or on a branch named test/reconnect….
+# Publishes nothing.
+name: hachimi-reconnect
+
+on:
+  push:
+    branches: ["test/reconnect**"]
+    paths:
+      - overlay/transport/hachimi/**
+      - .github/workflows/hachimi-reconnect.yml
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Samples per row
+        type: string
+        default: "20"
+
+concurrency:
+  group: hachimi-reconnect-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BASH_ENV: test/mambo/ci-env.sh
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/prepare.sh work
+      - id: go
+        run: scripts/go-version.sh work >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache-dependency-path: work/go.sum
+      - name: Build
+        run: |
+          cd work
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp"
+          go vet -tags "$tags" ./transport/hachimi/...
+          go test -c -tags "$tags" -ldflags "$(cat release/LDFLAGS)" -o ../hachimi.test ./transport/hachimi/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hachimi-test
+          path: hachimi.test
+          compression-level: 1
+          retention-days: 3
+
+  link:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # test/reconnect-startup… and test/reconnect-loaded… measure these instead
+        test: ["${{ contains(github.ref, 'loaded') && 'TestLoadedPages' || contains(github.ref, 'startup') && 'TestStartupWays' || 'TestReconnect' }}"]
+        link: ${{ fromJSON(contains(github.ref, 'loaded') && '["50-cap", "50-nocap", "50-loss13-cap", "50-loss13-nocap", "5-deep", "50-police", "5-police", "5-police-25k", "2-police", "8-police-loss20", "80-loss16", "50-onset13", "50-onset30"]' || contains(github.ref, 'startup') && '["5-deep", "50-shallow", "50-loss13-nocap", "300", "50", "50-loss13", "80-loss16"]' || '["300", "50", "50-loss13", "80-loss16"]') }}
+    name: ${{ matrix.link }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: hachimi-test
+      - name: Reconnect
+        env:
+          REPORT: 1
+          HACHIMI_METER: 1
+          HACHIMI_RECONNECT: ${{ matrix.link }}
+          HACHIMI_LEDGER_ROUNDS: ${{ inputs.rounds || '20' }}
+        run: |
+          chmod +x hachimi.test
+          sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
+          ./hachimi.test -test.v -test.timeout 25m -test.run '^${{ matrix.test }}$'
