@@ -189,3 +189,26 @@ func lossToRepair(report uint32) float64 {
 	upper := (rate + each/2 + math.Sqrt(each*(rate*(1-rate)+each/4))) / (1 + each)
 	return min(upper, fecMaxLoss)
 }
+
+// pathLossOf returns what the peer reports of a client's path; nil without FEC.
+func pathLossOf(conn any) func() (rate float64, frames int) {
+	stats := fecStatsOf(conn)
+	if stats == nil {
+		return nil
+	}
+	return func() (rate float64, frames int) { return unpackLoss(stats.told.Load()) }
+}
+
+// pathLoss is the same for a server's connection, whose path the client
+// changes.
+func (s *serverSession[U]) pathLoss() func() (rate float64, frames int) {
+	if s.fecConn == nil {
+		return nil
+	}
+	return func() (rate float64, frames int) {
+		if stats, ok := s.fecConn.PeerStats(s.quicConn.RemoteAddr()); ok {
+			return unpackLoss(stats.told.Load())
+		}
+		return 0, 0
+	}
+}

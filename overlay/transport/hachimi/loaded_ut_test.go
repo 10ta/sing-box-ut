@@ -28,13 +28,21 @@ var (
 		{"50-loss13-cap", 50, 50 * time.Millisecond, 0.13, 50, reconnectRoom},
 		{"50-loss13-nocap", 50, 50 * time.Millisecond, 0.13, 1000, reconnectRoom},
 		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},
+		{"50-police", 50, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
+		{"50-onset13", 50, 50 * time.Millisecond, 0, 1000, reconnectRoom},
+		{"50-onset30", 50, 50 * time.Millisecond, 0, 1000, reconnectRoom},
 		{"5-police", 5, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 	}
-	loadedWays = []struct {
+	// Random loss that begins with the measurement.
+	loadedOnset = map[string]float64{"50-onset13": 0.13, "50-onset30": 0.3}
+	loadedWays  = []struct {
 		name    string
-		startup bool
-		bytes   int
-	}{{"off", false, 0}, {"4K whole writes", true, 0}, {"4K split", true, 4 << 10}, {"32K split", true, 32 << 10}}
+		options congestion.Options
+	}{
+		{"now", congestion.Options{StreamStartup: true}},
+		{"hidden", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{HiddenLoss: true}}},
+		{"32K split, hidden", congestion.Options{StreamStartup: true, StartupBytes: 32 << 10, Tuning: congestion.Tuning{HiddenLoss: true}}},
+	}
 )
 
 const (
@@ -98,6 +106,10 @@ func (b *reconnectBench) loaded(flows int, row *loadedRow) error {
 		}()
 	}
 	time.Sleep(3 * time.Second) // startup is over
+	if loss := loadedOnset[b.link.name]; loss > 0 {
+		b.shape(loss)
+		defer b.shape(b.link.loss)
+	}
 	before, _ := b.relay.books(main)
 	b.relay.watch(false)
 	measuring.Store(true)
@@ -177,7 +189,7 @@ func testLoadedPages(t *testing.T, link reconnectLink) {
 	defer cancel()
 	var benches []*reconnectBench
 	for _, way := range loadedWays {
-		sender := congestion.Options{StreamStartup: way.startup, StartupBytes: way.bytes}
+		sender := way.options
 		benches = append(benches, newReconnectBench(t, ctx, link, sender))
 	}
 	rounds := 3

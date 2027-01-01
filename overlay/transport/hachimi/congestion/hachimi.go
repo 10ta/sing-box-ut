@@ -70,6 +70,11 @@ type Options struct {
 	// Delays returns the queue account of the path in use, nil if the peer
 	// does not report arrivals; then the round trip has to do.
 	Delays func() *Delays
+
+	// PathLoss returns the loss of all frames on the path in use, as the peer
+	// reports it, and the frames it rests on; nil without FEC. Used with
+	// Tuning.HiddenLoss.
+	PathLoss func() (rate float64, frames int)
 }
 
 // Tuning overrides the controller's constants, for experiments; a zero field
@@ -91,6 +96,8 @@ type Tuning struct {
 	StartupGain     float64 // pacing in startup (2.25)
 	StartupCwndGain float64 // and the window (1.75)
 	InitialWindow   int     // packets (32)
+
+	HiddenLoss bool // slow down for loss that FEC hides, see hidden_loss_ut.go; only the tests set it
 }
 
 // params are the resolved settings of one connection.
@@ -179,6 +186,9 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	}
 	b.h.p = options.params()
 	b.h.delays = options.Delays
+	if options.Tuning.HiddenLoss {
+		b.h.hidden.told = options.PathLoss
+	}
 	return b
 }
 
@@ -230,6 +240,7 @@ type hachimiState struct {
 	ackedPackets   uint64
 	lostPackets    uint64
 
+	hidden           hiddenLoss
 	limiter          *RateLimiter
 	datagramOverhead uint64
 	share            *limiterShare // this connection's part of limiter
@@ -506,6 +517,7 @@ func (b *bbrSender) endRoundUT(now monotime.Time) {
 		h.queuedRounds = 0
 	}
 	b.watchLengthUT(now)
+	b.hiddenRoundUT(now)
 	h.roundMinGain = b.pacingGain
 	h.roundMaxGain = b.pacingGain
 	h.roundMinRtt = 0

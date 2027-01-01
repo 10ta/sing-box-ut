@@ -581,8 +581,9 @@ func (b *bbrSender) OnCongestionEventEx(priorInFlight congestion.ByteCount, even
 	// ack-only packets). In both cases, sampler_.total_bytes_acked() will not
 	// change.
 	if totalBytesAckedBefore != b.sampler.TotalBytesAcked() {
-		if !sample.sampleIsAppLimited || sample.sampleMaxBandwidth > b.maxBandwidth.GetBest() {
-			b.maxBandwidth.Update(sample.sampleMaxBandwidth, b.roundTripCount)
+		rate := b.hiddenSampleUT(eventTime, sample.sampleMaxBandwidth) // hachimi: loss that FEC hides
+		if !sample.sampleIsAppLimited || rate > b.maxBandwidth.GetBest() {
+			b.maxBandwidth.Update(rate, b.roundTripCount)
 		}
 	}
 

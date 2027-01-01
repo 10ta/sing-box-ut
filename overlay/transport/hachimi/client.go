@@ -413,7 +413,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	authResponse := protocol.AuthResponseFromHeader(response.Header)
 	// hachimi: always our own controller; a server's Rx (Brutal) is ignored.
 	cc := pathCongestion(c.congestion, M.SocksaddrFromNet(quicConn.RemoteAddr()))
-	cc.Delays = delaysOf(rawConn)
+	cc.Delays, cc.PathLoss = delaysOf(rawConn), pathLossOf(rawConn)
 	sender := congestion.NewSender(quicConn.InitialPacketSize(), cc)
 	quicConn.SetCongestionControl(sender)
 	attempt.opened(quicConn)
