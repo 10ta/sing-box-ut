@@ -4,6 +4,8 @@ import (
 	"math"
 	"sync/atomic"
 	"time"
+
+	"github.com/sagernet/quic-go/congestion"
 )
 
 // A cap on what a connection sends, found by itself when it crowds its path.
@@ -32,6 +34,7 @@ const (
 	selfCapHold   = 500 * time.Millisecond // between steps
 	selfCapIdle   = 5 * time.Second        // without a count: it says nothing any more
 	selfCapLeast  = 16 << 10               // bytes per second
+	selfCapBurst  = 3                      // packets: a short queue has no room for more
 )
 
 // SelfCap belongs to one path. Count runs in the goroutine that reads from it;
@@ -39,7 +42,8 @@ const (
 type SelfCap struct {
 	on      atomic.Bool
 	limiter atomic.Pointer[RateLimiter]
-	counted atomic.Int64 // unix nanoseconds of the last count
+	counted atomic.Int64  // unix nanoseconds of the last count
+	lately  atomic.Uint64 // loss of the last count as float64 bits, while there is a cap
 
 	own  float64 // loss of the path
 	rate float64 // the cap, bytes per second; 0: none
@@ -70,7 +74,18 @@ func (c *SelfCap) current() *RateLimiter {
 
 func (c *SelfCap) set(now time.Time, rate float64) {
 	c.rate, c.at = rate, now
-	c.limiter.Store(NewRateLimiter(uint64(rate)))
+	limiter := NewRateLimiter(uint64(rate))
+	if limiter != nil {
+		limiter.burst = max(limiter.rate*uint64(limiterBurstWindow)/uint64(time.Second), selfCapBurst*congestion.MaxPacketBufferSize)
+		limiter.tokens = float64(limiter.burst)
+	}
+	c.limiter.Store(limiter)
+}
+
+// Loss returns what the last frames counted lost, if there is a cap. The loss
+// that the peer reports is a mean over more of them, also of those from before.
+func (c *SelfCap) Loss() (loss float64, ok bool) {
+	return math.Float64frombits(c.lately.Load()), c.current() != nil
 }
 
 // Count takes what became of frames sent from a time on, at a rate in bytes
@@ -84,6 +99,7 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 		c.testing = false
 	}
 	loss := float64(lost) / float64(frames)
+	c.lately.Store(math.Float64bits(loss))
 	if c.testing {
 		if from.Before(c.at) {
 			return
@@ -118,7 +134,7 @@ func (c *SelfCap) Count(now, from time.Time, rate float64, frames, lost int) {
 		}
 		return
 	}
-	if c.rate > 0 && now.Sub(c.at) > selfCapHold && rate > 0.8*c.rate {
+	if c.rate > 0 && now.Sub(c.at) > selfCapHold && !from.Before(c.at) && rate > 0.8*c.rate {
 		c.set(now, c.rate*(1+c.step))
 		c.step = min(2*c.step, selfCapSteep)
 	}

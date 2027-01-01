@@ -480,6 +480,11 @@ func (s *fecSender) sendRepairs(repairs [][]byte) {
 // before one, what this end measures on the other direction, or a guess.
 func (s *fecSender) loss() uint32 {
 	if v := s.stats.told.Load(); v != 0 {
+		if loss, ok := s.stats.selfCap.Loss(); ok {
+			if rate, _ := unpackLoss(v); loss < rate {
+				return packLoss(loss, congestion.SelfCapFrames)
+			}
+		}
 		return v
 	}
 	if v := s.stats.measured.Load(); v&0xffff >= lossGuessFrames {

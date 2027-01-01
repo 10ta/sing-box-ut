@@ -31,8 +31,10 @@ var (
 		{"50-police", 50, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 		{"50-onset13", 50, 50 * time.Millisecond, 0, 1000, reconnectRoom},
 		{"50-onset30", 50, 50 * time.Millisecond, 0, 1000, reconnectRoom},
-		{"8-police-loss20", 8, 50 * time.Millisecond, 0.2, 1000, 5 * time.Millisecond},
-		{"2-police", 2, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
+		// 25 kB of queue. 5 ms at 5 Mbit/s are two packets: any burst is lost.
+		{"8-police-loss20", 8, 50 * time.Millisecond, 0.2, 1000, 25 * time.Millisecond},
+		{"5-police-25k", 5, 50 * time.Millisecond, 0, 1000, 40 * time.Millisecond},
+		{"2-police", 2, 50 * time.Millisecond, 0, 1000, 100 * time.Millisecond},
 		{"5-police", 5, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 	}
 	// Random loss that begins with the measurement.
