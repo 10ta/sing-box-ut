@@ -62,7 +62,7 @@ func TestFECWindowRule(t *testing.T) {
 				return lost
 			}
 			supply := func(end bool) {
-				n, count := window.missing(now, report, clump, end)
+				n, count := window.missing(now, report, clump, 0, end)
 				for range n {
 					repairs++
 					body := window.append(nil, count)
@@ -105,7 +105,7 @@ func TestFECWindowRule(t *testing.T) {
 				if got < packets {
 					short++
 				}
-				if n, _ := window.missing(now, told, together, true); n != 0 {
+				if n, _ := window.missing(now, told, together, 0, true); n != 0 {
 					t.Fatalf("%d more repairs wanted right after the end", n)
 				}
 			}

@@ -416,10 +416,9 @@ var (
 		name   string
 		tuning congestion.Tuning
 	}{
-		{"now", congestion.Tuning{}},
-		{"2.9/2.9", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
-		{"resume", congestion.Tuning{Resume: true}},
-		{"both", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true}},
+		{"now", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885}},
+		{"speed", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true}},
+		{"speed+cap", congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true, SelfCap: true, SelfCapSure: 0.9}},
 	}
 	startupLinks = append([]reconnectLink{
 		{"5-deep", 5, 50 * time.Millisecond, 0, 1000, 300 * time.Millisecond},

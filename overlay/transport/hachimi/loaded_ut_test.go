@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,7 @@ var (
 		{"8-police-loss20", 8, 50 * time.Millisecond, 0.2, 1000, 25 * time.Millisecond},
 		{"5-police-25k", 5, 50 * time.Millisecond, 0, 1000, 40 * time.Millisecond},
 		{"2-police", 2, 50 * time.Millisecond, 0, 1000, 100 * time.Millisecond},
+		{"80-loss16", 80, 75 * time.Millisecond, 0.16, 200, reconnectRoom},
 		{"5-police", 5, 50 * time.Millisecond, 0, 1000, 5 * time.Millisecond},
 	}
 	// Random loss that begins with the measurement.
@@ -43,8 +45,8 @@ var (
 		name    string
 		options congestion.Options
 	}{
-		{"now", congestion.Options{StreamStartup: true}},
-		{"self cap", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{SelfCap: true}}},
+		{"now", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true}}},
+		{"cap", congestion.Options{StreamStartup: true, Tuning: congestion.Tuning{StartupGain: 2.885, StartupCwndGain: 2.885, Resume: true, SelfCap: true, SelfCapSure: 0.9}}},
 	}
 )
 
@@ -187,6 +189,34 @@ func TestLoadedPages(t *testing.T) {
 	}
 }
 
+// watchCap notes what every count did to the cap.
+func watchCap(on bool) func() string {
+	if !on {
+		return func() string { return "" }
+	}
+	var access sync.Mutex
+	var line strings.Builder
+	start := time.Now()
+	note := func(now time.Time, rate, loss, own, limit float64, testing bool) {
+		access.Lock()
+		defer access.Unlock()
+		mark := ""
+		if testing {
+			mark = "?"
+		}
+		if line.Len() < 20000 {
+			fmt.Fprintf(&line, " %.1f:%.1f,%.0f,%.0f,%.1f%s", now.Sub(start).Seconds(), rate*8e-6, 100*loss, 100*own, limit*8e-6, mark)
+		}
+	}
+	congestion.SelfCapWatch.Store(&note)
+	return func() string {
+		congestion.SelfCapWatch.Store(nil)
+		access.Lock()
+		defer access.Unlock()
+		return line.String()
+	}
+}
+
 func testLoadedPages(t *testing.T, link reconnectLink) {
 	ctx, cancel := context.WithTimeout(context.Background(), 24*time.Minute)
 	defer cancel()
@@ -204,8 +234,12 @@ func testLoadedPages(t *testing.T, link reconnectLink) {
 		for round := range rounds {
 			for k := range benches {
 				i := (k + round) % len(benches) // who goes first changes
+				told := watchCap(loadedWays[i].options.Tuning.SelfCap && round == 0)
 				if err := benches[i].loaded(flows, &rows[i]); err != nil {
 					t.Errorf("%s: %v", loadedWays[i].name, err)
+				}
+				if line := told(); line != "" {
+					t.Logf("%s: %d flows, cap in round %d, seconds:sent,lost,own,cap in Mbit/s and %%, ? on trial:%s", loadedWays[i].name, flows, round, line)
 				}
 			}
 		}

@@ -434,7 +434,7 @@ func (s *fecSender) waitLocked(small bool) {
 
 // dueLocked makes the repairs that windows want now.
 func (s *fecSender) dueLocked(now time.Time, end bool) (repairs [][]byte) {
-	n, count := s.window.missing(now, s.loss(), unpackClump(byte(s.stats.toldClump.Load())), end)
+	n, count := s.window.missing(now, s.loss(), unpackClump(byte(s.stats.toldClump.Load())), s.stats.selfCap.Sure(), end)
 	for range n {
 		repairs = append(repairs, s.window.append(s.headLocked(fecWindowRepair, fecRepairBody+fec.SymbolSize(fecMaxPacket)), count))
 	}

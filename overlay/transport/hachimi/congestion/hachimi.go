@@ -99,8 +99,9 @@ type Tuning struct {
 	StartupCwndGain float64 // and the window (1.75)
 	InitialWindow   int     // packets (32)
 
-	SelfCap bool // see self_cap_ut.go; only the tests set it
-	Resume  bool // see path_speed_ut.go; likewise
+	SelfCap     bool    // see self_cap_ut.go; only the tests set it
+	SelfCapSure float64 // see SelfCap.Sure
+	Resume      bool    // see path_speed_ut.go; likewise
 }
 
 // params are the resolved settings of one connection.
@@ -193,6 +194,7 @@ func NewSender(initialMaxDatagramSize congestion.ByteCount, options Options) con
 	b.h.pathLoss = options.PathLoss
 	if options.Tuning.SelfCap {
 		b.h.pathCap = options.PathCap
+		b.h.selfCapSure = options.Tuning.SelfCapSure
 		b.h.datagramOverhead = options.DatagramOverhead
 	}
 	return b
@@ -249,6 +251,7 @@ type hachimiState struct {
 	speed            *PathSpeed
 	pathCap          func() *SelfCap // nil: off
 	pathLoss         func() uint32
+	selfCapSure      float64
 	selfCap          *RateLimiter // of it, in force
 	limiter          *RateLimiter
 	datagramOverhead uint64
