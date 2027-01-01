@@ -4,14 +4,18 @@ usage: sudo python3 test/mambo/ledger.py SING_BOX [--mimic mimic] [--rounds 20]
 
 Hachimi with Meow, FEC on both ends and path selection with its defaults, once
 over plain UDP and once with "mambo" to the original Mimic. The router delays
-by 30 ms each way and loses nothing. Its capture gives the IP packets; the
-trace lines of both ends are held against it. The two carriers are two
-baselines: this lab says nothing about how a real network treats either.
+by 30 ms each way and loses nothing, or with --loss13 a share of what goes to
+the client. Its capture, on the server's side and so before that loss, gives
+the IP packets; the trace lines of both ends are held against it. With
+SING_BOX_MAMBO_METER=1 and --samples the output is what audit.py reads. The
+two carriers are two baselines: this lab says nothing about how a real network
+treats either.
 """
 import argparse
 import json
 import os
 import re
+import struct
 import sys
 import time
 import traceback
@@ -22,6 +26,7 @@ from lab import C, PORT, R, S, Capture, Lab, check, run, transport  # noqa: E402
 
 DELAY = 30
 SIZES = (100 << 10, 1 << 20)
+SOL_PACKET, PACKET_STATISTICS = 263, 6  # not in the socket module
 SETTLE = 0.25  # after the last byte: repairs, acknowledgments
 
 
@@ -42,6 +47,7 @@ class Timed(Capture):
     def stop(self):
         self.running, self.until = False, time.monotonic() + 1
         self.thread.join()
+        _, self.dropped = struct.unpack('II', self.socket.getsockopt(SOL_PACKET, PACKET_STATISTICS, 8))
         self.socket.close()
         out = []
         for at, packet in self.packets:
@@ -107,7 +113,8 @@ def scenario(lab, options, carrier):
     if carrier == 'mambo':
         lab.original('server')
     for device in ('mbrc', 'mbrs'):
-        run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', ns=R)
+        loss = ['loss', '13%'] if options.loss13 and device == 'mbrc' else []
+        run('tc', 'qdisc', 'add', 'dev', device, 'root', 'netem', 'limit', '20000', 'delay', f'{DELAY}ms', *loss, ns=R)
     server_config, client_config = configure(lab.dir, carrier)
     with open(client_config) as f:
         config = json.load(f)
@@ -115,6 +122,10 @@ def scenario(lab, options, carrier):
     outbound = config['outbounds'][0]
     del outbound['disable_chrome_parrot']
     outbound['path_selection'] = {'enabled': True}
+    if options.default_ports:
+        outbound.pop('handshake_ports', None)
+    print(f'profile {carrier} down_loss_pct={13 if options.loss13 else 0} '
+          f'handshake_ports={outbound.get("handshake_ports", "default")}')
     with open(client_config, 'w') as f:
         json.dump(config, f)
     server = lab.start('server', [options.sing_box, '--disable-color', 'run', '-c', server_config], S, 'sing-box started')
@@ -125,36 +136,66 @@ def scenario(lab, options, carrier):
     def client():
         return lab.start('client', [options.sing_box, '--disable-color', 'run', '-c', client_config], C, 'sing-box started')
 
-    def one(kind, size):
+    def collect(process, label):
+        text = process.log()
+        if options.samples:
+            for line in text.splitlines():
+                if 'mambo_meter v=1 ' in line:
+                    print('client_meter', carrier, label, line[line.index('mambo_meter v=1 '):])
+        return text
+
+    trials = {}
+
+    def one(kind, size, trial):
         try:
             start, first, done = fetch(size)
         except Exception as error:
-            failed.append(f'{kind} {size}: {error!r}')
+            failed.append(f'{kind} {size} {trial}: {error!r}')
             return
+        trials[start] = trial
         time.sleep(SETTLE)
         rows.setdefault((kind, size), []).append((start, time.monotonic(), first, done))
 
-    for _ in range(options.rounds):
+    for trial in range(options.rounds):
         for size in SIZES:
             process = client()
-            one('cold', size)
+            one('cold', size, trial)
             process.stop()
-            logs += process.log()
+            logs += collect(process, f'cold-{size}-{trial}')
     process = client()
     fetch(SIZES[-1])
     time.sleep(3)
-    for _ in range(options.rounds):
+    for trial in range(options.rounds):
         for size in SIZES:
             time.sleep(1)
-            one('warm', size)
+            one('warm', size, trial)
     process.stop()
-    logs += process.log()
+    logs += collect(process, 'warm')
     time.sleep(1)
     packets = capture.stop()
 
     # The handshake's port of every connection, as the client names it.
     mains = [int(p) for p in re.findall(r'event: open c=\w+ role=both local=\S+:(\d+) ', logs)]
-    print(f'carrier {carrier}, round trip {2 * DELAY} ms, no loss; {len(mains)} connections, '
+    if options.samples:
+        for (kind, size), group in rows.items():
+            for i, (start, end, first, done) in enumerate(group):
+                wire = [0, 0]
+                for at, down, _, length, _ in packets:
+                    if start <= at < end:
+                        wire[int(down)] += length
+                print('sample ' + json.dumps(dict(v=1, carrier=carrier, kind=kind, size_B=size,
+                      trial=trials[start], success_index=i, start_s=start, end_s=end, first_s=first, done_s=done,
+                      ip_up_B=wire[0], ip_down_B=wire[1], down_loss_pct=13 if options.loss13 else 0,
+                      handshake_ports=outbound.get('handshake_ports', 'default'))))
+        for message in failed:
+            print('failed_sample', carrier, message.split(':', 1)[0])
+    # What the router really dropped, warm-up included, and what the capture missed.
+    for device in ('mbrc', 'mbrs'):
+        sent, dropped = re.search(r'Sent \d+ bytes (\d+) pkt \(dropped (\d+)', run('tc', '-s', 'qdisc', 'show', 'dev', device, ns=R)).groups()
+        print(f'qdisc {carrier} {device} passed={sent} dropped={dropped}')
+    print(f'capture {carrier} packets={len(packets)} missed={capture.dropped}')
+    print('candidates: ports that are not a handshake\'s: other attempts, probes, paths switched to')
+    print(f'carrier {carrier}, round trip {2 * DELAY} ms, down loss {13 if options.loss13 else 0}%; {len(mains)} connections, '
           f'{len(re.findall("switched to", logs))} path switches, {len(failed)} downloads failed')
     for (kind, size), samples in rows.items():
         firsts, dones = [s[2] for s in samples], [s[3] for s in samples]
@@ -205,6 +246,9 @@ def main():
     parser.add_argument('sing_box', type=os.path.abspath)
     parser.add_argument('--mimic', default='mimic')
     parser.add_argument('--rounds', type=int, default=20)
+    parser.add_argument('--default-ports', action='store_true', help='inherit outbound handshake_ports instead of forcing 1')
+    parser.add_argument('--loss13', action='store_true', help='apply 13 percent random loss to the client-facing egress only')
+    parser.add_argument('--samples', action='store_true', help='emit per-success JSON and separate failure markers')
     options = parser.parse_args()
     failed = 0
     for carrier in ('udp', 'mambo'):

@@ -352,6 +352,9 @@ def scenario(lab, options):
     print('  ' + run('nft', 'list', 'table', 'inet', 'lab', ns=R).split('invalid')[1].splitlines()[0].strip() + ' (invalid for conntrack)')
     print('  last FEC line: ' + fec[-1].strip()[-400:])
     client.stop()
+    # With SING_BOX_MAMBO_METER=1: what mambo did with the datagrams, uploads included.
+    for line in re.findall(r'mambo_meter .*final=true.*', client.log()):
+        print('  ' + line)
     leftover = run('ss', '-Hanw', ns=C) + run('ss', '-Han0', ns=C)
     check(not leftover.strip(), f'sockets remain:\n{leftover}')
 

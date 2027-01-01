@@ -96,6 +96,20 @@ At level `info` each connection says `mambo: … established in …`.
 
 Behind a gateway that runs Mimic for the same port, connections are reset again and again: use a port that is not in its filter.
 
+Like a UDP socket, mambo reports success for datagrams it drops, and the protocol above takes them for losses on the way. To tell the two apart, start sing-box with the environment variable `SING_BOX_MAMBO_METER=1`: at level `info`, each connection then logs its counts since it was made every 5 seconds and when it is closed, as `mambo_meter …`, in `datagrams/bytes`:
+
+| Field | Datagrams |
+|---|---|
+| `req` | given to mambo. Always the sum of the fields below, up to `senderr` |
+| `submit` | taken by the system, which may still drop them |
+| `pending` | waiting for the connection to come up |
+| `mtu` | too long |
+| `full`, `expired`, `abandoned` | waited for the connection: too many, too long, or until it was closed |
+| `window`, `backoff` | the server's window was used up; the last connection was lost a moment ago |
+| `senderr` | refused by the system, for example because a queue was full |
+
+`ctrl_ok` and `ctrl_err` count segments without data. `rx_enq` and `rx_full` count incoming datagrams that were queued or found the queue full, `rx_merge` and `rx_bad` segments that could not be used. On Android the connections live in the root process, so the variable counts there.
+
 ## How it works
 
 On Windows sing-box's own WinDivert takes the segments of this one connection before the TCP stack sees them; a bound socket reserves the port. On Linux and Android a socket in repair mode does that, segments leave through a raw socket and are read from a packet socket. No firewall rule and no route is changed, and nothing remains when sing-box ends, but Windows may keep the driver loaded.

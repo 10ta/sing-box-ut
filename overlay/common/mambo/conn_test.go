@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,13 +24,17 @@ type memoryLink struct {
 
 	access sync.Mutex
 	peer   *mimictest.Peer
-	mode   string // "", "silent" or "refusing"
+	mode   string // "", "silent", "refusing", "failing" or "narrow"
 	resets int
 	sent   int
 	skew   time.Duration
 }
 
 func newMemoryLink(t *testing.T, mode string) (*memoryLink, *Conn) {
+	return newLoggedLink(t, mode, logger.NOP())
+}
+
+func newLoggedLink(t *testing.T, mode string, log logger.Logger) (*memoryLink, *Conn) {
 	l := &memoryLink{
 		address: netip.MustParseAddrPort("192.0.2.10:50000"),
 		remote:  netip.MustParseAddrPort("198.51.100.20:27031"),
@@ -39,7 +44,7 @@ func newMemoryLink(t *testing.T, mode string) (*memoryLink, *Conn) {
 	}
 	l.peer = mimictest.NewPeer(l.remote, l.address)
 	started := time.Now()
-	conn, err := newConn(Options{Logger: logger.NOP(), Remote: l.remote}, l, func() time.Duration {
+	conn, err := newConn(Options{Logger: log, Remote: l.remote}, l, func() time.Duration {
 		l.access.Lock()
 		defer l.access.Unlock()
 		return time.Since(started) + l.skew
@@ -63,6 +68,10 @@ func (l *memoryLink) send(frame []byte) error {
 	switch l.mode {
 	case "silent":
 		return nil
+	case "failing":
+		return syscall.ENOBUFS
+	case "narrow":
+		return errTooBig
 	case "refusing": // the answer of a TCP stack with nobody listening
 		w, _ := mimictest.Read(l.address.Addr(), l.remote.Addr(), segment)
 		if w.Flags&RST == 0 {

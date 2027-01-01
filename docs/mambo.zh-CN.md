@@ -96,6 +96,20 @@ hachimi outbound ─ mambo ═ TCP-shaped segments ═ Mimic ─ hachimi inbound
 
 如果所在网关也对同一端口运行 Mimic，连接会反复被重置：换一个不在网关过滤规则中的端口。
 
+和 UDP 套接字一样，mambo 自己丢弃的数据报也会报告发送成功，上层协议只会当成线路丢包。要区分两者，启动 sing-box 时设置环境变量 `SING_BOX_MAMBO_METER=1`：`info` 级别下，每条连接每 5 秒和关闭时各输出一行 `mambo_meter …`，是建立以来的累计值，格式为 `数据报数/字节数`：
+
+| 字段 | 数据报 |
+|---|---|
+| `req` | 交给 mambo 的。始终等于下面各项之和，到 `senderr` 为止 |
+| `submit` | 系统已接收，之后仍可能被系统丢弃 |
+| `pending` | 正在等连接建立 |
+| `mtu` | 太长 |
+| `full`、`expired`、`abandoned` | 等连接建立时：排队太多、等得太久、连接关闭 |
+| `window`、`backoff` | 服务端窗口用完；上一条连接刚断开不久 |
+| `senderr` | 系统拒绝发送，例如队列已满 |
+
+`ctrl_ok` 和 `ctrl_err` 是不带数据的段。`rx_enq` 和 `rx_full` 是收到后已排队、队列已满的数据报，`rx_merge` 和 `rx_bad` 是无法使用的段。Android 上连接在 root 进程里，变量要对它生效。
+
 ## 工作原理
 
 在 Windows 上，sing-box 自带的 WinDivert 在 TCP 协议栈之前截取这一条连接的报文段，一个已绑定的套接字占住端口。在 Linux 和 Android 上，由处于 repair 模式的套接字占住端口，发送用 raw 套接字，接收用 packet 套接字。不改防火墙规则和路由，sing-box 结束后不留任何东西，只是 Windows 可能仍保持驱动加载。

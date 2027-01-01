@@ -108,6 +108,8 @@ type Conn struct {
 	tooLong sync.Once
 	merged  sync.Once
 	cut     sync.Once
+
+	meter *localMeter // nil if off
 }
 
 // Dial reserves a port and starts to receive on it. It sends nothing.
@@ -143,6 +145,8 @@ func newConn(options Options, link link, clock func() time.Duration, tick time.D
 	}
 	now := clock()
 	c.session = NewSession(now, uint16(min(c.limit, 0xffff)), rand.Uint32)
+	c.meter = newMeter(now)
+	c.session.meter = c.meter
 	go c.receive()
 	go c.maintain(now)
 	return c, nil
@@ -178,6 +182,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 	if c.closed {
 		return 0, c.err
 	}
+	c.meter.write(len(p))
 	if len(p) > c.limit {
 		c.oversize(len(p))
 		return len(p), nil
@@ -193,16 +198,20 @@ func (c *Conn) transmit(now time.Duration, frame, datagram []byte) {
 	c.flush()
 	c.pace()
 	if verdict != Transmit {
+		c.meter.decided(verdict, len(datagram))
 		return
 	}
 	copy(frame[DatagramOffset:], datagram)
 	err := c.link.send(c.flow.Encode(frame, len(datagram), header))
 	if errors.Is(err, errTooBig) {
 		c.oversize(len(datagram))
+		return
 	}
+	c.meter.sent(len(datagram), err)
 }
 
 func (c *Conn) oversize(n int) {
+	c.meter.tooLong(n)
 	c.tooLong.Do(func() {
 		c.logger.Debug("mambo: ", c.flow.Local, ": dropping a datagram of ", n, " bytes: the path takes ", c.limit)
 	})
@@ -211,7 +220,7 @@ func (c *Conn) oversize(n int) {
 // flush sends the control segments the session asks for.
 func (c *Conn) flush() {
 	for _, control := range c.session.Controls() {
-		_ = c.link.send(c.flow.EncodeControl(c.control[:0], control))
+		c.meter.sentControl(c.link.send(c.flow.EncodeControl(c.control[:0], control)))
 	}
 }
 
@@ -225,14 +234,17 @@ func (c *Conn) receive() {
 
 func (c *Conn) segment(r received) {
 	if !r.verified && !c.flow.Verify(r.tcp) {
+		c.meter.receive(rxInvalid)
 		return
 	}
 	segment, err := Parse(r.tcp)
 	if err != nil {
+		c.meter.receive(rxInvalid)
 		return
 	}
 	if r.segmentSize == 0 && segment.Len() > c.limit {
 		// Longer than any packet: several merged, their bounds lost.
+		c.meter.receive(rxMerged)
 		c.merged.Do(func() {
 			c.logger.Warn("mambo: the network adapter merges incoming segments, which destroys the datagrams in them; " +
 				"turn off receive segment coalescing (RSC, LRO) in its advanced settings")
@@ -277,7 +289,9 @@ func (c *Conn) inbound(segment *Segment) {
 	_, _ = datagram.Write(data)
 	select {
 	case c.incoming <- datagram:
+		c.meter.receive(rxQueued)
 	default:
+		c.meter.receive(rxFull)
 		datagram.Release()
 	}
 }
@@ -348,7 +362,11 @@ func (c *Conn) maintain(last time.Duration) {
 		c.flush()
 		c.pace()
 		pause := c.session.Pause(now)
+		counts := c.meterLine(now, false)
 		c.access.Unlock()
+		if counts != "" {
+			c.logger.Info(counts)
+		}
 		if slept > sleepGap {
 			c.logger.Debug("mambo: ", c.flow.Local, " => ", c.flow.Remote, " starts again after a sleep of ", slept.Round(time.Second))
 		}
@@ -359,8 +377,8 @@ func (c *Conn) maintain(last time.Duration) {
 // fail closes the connection for a reason. Only the first one counts.
 func (c *Conn) fail(reason error) {
 	c.access.Lock()
-	defer c.access.Unlock()
 	if c.closed {
+		c.access.Unlock()
 		return
 	}
 	c.closed, c.err = true, reason
@@ -368,6 +386,11 @@ func (c *Conn) fail(reason error) {
 	c.flush()
 	_ = c.link.close()
 	close(c.done)
+	counts := c.meterLine(c.clock(), true)
+	c.access.Unlock()
+	if counts != "" {
+		c.logger.Info(counts) // before Close returns: the program may end then
+	}
 }
 
 func (c *Conn) Close() error {

@@ -128,6 +128,8 @@ type Session struct {
 	held      []held
 	heldBytes int
 	controls  []Control
+
+	meter *localMeter // nil if off
 }
 
 func NewSession(now time.Duration, mss uint16, rand func() uint32) *Session {
@@ -230,6 +232,7 @@ func (s *Session) hold(now time.Duration, datagram []byte) Verdict {
 func (s *Session) dropOld(now time.Duration) {
 	old := 0
 	for old < len(s.held) && now-s.held[old].at > maxHeldAge {
+		s.meter.waitedTooLong(len(s.held[old].data))
 		s.heldBytes -= len(s.held[old].data)
 		old++
 	}
@@ -411,6 +414,7 @@ func (s *Session) lost(now time.Duration, event Event) Event {
 		s.failures = min(s.failures+1, backoffSteps-1)
 	}
 	s.state = Idle
+	s.meter.abandon(s.held)
 	s.held, s.heldBytes = nil, 0
 	return event
 }
@@ -466,5 +470,6 @@ func (s *Session) Close() {
 		s.control(RST, s.seq, 0, 0)
 	}
 	s.state = Idle
+	s.meter.abandon(s.held)
 	s.held, s.heldBytes = nil, 0
 }

@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [carrier, split, ledger]
+        part: [carrier, split, ledger, meter]
     name: ${{ matrix.part == 'carrier' && 'interop' || matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -144,7 +144,7 @@ jobs:
         env:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'carrier' }}
-        run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box
+        run: sudo env SING_BOX_MAMBO_METER=1 timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box
       - name: The same over the original client
         env:
           REPORT: 1
@@ -195,6 +195,28 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'ledger' }}
         run: sudo timeout -s INT -k 30 780 python3 test/mambo/ledger.py dist/sing-box
+      # Does every connection account for each datagram it was given? Three
+      # rounds say nothing about speed.
+      - name: What mambo drops by itself
+        env:
+          REPORT: 1
+        if: matrix.part == 'meter'
+        run: |
+          mkdir meter
+          for loss in 0 13; do
+            log=meter/loss$loss.log
+            flags=(--default-ports --samples --rounds 3)
+            [ "$loss" = 0 ] || flags+=(--loss13)
+            sudo env SING_BOX_MAMBO_METER=1 timeout -s INT -k 30 300 \
+              python3 test/mambo/ledger.py dist/sing-box "${flags[@]}" > "$log" 2>&1 || { tail -n 80 "$log"; exit 1; }
+            python3 test/mambo/audit.py "$log" --rounds 3 --loss "$loss" --json "${log%.log}.json"
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.part == 'meter' }}
+        with:
+          name: mambo-meter
+          path: meter/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.part == 'carrier' }}
         with:
