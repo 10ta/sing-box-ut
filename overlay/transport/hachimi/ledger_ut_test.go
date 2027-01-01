@@ -93,12 +93,24 @@ type ledgerRelay struct {
 	done     chan struct{}
 
 	mu        sync.Mutex
+	rate      float64       // bytes a second the downlink passes, IPv4 and UDP headers included; 0: any
+	room      time.Duration // the most it queues
+	free      time.Time     // when it has sent all it holds
+	full      uint64        // dropped for want of room
+	flight    []ledgerFlight
+	watching  bool // fills flight
 	rand      *rand.Rand
 	paths     []*ledgerPath // in the order they appeared
 	ports     []int         // of their client
 	sockets   []*net.UDPConn
 	upstreams map[string]*net.UDPConn
 	byClient  map[string]*ledgerPath
+}
+
+// ledgerFlight is one datagram that the server put on the wire.
+type ledgerFlight struct {
+	at    time.Time
+	bytes int
 }
 
 type ledgerDatagram struct {
@@ -155,7 +167,7 @@ func (r *ledgerRelay) line(queue <-chan ledgerDatagram) {
 	}
 }
 
-func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, loss float64, queue chan<- ledgerDatagram, send func([]byte) (int, error)) {
+func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, down bool, queue chan<- ledgerDatagram, send func([]byte) (int, error)) {
 	now := time.Now()
 	data = slices.Clone(data)
 	kind := byte(0)
@@ -172,10 +184,29 @@ func (r *ledgerRelay) take(codec *meowCodec, flow *ledgerFlow, data []byte, loss
 	r.mu.Lock()
 	flow.in[kind] += uint64(len(data))
 	flow.inPackets[kind]++
-	drop := loss > 0 && r.rand.Float64() < loss
+	drop, due := false, now
+	if down {
+		size := len(data) + 28
+		if r.watching {
+			r.flight = append(r.flight, ledgerFlight{now, size})
+		}
+		if r.rate > 0 {
+			if r.free.Before(now) {
+				r.free = now
+			}
+			if drop = r.free.Sub(now) > r.room; drop {
+				r.full++
+			} else {
+				r.free = r.free.Add(time.Duration(float64(size) / r.rate * float64(time.Second)))
+				due = r.free
+			}
+		}
+		// What is lost is lost behind the bottleneck.
+		drop = drop || r.loss > 0 && r.rand.Float64() < r.loss
+	}
 	r.mu.Unlock()
 	if !drop {
-		queue <- ledgerDatagram{data, now.Add(r.delay), kind, flow, send}
+		queue <- ledgerDatagram{data, due.Add(r.delay), kind, flow, send}
 	}
 }
 
@@ -203,7 +234,7 @@ func (r *ledgerRelay) loop() {
 			go r.back(path, upstream, client)
 		}
 		r.mu.Unlock()
-		r.take(r.fromUp, &path.up, buffer[:n], 0, r.upQueue, upstream.Write)
+		r.take(r.fromUp, &path.up, buffer[:n], false, r.upQueue, upstream.Write)
 	}
 }
 
@@ -214,7 +245,7 @@ func (r *ledgerRelay) back(path *ledgerPath, upstream *net.UDPConn, client *net.
 		if err != nil {
 			return
 		}
-		r.take(r.fromDown, &path.down, buffer[:n], r.loss, r.dnQueue, func(b []byte) (int, error) { return r.listener.WriteToUDP(b, client) })
+		r.take(r.fromDown, &path.down, buffer[:n], true, r.dnQueue, func(b []byte) (int, error) { return r.listener.WriteToUDP(b, client) })
 	}
 }
 
@@ -284,8 +315,14 @@ type ledger struct {
 
 func startLedger(t *testing.T, ctx context.Context, delay time.Duration, loss float64) *ledger {
 	t.Helper()
+	return startLedgerWith(t, ctx, delay, loss, 100)
+}
+
+// startLedgerWith takes the max_mbps of the server.
+func startLedgerWith(t *testing.T, ctx context.Context, delay time.Duration, loss float64, mbps uint64) *ledger {
+	t.Helper()
 	l := &ledger{watch: new(atomic.Pointer[connWatch]), serverLogs: new(testLogger), clientLogs: new(testLogger)}
-	server := startLoggedService(t, ctx, fecMode, ledgerHandler{watch: l.watch}, nil, "127.0.0.1:0", 100, false, l.serverLogs, true)
+	server := startLoggedService(t, ctx, fecMode, ledgerHandler{watch: l.watch}, nil, "127.0.0.1:0", mbps, false, l.serverLogs, true)
 	l.relay = startLedgerRelay(t, server, fecMode.meow, delay, loss)
 	l.options = tracedOptions(t, ctx, fecMode, M.SocksaddrFromNet(l.relay.listener.LocalAddr()), l.clientLogs)
 	l.options.ChromeParrot = true
