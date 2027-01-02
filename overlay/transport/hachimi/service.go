@@ -322,9 +322,8 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 			return err
 		}
 		s.watch.paired(time.Since(start), "after the request for %s its download stream came", destination)
-		// Both connections of a pair come from one client: what one supports, the other does.
-		pair := &splitServerConn{serverConn: serverConn{Stream: half.stream, quicConn: s.quicConn, watch: half.watch}, upload: stream}
-		pair.startup.init(half.stream, s.congestion.StreamStartup)
+		pair := &splitServerConn{serverConn: serverConn{Stream: half.stream, quicConn: half.quicConn, watch: half.watch}, upload: stream}
+		pair.startup.init(half.stream, half.startup)
 		pair.target = s.watch.target(destination)
 		conn = pair
 	} else {
@@ -365,7 +364,7 @@ func (s *serverSession[U]) closeWithError(err error) {
 
 type serverConn struct {
 	*quic.Stream
-	quicConn        *quic.Conn
+	quicConn        *quic.Conn  // of Stream
 	interrupted     atomic.Bool // interrupt_ut.go
 	writeAccess     sync.Mutex
 	startup         streamStartup

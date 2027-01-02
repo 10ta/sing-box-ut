@@ -295,10 +295,13 @@ func (s *serverSplit) endMeeting(streamID uint64) {
 	s.access.Unlock()
 }
 
-// downloadHalf is a stream of the download connection, and who watches it.
+// downloadHalf is a stream of the download connection, with what writing to it
+// goes by: that connection and its inbound, which the upload's may differ from.
 type downloadHalf struct {
-	stream *quic.Stream
-	watch  *connWatch
+	stream   *quic.Stream
+	quicConn *quic.Conn
+	watch    *connWatch
+	startup  bool // stream_startup
 }
 
 // bring hands over a stream of the download connection.
@@ -356,7 +359,7 @@ func (s *serverSession[U]) handleDownloadStream(stream *quic.Stream) error {
 		return E.Cause(err, "read download request")
 	}
 	start := time.Now()
-	err = s.split.bring(streamID, downloadHalf{stream, s.watch})
+	err = s.split.bring(streamID, downloadHalf{stream, s.quicConn, s.watch, s.congestion.StreamStartup})
 	if err == nil {
 		s.watch.paired(time.Since(start), "after download stream %d the request came", streamID)
 	}
