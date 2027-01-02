@@ -126,14 +126,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
-	adapterBase := outbound.NewAdapterWithDialerOptions(C.TypeHachimi, tag, networkList, options.DialerOptions)
-	if d := options.Download; d != nil && d.Dialer != nil {
-		if dep := d.Dialer.Detour.Tag; dep != "" && dep != options.Detour.Tag {
-			adapterBase = outbound.NewAdapter(C.TypeHachimi, tag, networkList, append(adapterBase.Dependencies(), dep))
-		}
-	}
 	return &Outbound{
-		Adapter: adapterBase,
+		Adapter: outbound.NewAdapter(C.TypeHachimi, tag, networkList, dependencies(options)),
 		logger:  logger,
 		client:  client,
 

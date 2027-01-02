@@ -24,6 +24,7 @@ Run from the repository root.
 | WARP end to end (local fake edge) | in `work/`: `go test -count=1 -race -tags "with_quic,with_utls,badlinkname,tfogo_checklinkname0" ./protocol/masque/ -ldflags "$(cat release/LDFLAGS)" -run TestWARP -v` |
 | Interop | `test/interop/run.sh ./sing-box xray-bin/xray` (ends with `PASS`; one case: add `stream-up:h3`) |
 | Client examples | `python3 test/check-examples.py ./sing-box` (ends with `PASS`) |
+| Hachimi with two entrances | `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box` (loopback, seconds); as root, every host in a namespace: `python3 -I test/hachimi-split-net.py --binary ./sing-box --modes HH --jobs 4` (one part: `--exit B --part up`; modes with M need `--mimic`) |
 | Pack a .deb | `scripts/package-deb.sh work sing-box amd64 1.15.0-beta.5-ut out.deb` |
 | Review what the reference projects changed (every 3 days) | the `upstream-review` skill in `.claude/skills/`; `scan.sh` there lists the new commits, the pins that fell behind and projects missing from its `sources.tsv` |
 | Record a possible direction, a measurement or a deployment in the development tree | section 7 of the same skill: find the branch it belongs to first, and write it down before reporting |

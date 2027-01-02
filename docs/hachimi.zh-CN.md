@@ -86,12 +86,69 @@
 | `server_port` | 必填 | 下载用的端口 |
 | `mambo` | `false` | 不沿用出站的设置 |
 
-其余设置（密码、`obfs`、`tls`、`max_mbps`、`path_selection` 和其他拨号选项）都写在出站上，两条共用。服务端不用加设置，只要两个端口各有一个入站，用户和 `obfs` 相同，并在同一个进程里。Mimic 接管的端口只能给 `mambo` 用，所以两种混搭需要两个入站。
+其余设置（密码、`obfs`、`tls`、`max_mbps`、`path_selection` 和其他拨号选项）都写在出站上，两条共用；下载要用不同的值时，见[下载单独设置](#下载单独设置)。服务端不用加设置，只要两个端口各有一个入站，用户和 `obfs` 相同，并在同一个进程里。Mimic 接管的端口只能给 `mambo` 用，所以两种混搭需要两个入站。
 
 - 每条都是完整的连接，各自握手，各有拥塞控制、FEC 和选路。下载的确认包走下载那条连接：下载用普通 UDP 时，仍有少量 UDP 上行。
 - 两条同时建立，服务端按一个只在加密层内出现的随机 ID 配对。任何一条建不起来或断开，另一条也随之结束，不会退回单条连接。
 - 两端都要用支持此选项的版本。服务端太旧时报 `the server does not support download on a connection of its own`，出站不可用。
 - 不能与 `server_ports` 同用。
+
+### 下载单独设置
+
+两个入站的混淆密码、证书或限速不同时，在 `download` 里再写一份。都可省略；写了的对象整个替换出站上的同名对象，不逐项合并，也不影响上传。
+
+| 字段 | 省略时 | 写上时 |
+|---|---|---|
+| `obfs` | 同出站 | 与下载入站一致，包括 `fec`。不能用它关掉混淆 |
+| `tls` | 同出站 | 验证下载入站的证书；没写 `server_name` 时用下载的服务器地址 |
+| `path_selection` | 同出站 | `{}` 为关闭 |
+| `handshake_ports` | 同出站 | 1–4 |
+| `queue_target`、`experimental_congestion` | 同出站 | 只管客户端在下载连接上发出的那一点 |
+| `max_mbps` | 和上传合用一个限额 | 自己的限额，`0` 为不限。仍是客户端发出的；下载本身由服务端入站的 `max_mbps` 限制 |
+| `dialer` | 同出站 | 拨号选项，如 `detour`、`bind_interface`、`domain_resolver`。`mambo` 只写在 `download` 里，写进 `dialer` 会报错 |
+
+密码、`network`、Chrome 模式和 QUIC 窗口没有单独设置。旧版本不认这些字段，会拒绝整份配置：退回旧版前，先删掉它们，并把两个入站改回相同的设置。
+
+### 两台入口，一处出口
+
+两条连接可以从不同的机器进来：A 收上传，B 出下载，再由其中一台（或第三台 C）运行两个 hachimi 入站。配对表在进程内存里，所以两个入站必须在同一个进程；别的机器只转发 UDP，用 sing-box 自带的 `direct` 入站即可。
+
+| 出口 | 上传 | 下载 | 只转发的机器 |
+|---|---|---|---|
+| A | 客户端 → A → 目标 | 目标 → A → B → 客户端 | B |
+| B | 客户端 → A → B → 目标 | 目标 → B → 客户端 | A |
+| C | 客户端 → A → C → 目标 | 目标 → C → B → 客户端 | A、B |
+
+主要是下载就让 B 出口，大流量不绕路；主要是上传就让 A 出口。B 出口时，A 上的完整配置（地址换成自己的）：
+
+```json
+{
+  "log": { "level": "info" },
+  "inbounds": [
+    {
+      "type": "direct",
+      "tag": "relay-up",
+      "listen": "10.30.0.11",
+      "listen_port": 27031,
+      "network": "udp",
+      "udp_timeout": "5m",
+      "override_address": "10.30.0.12",
+      "override_port": 27033
+    }
+  ],
+  "outbounds": [{ "type": "direct", "tag": "out" }],
+  "route": { "final": "out" }
+}
+```
+
+B 上是两个普通的 hachimi 入站：27033 收 A 转来的上传，27032 直接给客户端下载。客户端的 `server`、`server_port` 填 A 的 27031，`download` 填 B 的 27032，`tls.server_name` 对应 B 的证书。`test/hachimi-split-lab.py generate` 能一次生成全套配置。
+
+- 转发机没有密码和证书，也解不开内容。它的端口不验证来源，用防火墙只放行自己的客户端；出口的后端端口只放行转发机。
+- 出口看到的来源是转发机的地址。按来源 IP 写的规则、日志和限速会把所有客户端当成一个；重新连接时参考的“上次速度”也按用户加地址记，同一用户的几台设备会共用。
+- 每个源端口在转发机上各占一个套接字，所以选路照常有效。`udp_timeout`（默认 5 分钟）到期的，要等下一个新来源出现才回收，最多保留 1024 个。映射被回收后客户端不用重连，出口会跟随新端口。
+- 某一段不通时，两条连接约 30 秒后一起结束，恢复后下一个请求重新配对。不会改走另一台。
+- 走 `mambo` 的那条，它的**入口机**要运行 Mimic；转给出口的已经是普通 UDP。不能用 TCP 反向代理代替。
+- 换出口要重新生成并同时替换所有机器的配置。撤掉转发机前，先把客户端改回直连同一进程的两个端口，确认新连接正常。
 
 ## 多端口握手
 
@@ -234,6 +291,13 @@ client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi
 ```sh
 HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp" -ldflags "$(cat release/LDFLAGS)" ./transport/hachimi/ -run '^Test(WireMeter|UploadAcrossSwitch|PathActivity|PathLimits|MeowAdaptiveMTU|LoadedFirstByte)$'
 ```
+
+### 两台入口的实验网
+
+- `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box`：三种出口各在本机回环跑一遍，几秒钟，只说明配置能通。
+- `python3 -I test/hachimi-split-net.py --binary ./sing-box`（root）：A、B、C、客户端、目标各在一个网络命名空间，链路有延迟和丢包。逐项检查内容、目标看到的来源、两条腿各自切路、转发机的端口映射、断线和重启。`--family 6` 为 IPv6；带 M 的组合要用 `--mimic` 指定 Mimic，否则记为 `NOT RUN`。
+
+它们只在隔离环境里运行，不能说明公网上的表现。
 
 ### 双层隧道实验
 

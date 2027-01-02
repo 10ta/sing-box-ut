@@ -439,6 +439,11 @@ jobs:
         run: test/naive-start.sh pkg/usr/bin/sing-box pkg/usr/lib/libcronet.so
       - name: Inbound on a WireGuard interface
         run: sudo test/wireguard-bind.sh pkg/usr/bin/sing-box
+      - name: Hachimi with two entrances
+        run: |
+          set -euo pipefail
+          python3 -I test/hachimi-split-lab.py smoke --binary pkg/usr/bin/sing-box
+          sudo python3 -I test/hachimi-split-net.py --binary pkg/usr/bin/sing-box --modes HH --family 4 6 --jobs 4
 
   android:
     name: Android arm64-v8a

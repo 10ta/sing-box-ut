@@ -17,6 +17,7 @@ on:
       - overlay/transport/hachimi/**
       - patches/0009-mambo.patch
       - test/mambo/**
+      - test/hachimi-split-*
       - upstream.ref
       - .github/workflows/mambo.yml
   workflow_dispatch:
@@ -107,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [carrier, split, ledger, meter]
+        part: [carrier, split, relay, ledger, meter]
     name: ${{ matrix.part == 'carrier' && 'interop' || matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -180,6 +181,11 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'split' }}
         run: sudo timeout -s INT -k 30 400 python3 test/mambo/e2e.py dist/sing-box --split --carrier udp
+      - name: Two entrances, one exit
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'relay' }}
+        run: sudo python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3
       # Numbers, not limits: compare them with those of an earlier run.
       - name: Download ledger, counters against the wire
         env:

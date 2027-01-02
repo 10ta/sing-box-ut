@@ -82,3 +82,18 @@ func configureDownloadLeg(ctx context.Context, logger log.ContextLogger, base op
 	}
 	return nil
 }
+
+// dependencies are the outbounds that either connection goes through: they
+// start first, and a circle is refused.
+func dependencies(options option.HachimiOutboundOptions) []string {
+	var tags []string
+	if tag := options.Detour.Tag; tag != "" {
+		tags = append(tags, tag)
+	}
+	if d := options.Download; d != nil && d.Dialer != nil {
+		if tag := d.Dialer.Detour.Tag; tag != "" && tag != options.Detour.Tag {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
