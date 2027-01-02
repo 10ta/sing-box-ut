@@ -526,7 +526,7 @@ def switching(net, layout, app, leg):
         wait('the sessions', lambda: len(tcp.times) > 3 and len(udp.times) > 3)
         net.put(SLOW, leg, layout.family, old)
         start = time.monotonic()
-        wait(f'a path switch of {leg}', lambda: layout.switches(leg) > before, 40)
+        wait(f'a path switch of {leg}', lambda: layout.switches(leg) > before, 80)  # down has few samples of its RTT
         took = time.monotonic() - start
         left = int(re.findall(r'switched to #\d+ \S+ (\d+)ms', layout.of(leg))[-1])
         # The median of before and after; a relayed path takes 4 links there and back.

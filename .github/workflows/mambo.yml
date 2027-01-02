@@ -8,6 +8,7 @@ on:
     branches-ignore: [dashboard-pages]
     paths:
       - overlay/common/dialer/**
+      - overlay/common/listener/**
       - overlay/common/mambo/**
       - overlay/common/tlsspoof/**
       - overlay/common/windivert/**
@@ -185,7 +186,7 @@ jobs:
         env:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'relay' }}
-        run: sudo python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3
+        run: sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3
       # Numbers, not limits: compare them with those of an earlier run.
       - name: Download ledger, counters against the wire
         env:
