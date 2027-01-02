@@ -711,8 +711,9 @@ REFUSED = {
     'TLS that is off': ({'tls': {'enabled': False}}, r'download: tls\.enabled required'),
     'FEC with adaptive_mtu': ({'obfs': {'type': 'meow', 'password': 'x', 'fec': True, 'adaptive_mtu': True}}, 'fec cannot be combined with adaptive_mtu'),
     'two candidates for Chrome': ({'path_selection': {'enabled': True, 'candidates': 2}}, 'path_selection: candidates must be 1 with the Chrome parrot'),
-    'an unknown detour': ({'dialer': {'detour': 'nobody'}}, r'dependency\[nobody\] not found'),
-    'itself as detour': ({'dialer': {'detour': 'pair'}}, 'circular outbound dependency'),
+    # Without mambo, which refuses every detour first.
+    'an unknown detour': ({'mambo': False, 'dialer': {'detour': 'nobody'}}, r'dependency\[nobody\] not found'),
+    'itself as detour': ({'mambo': False, 'dialer': {'detour': 'pair'}}, 'circular outbound dependency'),
 }
 
 
