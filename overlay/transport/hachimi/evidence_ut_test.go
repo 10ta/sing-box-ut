@@ -356,6 +356,7 @@ func TestEvidenceRecords(t *testing.T) {
 		{&quic.ApplicationError{Remote: true, ErrorMessage: "secret"}, "peer_closed"},
 		{fmt.Errorf("secret: %w", io.EOF), "closed"},
 		{errNoSplit, "no_split"},
+		{E.Cause(silentError{errors.New("nothing for 30s")}, "secret"), "silent"},
 		{errors.New("secret"), "other"},
 	} {
 		if got := evidenceReason(test.err); got != test.want {

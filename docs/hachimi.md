@@ -332,7 +332,7 @@ It prints five things: what ran, whether the business was right, which limits we
 
 | Record | Answers |
 |---|---|
-| `open`, `fail`, `close` | which connection came up, how long each stage took, who ended it and why |
+| `open`, `fail`, `close` | which connection came up, how long each stage took, who ended it and why, and for how long nothing had arrived on it: of two legs, which one went first |
 | `link`, `pair` | which of the client's connections is which of the server's, and whether both legs were there |
 | `stream` | bytes of the application at either end of a TCP connection, when they came, and how the download ended |
 | `sum`, `path`, `seal` | totals of the application, QUIC and FEC for each leg; where a path switch falls; the end of a phase |

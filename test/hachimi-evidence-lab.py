@@ -220,6 +220,9 @@ def problems(report):
     cut = runs['cut']
     if '两条腿都重新建立' not in claims(cut):
         bad.append(f'cut: no recovery: {claims(cut)}')
+    quiet = {leg: ends.get('client_close', {}).get('quiet_us') or 0 for leg, ends in (cut['pairs'][0]['legs'] if cut['pairs'] else {}).items()}
+    if not quiet.get('down', 0) > 20e6 > quiet.get('up', 20e6):
+        bad.append(f'cut: which leg went first: {quiet}')
     first = cut['pairs'][0]['pair'] if cut['pairs'] else None
     late = [fact for fact in cut['facts'] if fact['source'] == tool.CLIENT and fact['kind'] == 'close' and fact['pair'] == first]
     if {fact['leg'] for fact in late} != {'up', 'down'} or any(fact['brought_by'] in (None, first) for fact in late):

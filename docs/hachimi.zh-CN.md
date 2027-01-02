@@ -332,7 +332,7 @@ hachimi-evidence export /var/lib/sing-box/evidence.jsonl --output hachimi-eviden
 
 | 记录 | 回答什么 |
 |---|---|
-| `open`、`fail`、`close` | 哪条连接建成了，各阶段用了多久，谁断的、为什么 |
+| `open`、`fail`、`close` | 哪条连接建成了，各阶段用了多久，谁断的、为什么，断开时已多久没收到包：两条腿里哪条先断由此看出 |
 | `link`、`pair` | 客户端的哪条连接对应服务端的哪条，两条腿是否都在 |
 | `stream` | 一条 TCP 连接两端各自的业务字节、到达时间，下载怎么结束的 |
 | `sum`、`path`、`seal` | 每条腿的业务、QUIC、FEC 累计值；切路发生在哪里；一个阶段的结尾 |

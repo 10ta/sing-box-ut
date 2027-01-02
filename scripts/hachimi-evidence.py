@@ -234,7 +234,7 @@ class Run:
                 legs.setdefault(line['rec']['leg'], {})[f'{side}_open'] = self.fact(line, pair)
         for side, lines in (('server', server.of('close', pair['c'])), ('client', ends)):
             for line in lines:
-                legs.setdefault(line['rec']['leg'], {})[f'{side}_close'] = dict(fact=self.fact(line, pair), by=word(line, 'by'), reason=word(line, 'reason'))
+                legs.setdefault(line['rec']['leg'], {})[f'{side}_close'] = dict(fact=self.fact(line, pair), by=word(line, 'by'), reason=word(line, 'reason'), quiet_us=number(line, 'quiet_us'))
         for line in [*pair['links'], *server.of('pair', pair['c']), *(line for kind in ('pair', 'path', 'seal') if theirs for line in client.of(kind, pair['there']))]:
             self.fact(line, pair)
         whole = set(legs) in ({'both'}, {'up', 'down'})
@@ -279,10 +279,17 @@ class Run:
                 self.finding(pair['name'], f'流 {ref} 没有正常结束：客户端 {ends[0]}，服务端 {ends[1]}；服务端写出 {row["down"][0]} 字节，客户端读到 {row["down"][1]} 字节',
                              'corroborated', facts)
             rows.append(facts)
-        if ours.keys() - theirs.keys() and client:
+        # A record that the limit has left out is counted, and not missing. A
+        # stream that got no answer need never have been whole at the server.
+        left_out = {who: max([number(line, 'streams_omitted') or 0 for (side, _), line in self.totals(pair).items() if side == who], default=0) for who in ('client', 'server')}
+        alone = [theirs[ref] for ref in sorted(theirs.keys() - ours.keys())]
+        silent = [line for line in alone if not number(line, 'down_bytes') and number(line, 'reply_us') is None]
+        if client and len(ours.keys() - theirs.keys()) > left_out['client']:
             missing.append('client_stream')
-        if theirs.keys() - ours.keys():
+        if len(alone) - len(silent) > left_out['server']:
             missing.append('server_stream')
+        if silent:
+            self.finding(pair['name'], f'{len(silent)} 条流在客户端没有得到任何回应，服务端也没有它们的记录', 'direct', [self.fact(line, pair) for line in silent[:20]])
         for line in [*(ours[ref] for ref in sorted(ours.keys() - theirs.keys())), *(theirs[ref] for ref in sorted(theirs.keys() - ours.keys()))]:
             self.fact(line, pair)
         if both and delivered:
@@ -307,7 +314,7 @@ class Run:
         rows = []
         for (side, leg), line in sorted(self.totals(pair).items()):
             rows.append(dict(side=side, leg=leg, fact=self.fact(line, pair), counter_kind='total',
-                             **{name: value for name, value in line['rec']['n'].items() if name != 'life_us'}))
+                             **{name: value for name, value in line['rec']['n'].items() if name not in ('life_us', 'quiet_us')}))
         return rows
 
     # ---- the run ----
@@ -388,7 +395,8 @@ class Run:
             good = next((other for other in pairs[i + 1:] if other['client'] and other['client'] == pair['client'] and other['complete'] and other['streams']['both']
                          and (other['streams']['down_delivered_bytes'] or other['streams']['up_delivered_bytes'])), None)
             facts = [close['fact'] for close in lost]
-            reasons = '、'.join(sorted({f'{close["by"]}/{close["reason"]}' for close in lost}))
+            quiet = [f'{leg} {ends["client_close"]["quiet_us"] / 1e6:.0f} 秒' for leg, ends in sorted(pair['legs'].items()) if ends.get('client_close', {}).get('quiet_us') is not None]
+            reasons = '、'.join(sorted({f'{close["by"]}/{close["reason"]}' for close in lost})) + (f'；断开时客户端已多久没收到包：{"，".join(quiet)}' if quiet else '')
             if good:
                 opened = [leg[key] for leg in good['legs'].values() for key in ('client_open', 'server_open') if key in leg]
                 self.finding(good['pair'], f'{pair["pair"]} 中断（{reasons}）后，{good["pair"]} 两条腿都重新建立，并有两端都记下的新业务', 'corroborated', facts + opened)
@@ -605,6 +613,24 @@ def self_test():
     story.server('stream', c1, 'both', dict(ref=4, up_bytes=9, down_bytes=5, open_us=5), dict(end='complete'))
     _, run = told(story)
     assert run['coverage']['clients'][0]['tail'] == 'unknown' and {'client_stream', 'client_end_watermark'} <= set(run['missing']), run['missing']
+    # One that nobody answered is no gap, one that was answered is; one that
+    # the limit left out on either side is none.
+    for more, missing in ((dict(), False), (dict(down_bytes=7, reply_us=3), True)):
+        story = Story()
+        made = story.pair(c1, t1, seal=False)
+        made.append(story.record('b' * 16, 'stream', t1, 'both', dict(ref=8, up_bytes=9, down_bytes=0, open_us=5) | more, dict(end='error')))
+        made.append(story.record('b' * 16, 'seal', t1, 'both', dict(streams=2, udp_sessions=0)))
+        story.client(*made)
+        _, run = told(story)
+        assert ('server_stream' in run['missing']) == missing == (run['evidence'] != 'PASS') and ('没有得到任何回应' in claims(run)) != missing, run['missing']
+    story = Story()
+    made = story.pair(c1, t1, seal=False)
+    story.server('stream', c1, 'both', dict(ref=4, up_bytes=9, down_bytes=5, open_us=5), dict(end='complete'))
+    made.append(story.record('b' * 16, 'sum', t1, 'up', dict(app_tx=18, streams=2, streams_omitted=1)))
+    made.append(story.record('b' * 16, 'seal', t1, 'both', dict(streams=2, udp_sessions=0)))
+    story.client(*made)
+    _, run = told(story)
+    assert run['evidence'] == 'PASS' and run['pairs'][0]['streams']['not_recorded'] == 1, run['missing']
     story = Story()
     story.pair(c1, t1)
     _, run = told(story)

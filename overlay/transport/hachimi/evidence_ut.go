@@ -98,7 +98,7 @@ var evidenceKinds = map[string][]string{
 	"stream": {"ref", "up_bytes", "down_bytes", "reply_us", "dial_us", "first_us", "last_us", "gap_us", "open_us"},
 	"sum":    evidenceTotals,
 	"seal":   {"streams", "udp_sessions"},
-	"close":  append([]string{"life_us"}, evidenceTotals...),
+	"close":  append([]string{"life_us", "quiet_us"}, evidenceTotals...),
 	"batch":  {"last", "acked", "dropped", "queued_bytes", "oldest_us", "retries", "wall_ms"},
 
 	// The server's only.
@@ -547,16 +547,19 @@ type connEvidence struct {
 	tx, rx, streams, omitted, udpSessions atomic.Uint64
 	pathEpoch                             atomic.Int64
 
-	access sync.Mutex
-	summed time.Time
-	before [4]uint64
+	access  sync.Mutex
+	summed  time.Time
+	before  [4]uint64
+	packets uint64 // received, when last looked
+	heard   time.Time
 }
 
 func newConnEvidence(sink evidenceSink, label string) *connEvidence {
 	if sink == nil {
 		return nil
 	}
-	return &connEvidence{connLabel: labelOf(label), sink: sink, summed: time.Now()}
+	now := time.Now()
+	return &connEvidence{connLabel: labelOf(label), sink: sink, summed: now, heard: now}
 }
 
 func (e *connEvidence) record(kind string, n map[string]int64, s map[string]string) {
@@ -605,6 +608,9 @@ func (w *connWatch) evidenceSum(now time.Time, end bool) {
 	}
 	e.access.Lock()
 	defer e.access.Unlock()
+	if packets := w.quicConn.ConnectionStats().PacketsReceived; packets != e.packets {
+		e.packets, e.heard = packets, now
+	}
 	current := [4]uint64{e.tx.Load(), e.rx.Load(), e.streams.Load(), e.udpSessions.Load()}
 	if !end && (now.Sub(e.summed) < evidenceSumEvery || current == e.before) {
 		return
@@ -614,8 +620,13 @@ func (w *connWatch) evidenceSum(now time.Time, end bool) {
 }
 
 func (w *connWatch) evidenceClose(by string, reason error, life time.Duration) {
-	if w.evidence != nil {
-		w.evidence.record("close", w.evidenceTotals(map[string]int64{"life_us": life.Microseconds()}), map[string]string{"by": by, "reason": evidenceReason(reason)})
+	if e := w.evidence; e != nil {
+		// For how long nothing had arrived, to half a second: of two legs it
+		// tells which one went first.
+		e.access.Lock()
+		quiet := time.Since(e.heard)
+		e.access.Unlock()
+		e.record("close", w.evidenceTotals(map[string]int64{"life_us": life.Microseconds(), "quiet_us": quiet.Microseconds()}), map[string]string{"by": by, "reason": evidenceReason(reason)})
 	}
 }
 

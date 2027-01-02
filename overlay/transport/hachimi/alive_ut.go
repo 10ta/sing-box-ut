@@ -46,6 +46,11 @@ const (
 
 var errSilent = E.New("the server has fallen silent")
 
+// silentError is errSilent in other words.
+type silentError struct{ error }
+
+func (silentError) Is(target error) bool { return target == errSilent }
+
 // silence tells for how long nothing has arrived on a connection. quic-go
 // counts packets and keeps their times to itself, so this is when the count
 // was last seen to change, or rather the look before: the packet may have come
@@ -128,7 +133,7 @@ func (c *Client) watchSilence(conn *clientQUICConnection) {
 }
 
 func (c *Client) giveUp(conn *clientQUICConnection, silent time.Duration) {
-	err := E.New("nothing from the server for ", silent.Round(time.Second))
+	err := silentError{E.New("nothing from the server for ", silent.Round(time.Second))}
 	if c.logger != nil {
 		c.logger.Info("closing the connection: ", err)
 	}
