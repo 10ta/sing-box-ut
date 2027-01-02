@@ -1,0 +1,14 @@
+diff --git a/common/listener/listener_udp.go b/common/listener/listener_udp.go
+index b5f8d0a..5f95c5f 100644
+--- a/common/listener/listener_udp.go
++++ b/common/listener/listener_udp.go
+@@ -203,6 +203,9 @@ func (l *Listener) loopUDPInBatch(handler adapter.PacketBatchHandler, readWaiter
+ func (l *Listener) loopUDPOut() {
+ 	packetConn := sBufio.NewPacketConn(l.udpConn)
+ 	batchWriter := sBufio.NewPacketBatchWriter(packetConn)
++	if withoutGSO() { // ut: a batch leaves as one long segment
++		batchWriter = oneByOne{batchWriter}
++	}
+ 	packets := make([]*N.PacketBuffer, 0, udpOutputBatchSize)
+ 	buffers := make([]*buf.Buffer, 0, udpOutputBatchSize)
+ 	destinations := make([]M.Socksaddr, 0, udpOutputBatchSize)

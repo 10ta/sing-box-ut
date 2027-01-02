@@ -203,6 +203,64 @@ func TestSplitHalfUnreachable(t *testing.T) {
 	}
 }
 
+// A download connection with settings of its own: the key of its inbound and a
+// certificate that is checked. The upload keeps its own.
+func TestSplitConfigure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	other := fecMode
+	other.meow = "another key"
+	upload, download := startService(t, ctx, fecMode), startService(t, ctx, other)
+	connect := func(configure func(*ClientOptions)) error {
+		client, err := NewClient(ClientOptions{
+			Context:       ctx,
+			Dialer:        N.SystemDialer,
+			Logger:        newTestLogger(t),
+			ServerAddress: upload,
+			MeowPassword:  fecMode.meow,
+			MeowFEC:       true,
+			Password:      testPassword,
+			TLSConfig:     clientTLS(t, ctx),
+			PathSelection: PathSelectionOptions{Enabled: true},
+			Download:      &DownloadOptions{Dialer: N.SystemDialer, ServerAddress: download, Configure: configure},
+		})
+		if err != nil {
+			return err
+		}
+		defer client.CloseWithError(io.EOF)
+		client.download.tlsConfig.SetHandshakeTimeout(2 * time.Second)
+		return smallEcho(ctx, client)
+	}
+	if err := connect(nil); err == nil {
+		t.Fatal("connected with the wrong key")
+	}
+	if err := connect(func(o *ClientOptions) { o.MeowPassword = other.meow }); err != nil {
+		t.Fatal(err)
+	}
+	strict, err := tls.NewClientWithOptions(tls.ClientOptions{
+		Context:       ctx,
+		Logger:        log.NewNOPFactory().Logger(),
+		ServerAddress: "hachimi.test",
+		Options:       option.OutboundTLSOptions{Enabled: true, ServerName: "hachimi.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = connect(func(o *ClientOptions) { o.MeowPassword, o.TLSConfig = other.meow, strict })
+	if err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatal("a certificate nobody vouches for: ", err)
+	}
+	// What NewClient refuses, it refuses here too.
+	for name, configure := range map[string]func(*ClientOptions){
+		"candidates":      func(o *ClientOptions) { o.PathSelection.Candidates = 99 },
+		"handshake ports": func(o *ClientOptions) { o.HandshakePorts = maxHandshakePorts + 1 },
+	} {
+		if err := connect(configure); err == nil {
+			t.Error("accepted bad ", name)
+		}
+	}
+}
+
 // startOldService starts a server that knows nothing of the split: that of
 // Hysteria 2, which ignores the header as a hachimi server without it does.
 func startOldService(t *testing.T, ctx context.Context) M.Socksaddr {

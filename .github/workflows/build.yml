@@ -298,7 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS),with_xhttp"
-          packages="./option/ ./common/badh2/ ./common/badversion/ ./common/dialer/ ./common/lxtrace/ ./common/mambo/... ./common/quicparams/ ./common/reroute/ ./common/tls/ ./common/urltest/ ./common/windivert/ ./transport/hachimi/... ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/hachimi/ ./protocol/hysteria2/ ./protocol/masque/ ./protocol/vless/... ./protocol/wireguard/ ./service/api/"
+          packages="./option/ ./common/badh2/ ./common/badversion/ ./common/dialer/ ./common/listener/ ./common/lxtrace/ ./common/mambo/... ./common/quicparams/ ./common/reroute/ ./common/tls/ ./common/urltest/ ./common/windivert/ ./transport/hachimi/... ./transport/http/ ./transport/masque/ ./transport/v2ray/ ./transport/v2rayxhttp/ ./protocol/group/ ./protocol/hachimi/ ./protocol/hysteria2/ ./protocol/masque/ ./protocol/vless/... ./protocol/wireguard/ ./service/api/"
           # $packages is a list on purpose.
           # shellcheck disable=SC2086
           go vet -tags "$tags" $packages
@@ -439,6 +439,11 @@ jobs:
         run: test/naive-start.sh pkg/usr/bin/sing-box pkg/usr/lib/libcronet.so
       - name: Inbound on a WireGuard interface
         run: sudo test/wireguard-bind.sh pkg/usr/bin/sing-box
+      - name: Hachimi with two entrances
+        run: |
+          set -euo pipefail
+          python3 -I test/hachimi-split-lab.py smoke --binary pkg/usr/bin/sing-box
+          sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-net.py --binary pkg/usr/bin/sing-box --modes HH --family 4 6 --jobs 4
 
   android:
     name: Android arm64-v8a
