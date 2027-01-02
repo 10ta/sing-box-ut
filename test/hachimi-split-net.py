@@ -556,14 +556,18 @@ def switching(net, layout, app, leg):
 
 def repaired(layout):
     """FEC counts at both ends of each leg, from the traces; both ends have to know of each other."""
-    wait('the traces', lambda: all(re.search(r'trace: c=\w+ role=' + leg + r' win=.*_kib=', layout.log) for leg in LEGS), 12)
-    result = []
-    for leg, way in (('up', 'tx'), ('down', 'rx')):
-        kib = [tuple(map(int, match)) for match in re.findall(rf' {way}_kib=(\d+)/(\d+)/(\d+)', layout.of(leg))]
-        source, repair = sum(k[0] for k in kib), sum(k[1] for k in kib)
-        check(source > 1024, f'{leg}: only {source} KiB in FEC packets')
-        result.append(f'{leg} {source} KiB and {repair} KiB of repairs')
-    return ', '.join(result)
+    def counted():
+        result = {}
+        for leg, way in (('up', 'tx'), ('down', 'rx')):
+            kib = [tuple(map(int, match)) for match in re.findall(rf' {way}_kib=(\d+)/(\d+)/(\d+)', layout.of(leg))]
+            result[leg] = sum(k[0] for k in kib), sum(k[1] for k in kib)
+        return result
+    # A window of the trace takes 5 s: what came last is logged later.
+    try:
+        wait('the traces', lambda: all(source > 1024 for source, _ in counted().values()), 12)
+    except Failure:
+        raise Failure(f'too little in FEC packets, KiB of data and repairs: {counted()}') from None
+    return ', '.join(f'{leg} {source} KiB and {repair} KiB of repairs' for leg, (source, repair) in counted().items())
 
 
 def second_client(layout, app, target):
