@@ -1,9 +1,9 @@
 {
  "schema": 1,
- "run": "1d461f45",
- "set": "b3e8557f",
+ "run": "ddba1c3d",
+ "set": "55247b6b",
  "seed": 1,
- "order": 1,
+ "order": 0,
  "exit": "A",
  "modes": "HH",
  "family": 4,
@@ -21,7 +21,7 @@
   "binary_sha256": "0a8a6f94bbee04bdcb5395d22bee480e7525b3ccbe6c8a4af4eb81a9b1670c76",
   "system": "Linux 6.12 x86_64",
   "cpus": 2,
-  "jobs": 2,
+  "jobs": 1,
   "mimic": false,
   "tcpdump": true
  },
@@ -32,93 +32,93 @@
   {
    "direction": "down",
    "bytes": 1000,
-   "socks_ms": 82.27,
-   "first_byte_ms": 131.81,
-   "complete_ms": 131.81,
-   "goodput_mbit": 0.061,
+   "socks_ms": 71.51,
+   "first_byte_ms": 121.26,
+   "complete_ms": 121.26,
+   "goodput_mbit": 0.066,
    "stall_ms": 0
   }
  ],
  "processes": {
   "A": {
    "cpu_ms": 30,
-   "peak_rss_kib": 49296
+   "peak_rss_kib": 49288
   },
   "B": {
-   "cpu_ms": 20,
-   "peak_rss_kib": 45744
+   "cpu_ms": 10,
+   "peak_rss_kib": 45448
   },
   "client": {
    "cpu_ms": 40,
-   "peak_rss_kib": 50408
+   "peak_rss_kib": 50592
   }
  },
  "client_ip": {
   "up.tx": {
-   "ip_bytes": 46099,
-   "span_us": 222090,
+   "ip_bytes": 47387,
+   "span_us": 209014,
    "length": {
-    "n": 61,
-    "p50": 1272,
+    "n": 62,
+    "p50": 517,
     "p95": 1326,
     "p99": 1326
    },
    "gap_us_clipped_1s": {
-    "n": 60,
-    "p50": 68,
-    "p95": 24319,
-    "p99": 35622
+    "n": 61,
+    "p50": 49,
+    "p95": 17850,
+    "p99": 30757
    },
    "transport_mismatch": 0
   },
   "up.rx": {
-   "ip_bytes": 40587,
-   "span_us": 169965,
+   "ip_bytes": 40200,
+   "span_us": 167441,
    "length": {
-    "n": 50,
-    "p50": 1272,
+    "n": 47,
+    "p50": 1276,
     "p95": 1420,
     "p99": 1420
    },
    "gap_us_clipped_1s": {
-    "n": 49,
-    "p50": 234,
-    "p95": 19972,
-    "p99": 38881
+    "n": 46,
+    "p50": 231,
+    "p95": 21375,
+    "p99": 27904
    },
    "transport_mismatch": 0
   },
   "down.tx": {
-   "ip_bytes": 47242,
-   "span_us": 222209,
+   "ip_bytes": 49855,
+   "span_us": 209024,
    "length": {
-    "n": 53,
+    "n": 55,
     "p50": 1322,
     "p95": 1326,
     "p99": 1326
    },
    "gap_us_clipped_1s": {
-    "n": 52,
-    "p50": 29,
-    "p95": 25733,
-    "p99": 31898
+    "n": 54,
+    "p50": 51,
+    "p95": 25480,
+    "p99": 39027
    },
    "transport_mismatch": 0
   },
   "down.rx": {
-   "ip_bytes": 41572,
-   "span_us": 191523,
+   "ip_bytes": 35942,
+   "span_us": 187374,
    "length": {
     "n": 45,
-    "p50": 1146,
+    "p50": 829,
     "p95": 1420,
     "p99": 1420
    },
    "gap_us_clipped_1s": {
     "n": 44,
-    "p50": 230,
-    "p95": 29749,
-    "p99": 41184
+    "p50": 232,
+    "p95": 30340,
+    "p99": 40757
    },
    "transport_mismatch": 0
   }
@@ -127,74 +127,74 @@
   {
    "name": "first request",
    "direction": "down",
-   "from_us": 228559,
-   "to_us": 460840,
+   "from_us": 204017,
+   "to_us": 425748,
    "client_ip": {
     "up.tx": {
-     "ip_bytes": 46003,
-     "span_us": 186468,
+     "ip_bytes": 47291,
+     "span_us": 182917,
      "length": {
-      "n": 60,
+      "n": 61,
       "p50": 1272,
       "p95": 1326,
       "p99": 1326
      },
      "gap_us_clipped_1s": {
-      "n": 59,
-      "p50": 68,
-      "p95": 24319,
-      "p99": 30028
+      "n": 60,
+      "p50": 46,
+      "p95": 13383,
+      "p99": 30757
      },
      "transport_mismatch": 0
     },
     "up.rx": {
-     "ip_bytes": 40587,
-     "span_us": 169965,
+     "ip_bytes": 40200,
+     "span_us": 167441,
      "length": {
-      "n": 50,
-      "p50": 1272,
+      "n": 47,
+      "p50": 1276,
       "p95": 1420,
       "p99": 1420
      },
      "gap_us_clipped_1s": {
-      "n": 49,
-      "p50": 234,
-      "p95": 19972,
-      "p99": 38881
+      "n": 46,
+      "p50": 231,
+      "p95": 21375,
+      "p99": 27904
      },
      "transport_mismatch": 0
     },
     "down.tx": {
-     "ip_bytes": 47146,
-     "span_us": 218865,
+     "ip_bytes": 49759,
+     "span_us": 204686,
      "length": {
-      "n": 52,
+      "n": 54,
       "p50": 1322,
       "p95": 1326,
       "p99": 1326
      },
      "gap_us_clipped_1s": {
-      "n": 51,
-      "p50": 29,
-      "p95": 25733,
-      "p99": 31898
+      "n": 53,
+      "p50": 51,
+      "p95": 25480,
+      "p99": 39027
      },
      "transport_mismatch": 0
     },
     "down.rx": {
-     "ip_bytes": 41269,
-     "span_us": 180524,
+     "ip_bytes": 35639,
+     "span_us": 176793,
      "length": {
       "n": 42,
-      "p50": 1146,
+      "p50": 1094,
       "p95": 1420,
       "p99": 1420
      },
      "gap_us_clipped_1s": {
       "n": 41,
-      "p50": 231,
-      "p95": 29749,
-      "p99": 41184
+      "p50": 234,
+      "p95": 30340,
+      "p99": 40757
      },
      "transport_mismatch": 0
     }
@@ -207,7 +207,8 @@
    "close": 1
   },
   "down": {
-   "open": 1
+   "open": 1,
+   "close": 1
   }
  },
  "connect": {
@@ -217,35 +218,35 @@
     "auth": 0.01
    },
    "down": {
-    "quic": 0.05,
-    "auth": 0.03
+    "quic": 0.04,
+    "auth": 0.02
    }
   }
  },
  "pair": {
   "pairs": 1,
-  "first_packet_down_after_up_us": -2
+  "first_packet_down_after_up_us": 2
  },
  "layers": {
   "up": {
    "business_bytes": 0,
-   "quic_bytes": 6440,
-   "outer_ip_bytes": 46099,
+   "quic_bytes": 6006,
+   "outer_ip_bytes": 47387,
    "quic_packets": null,
-   "outer_ip_packets": 61,
+   "outer_ip_packets": 62,
    "meow_kib": {
     "source": null,
     "repair": null,
     "other": null
    },
-   "quic_minus_business": 6440,
-   "outer_ip_minus_quic": 39659,
-   "other_way_ip_bytes": 40587
+   "quic_minus_business": 6006,
+   "outer_ip_minus_quic": 41381,
+   "other_way_ip_bytes": 40200
   },
   "down": {
    "business_bytes": 1000,
-   "quic_bytes": null,
-   "outer_ip_bytes": 41572,
+   "quic_bytes": 5695,
+   "outer_ip_bytes": 35942,
    "quic_packets": null,
    "outer_ip_packets": 45,
    "meow_kib": {
@@ -253,16 +254,16 @@
     "repair": null,
     "other": null
    },
-   "quic_minus_business": null,
-   "outer_ip_minus_quic": null,
-   "other_way_ip_bytes": 47242
+   "quic_minus_business": 4695,
+   "outer_ip_minus_quic": 30247,
+   "other_way_ip_bytes": 49855
   }
  },
  "quality": {
   "clock": "kernel receive time, wall clock of one machine",
   "clock_step_us": 0,
   "not_ip": 2,
-  "other_protocol": 12,
+  "other_protocol": 9,
   "unknown_role": 0,
   "fragments": 0,
   "truncated": 0,
@@ -274,12 +275,14 @@
   "dropped": 0,
   "unstamped": 0,
   "error": null,
+  "machine_stalled_percent": 0.0,
+  "machine_longest_stall_ms": 3.1,
   "offload": [],
   "parser_packets": 209
  },
  "outer": {
   "up": {
-   "udp": 111,
+   "udp": 109,
    "tcp": 0,
    "syn": 0,
    "syn_ack": 0,
@@ -289,7 +292,7 @@
    "handshake": null
   },
   "down": {
-   "udp": 98,
+   "udp": 100,
    "tcp": 0,
    "syn": 0,
    "syn_ack": 0,

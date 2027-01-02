@@ -163,7 +163,7 @@
       "type": "object",
       "required": [
         "clock",
-        "clock_step_us",
+        "clock_step_us", "machine_stalled_percent", "machine_longest_stall_ms",
         "packets",
         "dropped",
         "unstamped",
@@ -183,6 +183,8 @@
       "properties": {
         "clock": {"type": "string"},
         "clock_step_us": {"type": "integer"},
+      "machine_stalled_percent": {"type": "number", "minimum": 0},
+      "machine_longest_stall_ms": {"type": "number", "minimum": 0},
         "packets": {"type": "integer", "minimum": 0},
         "dropped": {"type": "integer", "minimum": 0},
         "unstamped": {"type": "integer", "minimum": 0},

@@ -308,7 +308,7 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 |---|---|
 | `PASS` | 内容正确，抓包完整 |
 | `FAIL` | 看 `stage` 和 `reason`，知道断在哪一步 |
-| `INCONCLUSIVE` | 能用，但抓包有丢失、合并或来源不明的包，或者次数太少，不能下结论 |
+| `INCONCLUSIVE` | 能用，但抓包有丢失、合并或来源不明的包，机器自身停顿超过 2% 的时间，或者次数太少，不能下结论 |
 | `NOT RUN` | 缺条件，例如没有 Mimic |
 
 - `full` 是两端都开 FEC 并开选路。`--variant full no-fec` 加上不开 FEC 的对照，[NOTES](../protocol/NOTES.md) 的 UDP 验收需要它；两边各跑满 3 次（`--repeat 3`）才下结论。没达标只打印，加 `--accept` 才算命令失败；加 `--complete` 时，任何一次运行不是 `PASS` 也算失败。

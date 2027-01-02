@@ -194,6 +194,22 @@ def capture(pipe, device, roles, path):
     pipe.send(dict(tally.counts, packets=len(tally.times), dropped=dropped, unstamped=unstamped, error=errors))
 
 
+def stalls(pipe):
+    """How long the machine itself stands still: a process that only sleeps
+    wakes up late. The control of congestion takes that for a queue."""
+    start, late, longest = time.monotonic(), 0, 0
+    while not pipe.poll():
+        before = time.monotonic()
+        time.sleep(0.005)
+        over = time.monotonic() - before - 0.005
+        longest = max(longest, over)
+        late += over if over > STALL else 0
+    pipe.send(dict(machine_stalled_percent=round(100 * late / (time.monotonic() - start), 2), machine_longest_stall_ms=round(longest * 1000, 1)))
+
+
+STALL, MOST_STALLED = 0.02, 2  # s, and percent of the time
+
+
 def clocks():
     """Wall clock, which stamps the packets, minus the one the test uses, in us."""
     return min((time.monotonic_ns() - a, (b - a) // 1000) for a, b in ((time.monotonic_ns(), time.time_ns()) for _ in range(5)))[1]
@@ -211,6 +227,9 @@ class Watch:
         self.process.start()
         check(self.pipe.poll(10), 'no capture')
         self.origin, self.clock = self.pipe.recv(), clocks()
+        self.idle, far = context.Pipe()
+        self.sleeper = context.Process(target=stalls, args=(far,), daemon=True)
+        self.sleeper.start()
         self.dump = None
         if shutil.which('tcpdump'):
             self.dump = sp.Popen(['tcpdump', '-i', self.device, '-nn', '-s', '80', '-B', '32768', '--immediate-mode', '-Z', 'root', '-w', '/run/headers.pcap',
@@ -231,6 +250,10 @@ class Watch:
         check(self.pipe.poll(60), 'the capture does not end')
         quality |= self.pipe.recv()
         self.process.join(5)
+        self.idle.send(None)
+        check(self.idle.poll(10), 'the watch of the machine does not end')
+        quality |= self.idle.recv()
+        self.sleeper.join(5)
         features = run('ethtool', '-k', self.device)
         quality['offload'] = sorted(re.findall(r'^((?:tcp-segmentation|generic-segmentation|generic-receive)-offload): on', features, re.M))
         quality['parser_packets'], outer = None, None
@@ -287,6 +310,8 @@ def problems(quality):
         found.append('not written: ' + quality['error'])
     if quality['offload']:
         found.append('on: ' + ', '.join(quality['offload']))
+    if quality['machine_stalled_percent'] > MOST_STALLED:
+        found.append(f'the machine stood still for {quality["machine_stalled_percent"]} % of the time, up to {quality["machine_longest_stall_ms"]} ms')
     if abs(quality['clock_step_us']) > 2000:
         found.append(f'the clock moved by {quality["clock_step_us"]} us')
     # Both captures run a moment longer than the test, at other times.
@@ -1107,9 +1132,11 @@ def self_test():
     read = metrics.packets(Rows([dict(zip(FIELDS, map(str, row))) for row in rows]), dict(up='udp', down='tcp'))
     assert read['up.tx']['ip_bytes'] == 3370 and read['up.rx'] is None and read['down.rx']['transport_mismatch'] == 0
 
-    good = dict.fromkeys(Tally.COUNTS, 0) | dict(packets=1000, dropped=0, unstamped=0, error=None, offload=[], clock_step_us=3, parser_packets=1004)
+    good = dict.fromkeys(Tally.COUNTS, 0) | dict(packets=1000, dropped=0, unstamped=0, error=None, offload=[], clock_step_us=3, parser_packets=1004,
+                                                    machine_stalled_percent=0.4, machine_longest_stall_ms=31.0)
     assert problems(good) == [] and problems(good | dict(out_of_order=3, other_protocol=2, not_ip=1)) == []
-    for bad in (dict(dropped=1), dict(oversize=1), dict(unknown_role=2), dict(clock_step_us=-9000), dict(parser_packets=900), dict(offload=['gro'])):
+    for bad in (dict(dropped=1), dict(oversize=1), dict(unknown_role=2), dict(clock_step_us=-9000), dict(parser_packets=900), dict(offload=['gro']),
+                dict(machine_stalled_percent=30)):
         assert len(problems(good | bad)) == 1, bad
 
     total, outer = parsed('''1.0 IP 192.0.2.9.7 > 192.0.2.1.1001: UDP, length 90

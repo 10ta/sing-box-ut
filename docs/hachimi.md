@@ -308,7 +308,7 @@ Each run has a lab and a directory of its own, named after a random run ID. `run
 |---|---|
 | `PASS` | The content is right and the capture complete |
 | `FAIL` | `stage` and `reason` tell where it broke |
-| `INCONCLUSIVE` | It worked, but packets were dropped, merged or of unknown origin, or there are too few runs for a verdict |
+| `INCONCLUSIVE` | It worked, but packets were dropped, merged or of unknown origin, the machine itself stood still for more than 2 % of the time, or there are too few runs for a verdict |
 | `NOT RUN` | Something is missing, Mimic for instance |
 
 - `full` has FEC at both ends and path selection. `--variant full no-fec` adds the control without FEC, which the limits for UDP in [NOTES](../protocol/NOTES.md) need; a verdict takes three runs of each (`--repeat 3`). A missed limit is printed and makes the command fail with `--accept` only; with `--complete` so does any run that is not `PASS`.
