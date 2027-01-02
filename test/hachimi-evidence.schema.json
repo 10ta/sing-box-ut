@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hachimi-evidence-<batch>.json of hachimi-evidence.py",
+  "description": "What one or more runs of hachimi have left in the evidence_file of a server. Times in microseconds of the clock of the process that noted them, bytes as totals. What is not known is null or absent, never 0. Names of clients (ce1), servers (se1) and pairs (p1) count within one run.",
+  "type": "object",
+  "required": ["schema", "batch_id", "environment", "summary", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["hachimi.evidence/1"]},
+    "batch_id": {"type": "string"},
+    "environment": {"type": "object", "description": "Of the lab: binary, references, system, links. Empty for a file of a real server."},
+    "summary": {
+      "type": "object",
+      "required": ["functional", "evidence", "acceptance", "headline", "counts", "ran", "not_met", "undecided", "next"],
+      "additionalProperties": false,
+      "properties": {
+        "functional": {"$ref": "#/$defs/state"},
+        "evidence": {"$ref": "#/$defs/state"},
+        "acceptance": {"$ref": "#/$defs/state"},
+        "headline": {"type": "string"},
+        "counts": {"type": "object", "required": ["planned", "executed", "valid", "failed", "not_run"], "additionalProperties": {"type": "integer", "minimum": 0}},
+        "ran": {"type": "array", "items": {"type": "string"}},
+        "not_met": {"type": "array", "items": {"type": "string"}},
+        "undecided": {"type": "array", "items": {"type": "string"}},
+        "next": {"type": "string"}
+      }
+    },
+    "runs": {"type": "array", "items": {"$ref": "#/$defs/run"}}
+  },
+  "$defs": {
+    "state": {"type": "string", "enum": ["PASS", "FAIL", "NOT RUN", "INCONCLUSIVE"], "description": "Of several runs the worst: FAIL, INCONCLUSIVE, NOT RUN, PASS."},
+    "run": {
+      "type": "object",
+      "required": ["run_id", "scenario", "exit", "mode", "family", "functional", "evidence", "acceptance", "coverage", "pairs", "findings", "missing", "facts", "facts_omitted"],
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {"type": "string"},
+        "scenario": {"type": ["string", "null"]},
+        "exit": {"type": ["string", "null"]},
+        "mode": {"type": ["string", "null"]},
+        "family": {"type": ["integer", "null"]},
+        "functional": {"$ref": "#/$defs/state"},
+        "evidence": {"$ref": "#/$defs/state"},
+        "acceptance": {"$ref": "#/$defs/state"},
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "pairs": {"type": "array", "items": {"$ref": "#/$defs/pair"}},
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "facts": {"type": "array", "items": {"$ref": "#/$defs/fact"}},
+        "facts_omitted": {"type": "integer", "minimum": 0}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["clients", "server_gaps", "unreadable_lines", "clocks", "reports", "wire_observed"],
+      "additionalProperties": false,
+      "properties": {
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["epoch", "records", "last_expected", "last_seen", "gaps", "dropped", "retries", "duplicates", "conflicts", "tail"],
+            "properties": {"tail": {"type": "string", "enum": ["sealed", "unknown"], "description": "sealed: nothing the client did up to the end of its last phase is missing."}}
+          }
+        },
+        "server_gaps": {"type": "object"},
+        "unreadable_lines": {"type": "integer", "minimum": 0},
+        "clocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["epoch", "ahead_of_server_at_most_us", "error_us", "wall_clock_moved_ms"],
+            "properties": {"error_us": {"type": "null", "description": "The clocks are not compared: no delay of one direction can be told."}}
+          }
+        },
+        "reports": {"type": "object", "required": ["batches", "bytes", "refused_records"]},
+        "wire_observed": {"type": "boolean"}
+      }
+    },
+    "pair": {
+      "type": "object",
+      "required": ["pair", "client", "legs", "complete", "switches", "streams", "ledger"],
+      "additionalProperties": false,
+      "properties": {
+        "pair": {"type": "string", "pattern": "^p[0-9]+$"},
+        "client": {"type": ["string", "null"], "pattern": "^ce[0-9]+$"},
+        "legs": {"type": "object", "description": "both, or up and down; for each the facts of its opening and end at either side."},
+        "complete": {"type": "boolean"},
+        "switches": {"type": ["object", "null"]},
+        "streams": {"type": "object", "required": ["both", "server_only", "client_only", "not_recorded", "up_delivered_bytes", "down_delivered_bytes"]},
+        "ledger": {"type": "array", "items": {"type": "object", "required": ["side", "leg", "fact", "counter_kind"]}, "description": "The last totals of each side. They are not of one moment: a difference is not a loss."}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["scope", "claim", "level", "evidence", "missing", "next"],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {"type": "string"},
+        "claim": {"type": "string"},
+        "level": {"type": "string", "enum": ["direct", "corroborated", "hypothesis", "unknown"]},
+        "evidence": {"type": "array", "items": {"type": "string", "pattern": "^e[0-9]+$"}},
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "next": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "fact": {
+      "type": "object",
+      "required": ["id", "source", "epoch", "seq", "pair", "leg", "kind"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^e[0-9]+$"},
+        "source": {"type": "string", "enum": ["server_local", "client_authenticated", "lab_driver", "lab_target", "lab_link"], "description": "Set by who received it, never by who sent it."},
+        "pair": {"type": ["string", "null"], "description": "The pair it happened on."},
+        "brought_by": {"type": ["string", "null"], "description": "The pair that carried the report."}
+      }
+    }
+  }
+}

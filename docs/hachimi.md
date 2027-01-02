@@ -277,6 +277,74 @@ The client's `log.level` does not matter, but `log.disabled` leaves nothing to s
 
 Nothing is written to the client's disk. Up to 1 MiB waits in memory, the oldest lines go first, and what happened without a connection follows on the next one. Lines survive a restart of the service, not of the process. The client opens no connection for them. It sends nothing to a server that has not said it accepts them, so older servers and Hysteria 2 are not affected. The lines name the destinations of the outbound: use it with a server of your own. The server takes them from authenticated clients only, at most 32 KiB/s in total.
 
+### Evidence of both ends
+
+To find out what went wrong, the log of one end is not enough, and two logs have clocks and names of their own. With `evidence` the client sends records with fixed fields instead of lines of its log, and the server puts them next to its own into one file. Off by default, on both sides, and only with `hachimi_trace`.
+
+Server: `evidence_file`. The two inbounds of a download on a connection of its own name the same file. A machine that only forwards needs nothing.
+
+```json
+{
+  "inbounds": [
+    {
+      "type": "hachimi",
+      "tag": "hachimi-in",
+      "hachimi_trace": true,
+      "evidence_file": "/var/lib/sing-box/evidence.jsonl",
+      "listen": "::",
+      "listen_port": 443,
+      "users": [{ "name": "me", "password": "<PASSWORD>" }],
+      "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
+      "tls": { "enabled": true, "certificate_path": "/etc/hachimi/cert.pem", "key_path": "/etc/hachimi/key.pem" }
+    }
+  ]
+}
+```
+
+Client: `log_report` with `evidence`. `name` is not used, `all`, `http_client` and `url` are refused: there is one way only, the authenticated connection.
+
+```json
+{
+  "outbounds": [
+    {
+      "type": "hachimi",
+      "tag": "hachimi-out",
+      "hachimi_trace": true,
+      "log_report": { "evidence": true },
+      "server": "example.com",
+      "server_port": 443,
+      "password": "<PASSWORD>",
+      "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
+      "path_selection": { "enabled": true },
+      "tls": { "enabled": true, "server_name": "example.com" }
+    }
+  ]
+}
+```
+
+Reproduce the fault, leave the connection alone for about ten seconds so that the client can send the end of the phase, then on the server:
+
+```sh
+hachimi-evidence export /var/lib/sing-box/evidence.jsonl --output hachimi-evidence-field.json
+```
+
+It prints five things: what ran, whether the business was right, which limits were missed, what cannot be told, and what to supply next. The file has the records behind each statement ([format](../test/hachimi-evidence.schema.json)). The Debian package installs the command; elsewhere it is [`scripts/hachimi-evidence.py`](../scripts/hachimi-evidence.py), which needs nothing but Python 3.9.
+
+| Record | Answers |
+|---|---|
+| `open`, `fail`, `close` | which connection came up, how long each stage took, who ended it and why |
+| `link`, `pair` | which of the client's connections is which of the server's, and whether both legs were there |
+| `stream` | bytes of the application at either end of a TCP connection, when they came, and how the download ended |
+| `sum`, `path`, `seal` | totals of the application, QUIC and FEC for each leg; where a path switch falls; the end of a phase |
+| `batch`, `received` | how far the client's records go, what it had to drop, and what the reports cost |
+
+- **Not in it:** contents, destinations, addresses, ports, server names, passwords, names of users or devices, texts of errors. A record with anything else is not written.
+- **Missing is not zero:** a gap, a lost end or a client that sent nothing makes the evidence `INCONCLUSIVE`, never the business a failure.
+- **What it cannot tell:** whether the content was right (nobody checks it outside the lab), IP bytes, delays of one direction, bytes of UDP sessions, and failures of a client that never connected again.
+- **Limits:** records use the queue, the connection and the limits of `log_report`; nothing is sent while the connection is idle. Single streams beyond a burst of 40 and 4 a second are only counted. The file becomes `.1` at 32 MiB, and the one before goes.
+- **An older server** gives its usual answer, or none, and gets no record. The offer is a word more in the encrypted authentication request.
+- **Stop and clean up:** remove the two options and reload, then `rm -f /var/lib/sing-box/evidence.jsonl /var/lib/sing-box/evidence.jsonl.1`. Removing the files while the server runs is fine too: it starts new ones.
+
 ### Local measurements
 
 Run these local tests in the prepared source tree. They are not WAN benchmarks. Repeat without `-race` for performance comparisons.
@@ -296,6 +364,7 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 
 - `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box`: all three exits over loopback in a few seconds. Shows that the configurations work, no more.
 - `python3 -I test/hachimi-split-net.py --binary ./sing-box` (root): A, B, C, client and target in a network namespace each, over links with delay and loss. Checks the content, the source the target sees, a path switch of each connection, the port mapping of the forwarding machines, outages and restarts. `--family 6` for IPv6. Combinations with M need Mimic (`--mimic`), else they are `NOT RUN`. With `--complete`, whatever was asked for and could not run is a failure too, except what cannot be checked by design (`mambo` draws its own ports, so its path switch is left out). A binary from before the download had settings of its own needs `--old-binary`. `--self-test` checks the tool itself, without root.
+- `python3 -I test/hachimi-evidence-lab.py --binary ./sing-box --output results` (root): a download, one connection cut and back, and a client killed before its last report. Only the files of the server are kept, and the report made of them has to tell the three apart. `--self-test` needs no root.
 - `python3 -I test/hachimi-split-eval.py --binary ./sing-box --output results` (root): measures in the same lab. Without `--scenario`: the first request, 100 KiB, 1 MiB, both directions at once, and 50 UDP packets of 160 bytes a second. `--help` lists the longer ones: 32 MiB, idle, 32 streams, one connection cut, a path switch, a new client address. `--self-test` checks the tool itself, without root.
 
 They run in isolation and say nothing about public networks.

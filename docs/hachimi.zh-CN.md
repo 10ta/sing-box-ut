@@ -277,6 +277,74 @@ client: phone/3f2a #17 2026-01-31T06:59:47.123+08:00 INFO[0042] outbound/hachimi
 
 客户端不写磁盘。内存里最多攒 1 MiB，满了先丢最旧的；没有连接时发生的事，等下一条连接补发。服务重启后还在，进程退出就没了。客户端不会为了发日志去建连接。服务端没有表示接收就什么都不发，所以旧服务端和 Hysteria 2 不受影响。日志里有这个出站访问的目标，只对自己的服务端使用。服务端只收已认证的客户端，合计每秒最多 32 KiB。
 
+### 两端合一的证据
+
+查问题时，只看一端的日志不够；两端的日志各有各的时钟和叫法。打开 `evidence` 后，客户端不再发日志行，只发固定字段的记录，服务端把它们和自己的记录写进同一个文件。两端默认都关闭，并且要先开 `hachimi_trace`。
+
+服务端：`evidence_file`。下载走独立连接时，两个入站写同一个文件。只做转发的机器什么都不用配。
+
+```json
+{
+  "inbounds": [
+    {
+      "type": "hachimi",
+      "tag": "hachimi-in",
+      "hachimi_trace": true,
+      "evidence_file": "/var/lib/sing-box/evidence.jsonl",
+      "listen": "::",
+      "listen_port": 443,
+      "users": [{ "name": "me", "password": "<PASSWORD>" }],
+      "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
+      "tls": { "enabled": true, "certificate_path": "/etc/hachimi/cert.pem", "key_path": "/etc/hachimi/key.pem" }
+    }
+  ]
+}
+```
+
+客户端：在 `log_report` 里设 `evidence`。不使用 `name`，也不接受 `all`、`http_client`、`url`：只走已认证的连接这一条路。
+
+```json
+{
+  "outbounds": [
+    {
+      "type": "hachimi",
+      "tag": "hachimi-out",
+      "hachimi_trace": true,
+      "log_report": { "evidence": true },
+      "server": "example.com",
+      "server_port": 443,
+      "password": "<PASSWORD>",
+      "obfs": { "type": "meow", "password": "<OBFS_PASSWORD>", "fec": true },
+      "path_selection": { "enabled": true },
+      "tls": { "enabled": true, "server_name": "example.com" }
+    }
+  ]
+}
+```
+
+复现问题，再让连接空闲约十秒，等客户端发来这一阶段的结尾，然后在服务端执行：
+
+```sh
+hachimi-evidence export /var/lib/sing-box/evidence.jsonl --output hachimi-evidence-field.json
+```
+
+它先打印五件事：跑了什么、业务对不对、哪项没达标、什么还不能判断、下一步补什么。文件里有每条结论引用的记录（[格式](../test/hachimi-evidence.schema.json)）。Debian 包自带这个命令；其他环境用 [`scripts/hachimi-evidence.py`](../scripts/hachimi-evidence.py)，只需要 Python 3.9。
+
+| 记录 | 回答什么 |
+|---|---|
+| `open`、`fail`、`close` | 哪条连接建成了，各阶段用了多久，谁断的、为什么 |
+| `link`、`pair` | 客户端的哪条连接对应服务端的哪条，两条腿是否都在 |
+| `stream` | 一条 TCP 连接两端各自的业务字节、到达时间，下载怎么结束的 |
+| `sum`、`path`、`seal` | 每条腿的业务、QUIC、FEC 累计值；切路发生在哪里；一个阶段的结尾 |
+| `batch`、`received` | 客户端的记录编到几号，丢了多少，上报本身花了多少 |
+
+- **不含：** 内容、访问目标、地址、端口、服务器名、密码、用户名和设备名、错误原文。带有别的东西的记录不会写进文件。
+- **缺失不等于零：** 中间有缺口、没收到结尾、客户端什么都没发，结果都是证据 `INCONCLUSIVE`，不会算成业务失败。
+- **回答不了：** 内容是否正确（实验网以外没人核对）、IP 层字节、单向延迟、UDP 会话的字节数，以及再也没连上的客户端遇到的失败。
+- **限度：** 记录沿用 `log_report` 的队列、连接和限速，连接空闲时不发送。单条流的记录一次最多 40 条，之后每秒 4 条，超出的只计数。文件到 32 MiB 改名为 `.1`，更早的那份删除。
+- **旧服务端**照常应答或不应答，收不到任何记录。协商只是在加密的认证请求里多一个词。
+- **停用和清理：** 去掉这两个选项并重载，再执行 `rm -f /var/lib/sing-box/evidence.jsonl /var/lib/sing-box/evidence.jsonl.1`。服务端运行时也可以删，它会另建新文件。
+
 ### 本机测量
 
 在组装好的源码树中运行下方本机测试。它们不是公网测速；对比性能时另跑一轮不带 `-race` 的测试。
@@ -296,6 +364,7 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 
 - `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box`：三种出口各在本机回环跑一遍，几秒钟，只说明配置能通。
 - `python3 -I test/hachimi-split-net.py --binary ./sing-box`（root）：A、B、C、客户端、目标各在一个网络命名空间，链路有延迟和丢包。逐项检查内容、目标看到的来源、两条腿各自切路、转发机的端口映射、断线和重启。`--family 6` 为 IPv6；带 M 的组合要用 `--mimic` 指定 Mimic，否则记为 `NOT RUN`。加 `--complete` 时，点名要测却没测成的也算失败；按设计测不了的（`mambo` 自己选端口，所以不测它的换路）不算。测不支持 `download` 独立设置的旧程序要加 `--old-binary`。`--self-test` 只检查工具本身，不需要 root。
+- `python3 -I test/hachimi-evidence-lab.py --binary ./sing-box --output results`（root）：一次下载、一次单腿中断后恢复、一次客户端在最后一批上报前被结束。只留服务端的文件，由它生成的报告必须分得清这三种情况。`--self-test` 不需要 root。
 - `python3 -I test/hachimi-split-eval.py --binary ./sing-box --output results`（root）：在同一套实验网里测量。不写 `--scenario` 时测首次请求、100 KiB、1 MiB、双向同传，以及每秒 50 个 160 字节的 UDP 包。更长的场景见 `--help`：32 MiB、空闲、32 条流、单腿中断、切路、客户端换地址。`--self-test` 只检查工具本身，不需要 root。
 
 它们只在隔离环境里运行，不能说明公网上的表现。

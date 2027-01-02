@@ -57,6 +57,7 @@ func (s *serverSession[U]) handleUDPMessage(message *udpMessage) {
 		s.udpAccess.Lock()
 		s.udpConnMap[sessionID] = udpConn
 		s.udpAccess.Unlock()
+		s.watch.evidenceUDP()
 		newCtx, newConn := canceler.NewPacketConn(udpConn.ctx, udpConn, s.udpTimeout)
 		go s.handler.NewPacketConnectionEx(newCtx, newConn, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), M.ParseSocksaddr(message.destination).Unwrap(), nil)
 	}

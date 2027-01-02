@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import socketserver
@@ -220,6 +221,9 @@ def smoke(a):
                     text = log.read_text(errors="replace")
                     print(origin, log.name, {k: text.count(k) for k in
                           ("event: open", "event: fail", "role=up", "role=down", "ERROR", "FATAL")})
+                    if os.environ.get("GITHUB_ACTIONS"):  # can be read without a login
+                        lines = [line[-300:] for line in text.splitlines() if re.search("ERROR|FATAL|panic", line)]
+                        print(f"::error title=split on one host::{origin} {log.name}: " + "%0A".join(lines[-5:]).replace("\r", ""))
                 raise
 
 

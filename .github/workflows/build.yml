@@ -439,10 +439,26 @@ jobs:
         run: test/naive-start.sh pkg/usr/bin/sing-box pkg/usr/lib/libcronet.so
       - name: Inbound on a WireGuard interface
         run: sudo test/wireguard-bind.sh pkg/usr/bin/sing-box
+      - name: Hachimi with two entrances, on one host
+        run: python3 -I test/hachimi-split-lab.py smoke --binary pkg/usr/bin/sing-box
+      - name: Hachimi evidence
+        # The file of the server alone has to tell what happened at both ends.
+        run: |
+          set -euo pipefail
+          python3 -I test/hachimi-evidence-lab.py --self-test
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_STEP_SUMMARY python3 -I test/hachimi-evidence-lab.py --binary pkg/usr/bin/sing-box --output evidence || failed=$?
+          sudo chown -R "$USER" evidence
+          exit "${failed:-0}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: hachimi-evidence
+          path: evidence/hachimi-evidence-*.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Hachimi with two entrances
         run: |
           set -euo pipefail
-          python3 -I test/hachimi-split-lab.py smoke --binary pkg/usr/bin/sing-box
           python3 -I test/hachimi-split-net.py --self-test
           sudo --preserve-env=GITHUB_ACTIONS,GITHUB_STEP_SUMMARY python3 -I test/hachimi-split-net.py --binary pkg/usr/bin/sing-box --modes HH --family 4 6 --jobs 4 --complete
           python3 -I test/hachimi-split-eval.py --self-test

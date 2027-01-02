@@ -20,6 +20,7 @@ stage=$(mktemp -d); chmod 755 "$stage"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/DEBIAN"
 install -Dm755 "$binary" "$stage/usr/bin/sing-box"
+install -Dm755 "$(dirname "$0")/hachimi-evidence.py" "$stage/usr/bin/hachimi-evidence"
 if [ -n "${6:-}" ]; then install -Dm644 "$6" "$stage/usr/lib/libcronet.so"; fi
 
 conffiles=(); postinst=
