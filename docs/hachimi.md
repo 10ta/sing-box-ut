@@ -311,7 +311,7 @@ Each run has a lab and a directory of its own, named after a random run ID. `run
 | `INCONCLUSIVE` | It worked, but packets were dropped, merged or of unknown origin, or there are too few runs for a verdict |
 | `NOT RUN` | Something is missing, Mimic for instance |
 
-- `full` has FEC at both ends and path selection. `--variant full no-fec` adds the control without FEC, which the limits for UDP in [NOTES](../protocol/NOTES.md) need; a verdict takes three runs of each (`--repeat 3`). A missed limit is printed and makes the command fail with `--accept` only.
+- `full` has FEC at both ends and path selection. `--variant full no-fec` adds the control without FEC, which the limits for UDP in [NOTES](../protocol/NOTES.md) need; a verdict takes three runs of each (`--repeat 3`). A missed limit is printed and makes the command fail with `--accept` only; with `--complete` so does any run that is not `PASS`.
 - The loss (`--loss`, `--udp-loss`) is on the client's link, once each way. Every link has `--rate` Mbit/s each way and 5 ms. Runs come in a random order, by `--seed`. Use `--jobs 1` for numbers to compare: runs at the same time share the CPU.
 - Business, QUIC, Meow and IP bytes are counted each by itself, all at the client. The QUIC total is that of the connection in use; ports that lost the handshake race and candidates show in the IP bytes only. Meow comes from the trace, rounded, without quiet intervals. `other_way_ip_bytes` is everything the same connection carries the other way, not acknowledgements alone.
 - UDP delays are one-way: everything runs on one machine with one clock. p99 covers the packets that arrived.

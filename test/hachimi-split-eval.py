@@ -215,7 +215,11 @@ class Watch:
         if shutil.which('tcpdump'):
             self.dump = sp.Popen(['tcpdump', '-i', self.device, '-nn', '-s', '80', '-B', '32768', '--immediate-mode', '-Z', 'root', '-w', '/run/headers.pcap',
                                   'tcp or udp'], stdout=sp.DEVNULL, stderr=sp.PIPE, text=True)
-            check('listening' in self.dump.stderr.readline(), 'tcpdump does not listen')
+            said, line = '', ''
+            while 'listening on' not in line:  # newer ones say more before
+                line = self.dump.stderr.readline()
+                said += line
+                check(line, f'tcpdump does not listen: {said}')
 
     def now(self):
         return (time.time_ns() - self.origin) // 1000
@@ -282,7 +286,7 @@ def problems(quality):
     if quality['error']:
         found.append('not written: ' + quality['error'])
     if quality['offload']:
-        found.append('offload is on')
+        found.append('on: ' + ', '.join(quality['offload']))
     if abs(quality['clock_step_us']) > 2000:
         found.append(f'the clock moved by {quality["clock_step_us"]} us')
     # Both captures run a moment longer than the test, at other times.
@@ -970,7 +974,12 @@ def show(result):
             layer = out['layers']
             line += f'  {number(layer["outer_ip_bytes"] / layer["business_bytes"] if layer["outer_ip_bytes"] and layer["business_bytes"] else None, ".2f"):>6}'
             print(line)
+    controls = collections.Counter((row['name'], row['detail']) for row in result['acceptance'] if row['result'] == 'NOT RUN')
+    for (name, detail), count in controls.items():
+        print(f'{"NOT RUN":12} {name}: {detail} ({count} cases)')
     for row in result['acceptance']:
+        if row['result'] == 'NOT RUN':
+            continue
         print(f'{row["result"]:12} {row["where"]}: {row["name"]}: {row["detail"]}')
     for row in result.get('not_run', []):
         print(f'{"NOT RUN":12} {row["what"]}: {row["reason"]}')
@@ -1044,10 +1053,11 @@ def measure_all(options):
     show(result)
     if os.environ.get('GITHUB_ACTIONS'):  # can be read without a login
         for one in runs:
-            if one['result'] == 'FAIL':
+            if one['result'] != 'PASS':
                 text = f'{one["run"]} {one["exit"]}-{one["modes"]}-v{one["family"]} {one["scenario"]}: {one["stage"]}: {one["reason"]}'
                 print('::error title=split::' + text.replace('%', '%25').replace('\n', '%0A'))
-    return 1 if any(one['result'] == 'FAIL' for one in runs) or (options.accept and any(row['result'] == 'FAIL' for row in result['acceptance'])) else 0
+    bad = {'FAIL', 'INCONCLUSIVE', 'NOT RUN'} if options.complete else {'FAIL'}
+    return 1 if any(one['result'] in bad for one in runs) or (options.accept and any(row['result'] == 'FAIL' for row in result['acceptance'])) else 0
 
 
 # ---- fixtures ----
@@ -1194,6 +1204,7 @@ def arguments():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--mimic', help='path of the original Mimic, for the modes with M')
     parser.add_argument('--accept', action='store_true', help='a missed limit of protocol/NOTES.md is a failure too')
+    parser.add_argument('--complete', action='store_true', help='a run whose packets cannot be counted on is a failure too')
     for hidden in ('--work', '--job', '--environment'):
         parser.add_argument(hidden, help=argparse.SUPPRESS)
     return parser

@@ -87,12 +87,13 @@ class Net:
                 extra = ['nodad'] if family == 6 else []
                 run('ip', 'addr', 'add', f'{address(node, family)}/{bits}', 'dev', 'eth0', *extra, ns=node)
                 run('ip', 'addr', 'add', f'{address(node, family, 1)}/{bits}', 'dev', far, *extra)
-            # Captures then see packets as they are on a wire.
-            run('ethtool', '-K', 'eth0', 'tx', 'off', 'gso', 'off', 'gro', 'off', ns=node)
-            run('ethtool', '-K', far, 'tx', 'off', 'gso', 'off', 'gro', 'off')
             run('ip', 'link', 'set', 'lo', 'up', ns=node)
             run('ip', 'link', 'set', 'eth0', 'up', ns=node)
             run('ip', 'link', 'set', far, 'up')
+            # Captures then see packets as they are on a wire. Once they are
+            # up: some kernels turn GRO on with the link.
+            for name, at in (('eth0', node), (far, None)):
+                run('ethtool', '-K', name, 'tx', 'off', 'tso', 'off', 'gso', 'off', 'gro', 'off', ns=at)
             for family in (4, 6):
                 run('ip', f'-{family}', 'route', 'add', 'default', 'via', address(node, family, 1), ns=node)
             run('tc', 'qdisc', 'add', 'dev', far, 'root', 'handle', '1:', 'prio', 'bands', 4, 'priomap', *[NORMAL - 1] * 16)
