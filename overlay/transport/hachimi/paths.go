@@ -27,7 +27,6 @@ import (
 	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
-	N "github.com/sagernet/sing/common/network"
 )
 
 const (
@@ -545,18 +544,12 @@ func (s *pathSelector) cleanup() {
 }
 
 func (s *pathSelector) addCandidate() error {
-	conn, err := s.client.dialer.DialContext(s.ctx, N.NetworkUDP, s.remote)
+	conn, err := s.client.openCarrier(s.ctx, s.remote)
 	if err != nil {
 		return E.Cause(err, "open candidate socket")
 	}
 	raisePathBuffers(conn)
-	if s.client.meowFEC {
-		// Each path is a FEC stream of its own (the server keeps one per
-		// source address); the client's figures start it measured.
-		fecConn := newFECClientConn(conn, s.client.meowPassword, &s.client.fecMemory, s.client.trace)
-		fecConn.limiter = s.client.congestion.Limiter
-		conn = fecConn
-	}
+	conn, _ = s.client.wrapCarrier(conn)
 	socket := newPathSocket(conn)
 	transport := &quic.Transport{
 		Conn:        socket,

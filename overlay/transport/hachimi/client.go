@@ -309,7 +309,7 @@ func (c *Client) offerOn(ctx context.Context, attempt *attempt, split string, cl
 			currentCtx = dialCtx
 			firstDial = false
 		}
-		return c.dialer.DialContext(currentCtx, "udp", serverAddr)
+		return c.openCarrier(currentCtx, serverAddr)
 	}
 	var (
 		rawConn net.Conn
@@ -333,14 +333,9 @@ func (c *Client) offerOn(ctx context.Context, attempt *attempt, split string, cl
 			return nil, err
 		}
 	}
-	var fecConn *fecClientConn
-	if c.meowFEC {
-		fecConn = newFECClientConn(rawConn, c.meowPassword, &c.fecMemory, c.trace)
-		fecConn.limiter = c.congestion.Limiter
-		if attempt != nil {
-			attempt.fec = fecConn
-		}
-		rawConn = fecConn
+	rawConn, fecConn := c.wrapCarrier(rawConn)
+	if attempt != nil && fecConn != nil {
+		attempt.fec = fecConn
 	}
 	codec := c.packetCodec()
 	conn, err := c.authenticateAndWrap(ctx, attempt, split, rawConn, func(quicConnPtr **quic.Conn) (http.RoundTripper, error) {

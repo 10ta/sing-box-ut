@@ -76,6 +76,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	var download *hachimi.DownloadOptions
 	if options.Download != nil {
 		download, err = downloadOptions(ctx, options)
+		if err == nil {
+			err = configureDownloadLeg(ctx, logger, options, download)
+		}
 		if err != nil {
 			return nil, E.Cause(err, "download")
 		}
@@ -123,8 +126,14 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	adapterBase := outbound.NewAdapterWithDialerOptions(C.TypeHachimi, tag, networkList, options.DialerOptions)
+	if d := options.Download; d != nil && d.Dialer != nil {
+		if dep := d.Dialer.Detour.Tag; dep != "" && dep != options.Detour.Tag {
+			adapterBase = outbound.NewAdapter(C.TypeHachimi, tag, networkList, append(adapterBase.Dependencies(), dep))
+		}
+	}
 	return &Outbound{
-		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeHachimi, tag, networkList, options.DialerOptions),
+		Adapter: adapterBase,
 		logger:  logger,
 		client:  client,
 
@@ -195,6 +204,12 @@ func downloadOptions(ctx context.Context, options option.HachimiOutboundOptions)
 		server.Server = options.Download.Server
 	}
 	dialerOptions := options.DialerOptions
+	if opts := options.Download.Dialer; opts != nil {
+		if opts.Mambo {
+			return nil, E.New("use download.mambo, not download.dialer.mambo")
+		}
+		dialerOptions = *opts
+	}
 	dialerOptions.Mambo = options.Download.Mambo
 	downloadDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:        ctx,
