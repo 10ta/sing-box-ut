@@ -263,7 +263,7 @@ def measure(options):
     batch = secrets.token_hex(4)
     (server / 'lab.json').write_text(json.dumps(dict(batch_id=batch, environment=environment(options.binary), runs=[result['plan'] for result in done if result['plan']]), ensure_ascii=False))
     path = output / f'hachimi-evidence-{batch}.json'
-    print(run(sys.executable, '-I', TOOL, 'export', '--lab', server / 'lab.json', '--output', path, cwd='/'), flush=True)
+    said = [run(sys.executable, '-I', TOOL, 'export', '--lab', server / 'lab.json', '--output', path, cwd='/').strip()]
     report = json.loads(path.read_text())
     bad += problems(report)
     hidden = {MARKER, net_lab.NAME, '10.77.', *(word for result in done for word in result['hidden'])}
@@ -273,7 +273,12 @@ def measure(options):
             bad.append(f'{file.name} has what must not be reported: {len(found)} of {len(hidden)}')
     for one in report['runs']:
         cost = one['coverage']['reports']
-        print(f'{one["scenario"]}: {cost["bytes"]} bytes of records in {cost["batches"]} batches, {len(one["facts"])} facts')
+        took = max((fact['lab_ms'] for fact in one['facts'] if 'lab_ms' in fact), default=0) / 1000
+        said.append(f'{one["scenario"]}: {cost["bytes"]} bytes of records in {cost["batches"]} batches and {took:.0f} s, {len(one["facts"])} facts')
+        said += [f'  {finding["scope"]} ({finding["level"]}, {",".join(finding["evidence"][:6]) or "-"}): {finding["claim"]}' for finding in one['findings']]
+    print('\n'.join(said))
+    if os.environ.get('GITHUB_ACTIONS'):  # can be read without a login
+        print('::notice title=evidence::' + '\n'.join(said)[:60000].replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
     for line in bad:
         print('FAIL', line)
         if os.environ.get('GITHUB_ACTIONS'):
