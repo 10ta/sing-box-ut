@@ -296,8 +296,26 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 
 - `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box`：三种出口各在本机回环跑一遍，几秒钟，只说明配置能通。
 - `python3 -I test/hachimi-split-net.py --binary ./sing-box`（root）：A、B、C、客户端、目标各在一个网络命名空间，链路有延迟和丢包。逐项检查内容、目标看到的来源、两条腿各自切路、转发机的端口映射、断线和重启。`--family 6` 为 IPv6；带 M 的组合要用 `--mimic` 指定 Mimic，否则记为 `NOT RUN`。
+- `python3 -I test/hachimi-split-eval.py --binary ./sing-box --output results`（root）：在同一套实验网里测量。不写 `--scenario` 时测首次请求、100 KiB、1 MiB、双向同传，以及每秒 50 个 160 字节的 UDP 包。更长的场景见 `--help`：32 MiB、空闲、32 条流、单腿中断、切路、客户端换地址。`--self-test` 只检查工具本身，不需要 root。
 
 它们只在隔离环境里运行，不能说明公网上的表现。
+
+#### 测量结果怎么看
+
+每次运行都有单独的实验网和目录，目录名是随机的 run ID。`run.json` 是数字（[格式](../test/hachimi-split-eval.schema.json)、[示例](../test/hachimi-split-eval.example.json)），`packets.csv` 是客户端链路上每个包的时间和长度，`trace.log` 是去掉地址的客户端 trace。`summary.json` 汇总同类运行并列出 run ID，`--summarize results` 可以重新打印。不保存内容、地址、密钥和目标。
+
+| 结果 | 含义 |
+|---|---|
+| `PASS` | 内容正确，抓包完整 |
+| `FAIL` | 看 `stage` 和 `reason`，知道断在哪一步 |
+| `INCONCLUSIVE` | 能用，但抓包有丢失、合并或来源不明的包，或者次数太少，不能下结论 |
+| `NOT RUN` | 缺条件，例如没有 Mimic |
+
+- `full` 是两端都开 FEC 并开选路。`--variant full no-fec` 加上不开 FEC 的对照，[NOTES](../protocol/NOTES.md) 的 UDP 验收需要它；两边各跑满 3 次（`--repeat 3`）才下结论。没达标只打印，加 `--accept` 才算命令失败。
+- 丢包（`--loss`、`--udp-loss`）只加在客户端链路上，每个方向一次。每条链路双向各限 `--rate` Mbit/s，延迟 5 ms。运行顺序按 `--seed` 随机。要比较数字就用 `--jobs 1`，同时跑会互相抢 CPU。
+- 业务、QUIC、Meow、IP 四层字节分开计，都在客户端统计。QUIC 只算正在用的那条连接；握手竞速落选的端口和候选端口只出现在 IP 字节里。Meow 取自 trace，有取整，不含安静的时段。`other_way_ip_bytes` 是同一条连接反方向的全部流量，不只是确认包。
+- UDP 延迟是单程的：所有进程在同一台机器上，共用一个时钟。p99 只算到达的包。
+- 包属于哪条腿由入口地址决定，不看外观。别人能不能识别这些流量没有测，结论未知。
 
 ### 双层隧道实验
 

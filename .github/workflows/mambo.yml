@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [carrier, split, relay, ledger, meter]
+        part: [carrier, split, relay, measure, ledger, meter]
     name: ${{ matrix.part == 'carrier' && 'interop' || matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -187,6 +187,15 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'relay' }}
         run: sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3
+      # Numbers of every combination. Only what does not work is a failure.
+      - name: Two entrances, measured
+        env:
+          REPORT: 1
+        if: ${{ !cancelled() && matrix.part == 'measure' }}
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-eval.py --binary "$PWD/dist/sing-box" --output "$PWD/split-eval" --mimic "$(command -v mimic)" --jobs 2 || failed=$?
+          sudo chown -R "$USER" split-eval
+          exit "${failed:-0}"
       # Numbers, not limits: compare them with those of an earlier run.
       - name: Download ledger, counters against the wire
         env:
@@ -229,4 +238,10 @@ jobs:
         with:
           name: mimic-vectors
           path: dist/vectors.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.part == 'measure' }}
+        with:
+          name: split-eval
+          path: split-eval/
           if-no-files-found: ignore

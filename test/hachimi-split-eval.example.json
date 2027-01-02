@@ -1,0 +1,302 @@
+{
+ "schema": 1,
+ "run": "1d461f45",
+ "set": "b3e8557f",
+ "seed": 1,
+ "order": 1,
+ "exit": "A",
+ "modes": "HH",
+ "family": 4,
+ "variant": "full",
+ "scenario": "cold",
+ "link": {
+  "delay_ms": 5,
+  "rate_mbit": 50.0,
+  "queue_ms": 50,
+  "mtu": 1500,
+  "client_link_loss_percent": 1
+ },
+ "environment": {
+  "binary": "1.15.0-beta.8-ut.9",
+  "binary_sha256": "0a8a6f94bbee04bdcb5395d22bee480e7525b3ccbe6c8a4af4eb81a9b1670c76",
+  "system": "Linux 6.12 x86_64",
+  "cpus": 2,
+  "jobs": 2,
+  "mimic": false,
+  "tcpdump": true
+ },
+ "result": "PASS",
+ "stage": null,
+ "reason": null,
+ "transfers": [
+  {
+   "direction": "down",
+   "bytes": 1000,
+   "socks_ms": 82.27,
+   "first_byte_ms": 131.81,
+   "complete_ms": 131.81,
+   "goodput_mbit": 0.061,
+   "stall_ms": 0
+  }
+ ],
+ "processes": {
+  "A": {
+   "cpu_ms": 30,
+   "peak_rss_kib": 49296
+  },
+  "B": {
+   "cpu_ms": 20,
+   "peak_rss_kib": 45744
+  },
+  "client": {
+   "cpu_ms": 40,
+   "peak_rss_kib": 50408
+  }
+ },
+ "client_ip": {
+  "up.tx": {
+   "ip_bytes": 46099,
+   "span_us": 222090,
+   "length": {
+    "n": 61,
+    "p50": 1272,
+    "p95": 1326,
+    "p99": 1326
+   },
+   "gap_us_clipped_1s": {
+    "n": 60,
+    "p50": 68,
+    "p95": 24319,
+    "p99": 35622
+   },
+   "transport_mismatch": 0
+  },
+  "up.rx": {
+   "ip_bytes": 40587,
+   "span_us": 169965,
+   "length": {
+    "n": 50,
+    "p50": 1272,
+    "p95": 1420,
+    "p99": 1420
+   },
+   "gap_us_clipped_1s": {
+    "n": 49,
+    "p50": 234,
+    "p95": 19972,
+    "p99": 38881
+   },
+   "transport_mismatch": 0
+  },
+  "down.tx": {
+   "ip_bytes": 47242,
+   "span_us": 222209,
+   "length": {
+    "n": 53,
+    "p50": 1322,
+    "p95": 1326,
+    "p99": 1326
+   },
+   "gap_us_clipped_1s": {
+    "n": 52,
+    "p50": 29,
+    "p95": 25733,
+    "p99": 31898
+   },
+   "transport_mismatch": 0
+  },
+  "down.rx": {
+   "ip_bytes": 41572,
+   "span_us": 191523,
+   "length": {
+    "n": 45,
+    "p50": 1146,
+    "p95": 1420,
+    "p99": 1420
+   },
+   "gap_us_clipped_1s": {
+    "n": 44,
+    "p50": 230,
+    "p95": 29749,
+    "p99": 41184
+   },
+   "transport_mismatch": 0
+  }
+ },
+ "phases": [
+  {
+   "name": "first request",
+   "direction": "down",
+   "from_us": 228559,
+   "to_us": 460840,
+   "client_ip": {
+    "up.tx": {
+     "ip_bytes": 46003,
+     "span_us": 186468,
+     "length": {
+      "n": 60,
+      "p50": 1272,
+      "p95": 1326,
+      "p99": 1326
+     },
+     "gap_us_clipped_1s": {
+      "n": 59,
+      "p50": 68,
+      "p95": 24319,
+      "p99": 30028
+     },
+     "transport_mismatch": 0
+    },
+    "up.rx": {
+     "ip_bytes": 40587,
+     "span_us": 169965,
+     "length": {
+      "n": 50,
+      "p50": 1272,
+      "p95": 1420,
+      "p99": 1420
+     },
+     "gap_us_clipped_1s": {
+      "n": 49,
+      "p50": 234,
+      "p95": 19972,
+      "p99": 38881
+     },
+     "transport_mismatch": 0
+    },
+    "down.tx": {
+     "ip_bytes": 47146,
+     "span_us": 218865,
+     "length": {
+      "n": 52,
+      "p50": 1322,
+      "p95": 1326,
+      "p99": 1326
+     },
+     "gap_us_clipped_1s": {
+      "n": 51,
+      "p50": 29,
+      "p95": 25733,
+      "p99": 31898
+     },
+     "transport_mismatch": 0
+    },
+    "down.rx": {
+     "ip_bytes": 41269,
+     "span_us": 180524,
+     "length": {
+      "n": 42,
+      "p50": 1146,
+      "p95": 1420,
+      "p99": 1420
+     },
+     "gap_us_clipped_1s": {
+      "n": 41,
+      "p50": 231,
+      "p95": 29749,
+      "p99": 41184
+     },
+     "transport_mismatch": 0
+    }
+   }
+  }
+ ],
+ "client_trace": {
+  "up": {
+   "open": 1,
+   "close": 1
+  },
+  "down": {
+   "open": 1
+  }
+ },
+ "connect": {
+  "1": {
+   "up": {
+    "quic": 0.03,
+    "auth": 0.01
+   },
+   "down": {
+    "quic": 0.05,
+    "auth": 0.03
+   }
+  }
+ },
+ "pair": {
+  "pairs": 1,
+  "first_packet_down_after_up_us": -2
+ },
+ "layers": {
+  "up": {
+   "business_bytes": 0,
+   "quic_bytes": 6440,
+   "outer_ip_bytes": 46099,
+   "quic_packets": null,
+   "outer_ip_packets": 61,
+   "meow_kib": {
+    "source": null,
+    "repair": null,
+    "other": null
+   },
+   "quic_minus_business": 6440,
+   "outer_ip_minus_quic": 39659,
+   "other_way_ip_bytes": 40587
+  },
+  "down": {
+   "business_bytes": 1000,
+   "quic_bytes": null,
+   "outer_ip_bytes": 41572,
+   "quic_packets": null,
+   "outer_ip_packets": 45,
+   "meow_kib": {
+    "source": null,
+    "repair": null,
+    "other": null
+   },
+   "quic_minus_business": null,
+   "outer_ip_minus_quic": null,
+   "other_way_ip_bytes": 47242
+  }
+ },
+ "quality": {
+  "clock": "kernel receive time, wall clock of one machine",
+  "clock_step_us": 0,
+  "not_ip": 2,
+  "other_protocol": 12,
+  "unknown_role": 0,
+  "fragments": 0,
+  "truncated": 0,
+  "oversize": 0,
+  "duplicates": 0,
+  "out_of_order": 0,
+  "over_limit": 0,
+  "packets": 209,
+  "dropped": 0,
+  "unstamped": 0,
+  "error": null,
+  "offload": [],
+  "parser_packets": 209
+ },
+ "outer": {
+  "up": {
+   "udp": 111,
+   "tcp": 0,
+   "syn": 0,
+   "syn_ack": 0,
+   "reset": 0,
+   "fin": 0,
+   "repeated_segments": 0,
+   "handshake": null
+  },
+  "down": {
+   "udp": 98,
+   "tcp": 0,
+   "syn": 0,
+   "syn_ack": 0,
+   "reset": 0,
+   "fin": 0,
+   "repeated_segments": 0,
+   "handshake": null
+  }
+ }
+}
