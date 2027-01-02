@@ -91,6 +91,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	var evidence *hachimi.Reporter
+	if options.LogReport != nil && options.LogReport.Evidence {
+		evidence = reporter
+	}
 	networkList := options.Network.Build()
 	client, err := hachimi.NewClient(hachimi.ClientOptions{
 		Context:         ctx,
@@ -122,6 +126,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		HandshakePorts: handshakePorts(options),
 		Download:       download,
 		Report:         reporter,
+		Evidence:       evidence,
+		Carrier:        carrier(options.Mambo),
 	})
 	if err != nil {
 		return nil, err
@@ -213,7 +219,7 @@ func downloadOptions(ctx context.Context, options option.HachimiOutboundOptions)
 	if err != nil {
 		return nil, err
 	}
-	return &hachimi.DownloadOptions{Dialer: downloadDialer, ServerAddress: server.Build()}, nil
+	return &hachimi.DownloadOptions{Dialer: downloadDialer, ServerAddress: server.Build(), Carrier: carrier(options.Download.Mambo)}, nil
 }
 
 func pathSelectionOptions(options *option.HachimiPathSelection) hachimi.PathSelectionOptions {

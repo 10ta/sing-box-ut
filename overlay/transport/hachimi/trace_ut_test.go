@@ -28,7 +28,7 @@ import (
 // everything that logs through one accepts that.
 func TestTraceOff(t *testing.T) {
 	t.Setenv("HACHIMI_TRACE", "1")
-	watch := newConnWatch(log.NewNOPFactory().Logger(), nil, nil, false, "", nil, nil)
+	watch := newConnWatch(log.NewNOPFactory().Logger(), nil, nil, false, "", nil, nil, nil)
 	if watch != nil {
 		t.Fatal("connection watched without hachimi_trace")
 	}

@@ -53,6 +53,7 @@ type connWatch struct {
 	stats    func() *FECStats // of the current path; nil: fecPath
 	reason   atomic.Pointer[closeNote]
 	stalled  atomic.Bool
+	evidence *connEvidence // evidence_ut.go
 
 	targetLogged, targetSkipped atomic.Int64
 
@@ -81,11 +82,11 @@ type senderBox struct {
 // newConnWatch returns nil without hachimi_trace or a logger; every method
 // that callers use unchecked accepts nil. The FEC counters come from path, the
 // client's socket (see tracePath), or from stats, the server's.
-func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool, label string, path any, stats func() *FECStats) *connWatch {
+func newConnWatch(log logger.Logger, quicConn *quic.Conn, sender quicCongestion.CongestionControlEx, trace bool, label string, path any, stats func() *FECStats, evidence *connEvidence) *connWatch {
 	if !trace || log == nil {
 		return nil
 	}
-	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr), label: label, stats: stats}
+	w := &connWatch{logger: log, quicConn: quicConn, start: time.Now(), streams: make(map[*streamWait]M.Socksaddr), label: label, stats: stats, evidence: evidence}
 	w.setSender(sender)
 	w.tracePath(path) // before the first sample, which the next is compared with
 	w.sample(time.Now())
@@ -192,6 +193,7 @@ func (w *connWatch) sample(now time.Time) {
 	}
 	w.access.Unlock()
 	w.traceStep(now, stats)
+	w.evidenceSum(now, false)
 	// At most one line per sample regardless of the number of blocked streams.
 	if !oldest.IsZero() {
 		w.stall("TCP write pending to ", destination, " for ", now.Sub(oldest).Round(100*time.Millisecond),

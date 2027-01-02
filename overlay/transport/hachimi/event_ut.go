@@ -45,6 +45,7 @@ type attempt struct {
 	// counts.
 	port, ports int
 	failure     string
+	failedAs    evidenceRecord // evidence_ut.go
 }
 
 func (c *Client) newAttempt(split string) *attempt {
@@ -65,6 +66,9 @@ func (a *attempt) on(port, ports int) *attempt {
 func (a *attempt) logFailure() {
 	if a != nil && a.failure != "" {
 		a.client.logger.Info(a.failure)
+		if sink := a.client.evidence; sink != nil {
+			sink.evidence(a.failedAs)
+		}
 	}
 }
 
@@ -90,17 +94,25 @@ func (a *attempt) opened(quicConn *quic.Conn) {
 		return
 	}
 	line := fmt.Sprint("event: open ", a.label, " local=", quicConn.LocalAddr(), " peer=", quicConn.RemoteAddr())
+	n := make(map[string]int64)
 	if a.outer != nil {
 		if after, ok := a.outer.Established(); ok {
 			line += " outer=" + seconds(after)
+			n["outer_us"] = after.Microseconds()
 		}
 	}
 	shaken := time.Duration(a.shaken.Load())
-	line += " quic=" + seconds(shaken) + " auth=" + seconds(time.Since(a.start)-shaken)
+	authenticated := time.Since(a.start) - shaken
+	line += " quic=" + seconds(shaken) + " auth=" + seconds(authenticated)
+	n["quic_us"], n["auth_us"] = shaken.Microseconds(), authenticated.Microseconds()
 	if a.ports > 1 {
 		line += fmt.Sprintf(" port=%d/%d", a.port, a.ports)
+		n["port"], n["ports"] = int64(a.port), int64(a.ports)
 	}
 	a.client.logger.Info(line)
+	if e := newConnEvidence(a.client.evidence, a.label); e != nil {
+		e.record("open", n, nil)
+	}
 }
 
 func (a *attempt) failed(stage string, err error) {
@@ -118,16 +130,22 @@ func (a *attempt) failed(stage string, err error) {
 		}
 	}
 	line := fmt.Sprint("event: fail ", a.label, " peer=", a.client.serverAddr, " stage=", stage, " after=", seconds(time.Since(a.start)))
+	n := map[string]int64{"after_us": time.Since(a.start).Microseconds()}
 	if a.fec != nil {
 		rx := a.fec.stats.rx.sample()
 		line += fmt.Sprint(" rx=", rx.source+rx.repair+rx.plain+rx.tally)
+		n["rx_bytes"] = int64(rx.source + rx.repair + rx.plain + rx.tally)
 	}
 	line += fmt.Sprintf(" reason=%q", err.Error())
 	if a.ports > 1 {
-		a.failure = line
+		n["port"], n["ports"] = int64(a.port), int64(a.ports)
+	}
+	label := labelOf(a.label)
+	a.failure, a.failedAs = line, evidenceRecord{Kind: "fail", Conn: label.c, Leg: label.leg, N: n, S: map[string]string{"stage": stage, "reason": evidenceReason(err)}}
+	if a.ports > 1 {
 		return
 	}
-	a.client.logger.Info(line)
+	a.logFailure()
 }
 
 // closedBy says which side ended a connection, from its context's cause.
@@ -191,6 +209,7 @@ func (w *connWatch) closed(now time.Time) {
 	stats := w.quicConn.ConnectionStats()
 	w.logger.Info("event: close ", w.label, " by=", noted.by(cause), fmt.Sprintf(" life=%.1fs", now.Sub(w.start).Seconds()),
 		" sent=", stats.BytesSent, " received=", stats.BytesReceived, fmt.Sprintf(" reason=%q", fmt.Sprint(reason)))
+	w.evidenceClose(noted.by(cause), reason, now.Sub(w.start))
 }
 
 // ---- server ----
@@ -209,7 +228,13 @@ func (s *serverSession[U]) openWatch(split string, sender quicCongestion.Congest
 		// Per address: a migration changes it.
 		stats, _ := s.fecConn.PeerStats(s.quicConn.RemoteAddr())
 		return stats
-	})
+	}, newConnEvidence(s.evidence.sink(), label))
+	if e := s.watch.evidence; e != nil {
+		e.record("open", map[string]int64{"auth_us": time.Since(s.accepted).Microseconds()}, nil)
+		if s.split.complete() {
+			e.record("pair", nil, nil)
+		}
+	}
 }
 
 // pairSlowAfter is how late the second stream of a TCP connection may be. The

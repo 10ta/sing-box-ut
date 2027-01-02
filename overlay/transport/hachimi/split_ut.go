@@ -52,6 +52,7 @@ const (
 type DownloadOptions struct {
 	Dialer        N.Dialer
 	ServerAddress M.Socksaddr
+	Carrier       string // see ClientOptions
 	// Applied synchronously to a private options copy, before NewClient
 	// validates it. The upload owns identity, session pairing and reporting.
 	// Nil preserves the original API for callers outside the outbound.
@@ -71,6 +72,7 @@ func newDownloadClient(options ClientOptions) (*Client, error) {
 	}
 	options.Download = nil
 	options.Report = nil // the upload connection takes it
+	options.Carrier, options.downloads = options.Download.Carrier, true
 	options.TLSConfig = options.TLSConfig.Clone()
 	if options.Logger != nil {
 		options.Logger = prefixLogger{options.Logger, "download: "}
@@ -123,6 +125,9 @@ func (c *Client) offerPair(ctx context.Context) (*clientQUICConnection, error) {
 	}()
 	if c.logger != nil {
 		c.logger.Info("split: upload to ", upload.quicConn.RemoteAddr(), ", download from ", download.quicConn.RemoteAddr())
+	}
+	if w := upload.watch; w != nil && w.evidence != nil {
+		w.evidence.record("pair", nil, nil)
 	}
 	return upload, nil
 }
@@ -262,6 +267,19 @@ func (s *serverSplit) close(err error) {
 	})
 }
 
+// complete says whether both halves are there. s may be nil.
+func (s *serverSplit) complete() bool {
+	if s == nil {
+		return false
+	}
+	select {
+	case <-s.ready:
+		return true
+	default:
+		return false
+	}
+}
+
 // replyConn is the connection that carries what the server sends for the
 // upload connection; nil for the download connection and for half a pair.
 func (s *serverSplit) replyConn(direction string) *quic.Conn {
@@ -375,6 +393,7 @@ type splitServerConn struct {
 
 func (c *splitServerConn) Read(p []byte) (n int, err error) {
 	n, err = c.upload.Read(p)
+	c.evidence.moveUp(n)
 	if n > 0 {
 		c.target.asked()
 	}

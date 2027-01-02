@@ -56,6 +56,11 @@ type ClientOptions struct {
 	Download *DownloadOptions
 	// hachimi: sends its lines to the server, if that takes them (report_ut.go).
 	Report *Reporter
+	// hachimi: where records go, with Trace (evidence_ut.go). Report sends them.
+	Evidence *Reporter
+	Carrier  string // for them: udp or mambo; empty: not known
+
+	downloads bool // the client of a download connection
 }
 
 type Client struct {
@@ -82,6 +87,7 @@ type Client struct {
 	onPathSwitch    func()  // tests
 	download        *Client // opens the download connections (split_ut.go)
 	report          *Reporter
+	evidence        evidenceSink // nil: none
 
 	clock func() time.Time // tests; nil: time.Now
 
@@ -153,7 +159,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 			return nil, err
 		}
 	}
-	return &Client{
+	client := &Client{
 		ctx:             options.Context,
 		dialer:          options.Dialer,
 		logger:          options.Logger,
@@ -174,7 +180,18 @@ func NewClient(options ClientOptions) (*Client, error) {
 		handshakePorts:  options.HandshakePorts,
 		download:        download,
 		report:          options.Report,
-	}, nil
+	}
+	if options.Evidence != nil && options.Trace && options.Logger != nil {
+		client.evidence = options.Evidence
+		leg := "both"
+		if options.downloads {
+			leg = "down"
+		} else if download != nil {
+			leg = "up"
+		}
+		client.evidenceConfig(leg, &options)
+	}
+	return client, nil
 }
 
 func (c *Client) offer(ctx context.Context) (*clientQUICConnection, error) {
@@ -401,7 +418,7 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	if split != "" && response.Header.Get(protocol.HeaderSplit) == "" {
 		quicConn.CloseWithError(0, "")
 		rawConn.Close()
-		err = E.New("the server does not support download on a connection of its own")
+		err = errNoSplit
 		attempt.failed("auth", err)
 		return nil, err
 	}
@@ -423,14 +440,14 @@ func (c *Client) authenticateAndWrap(ctx context.Context, attempt *attempt, spli
 	}
 	conn.silence.look(c.now(), 0)
 	if attempt != nil {
-		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, rawConn, nil)
+		conn.watch = newConnWatch(c.logger, quicConn, sender, c.trace, attempt.label, rawConn, nil, newConnEvidence(c.evidence, attempt.label))
 	}
 	if c.pathSelection.Enabled {
 		conn.activity = new(pathActivity)
 		conn.pathAddr.Store(&pathLocalAddr{quicConn.LocalAddr()})
 		c.startPathSelection(conn, sender)
 	}
-	if c.report != nil && response.Header.Get(protocol.HeaderLog) != "" {
+	if c.report != nil && c.report.takes(response.Header.Get(protocol.HeaderLog)) {
 		go c.report.serve(conn)
 	}
 	if !c.udpDisabled {
@@ -478,6 +495,7 @@ func (c *Client) DialConn(ctx context.Context, destination M.Socksaddr) (net.Con
 		wait:        streamWait{watch: conn.watch, replies: receiver.watch},
 	}
 	clientStream.downloadTrace = receiver.watch.beginDownloadTrace()
+	clientStream.evidence = newStreamEvidence(conn.watch, receiver.watch, stream.StreamID(), false)
 	clientStream.startup.init(stream, c.congestion.StreamStartup)
 	clientStream.wait.register(destination)
 	return clientStream, nil
@@ -511,6 +529,8 @@ func (c *Client) ListenPacket(ctx context.Context) (net.PacketConn, error) {
 	}
 	sessionID = conn.udpSessionID
 	conn.udpSessionID++
+	conn.opened++
+	conn.watch.evidenceUDP()
 	conn.udpConnMap[sessionID] = clientPacketConn
 	conn.access.Unlock()
 	clientPacketConn.sessionID = sessionID
@@ -580,6 +600,7 @@ type clientQUICConnection struct {
 	udpConnMap   map[uint32]*udpPacketConn
 	udpSessionID uint32
 	streams      int
+	opened       uint64 // streams and UDP sessions so far
 	closeIdle    *atomic.Bool
 	pathAddr     atomic.Pointer[pathLocalAddr]
 	activity     *pathActivity
@@ -614,12 +635,14 @@ func (c *clientQUICConnection) acquireStream() bool {
 	default:
 	}
 	c.streams++
+	c.opened++
 	return true
 }
 
 func (c *clientQUICConnection) releaseStream(keepSession bool) {
 	c.access.Lock()
 	c.streams--
+	c.quieted()
 	closed := c.closeIdle.Load() && !keepSession && c.streams == 0 && len(c.udpConnMap) == 0 && c.markClosedLocked(os.ErrClosed)
 	c.access.Unlock()
 	if closed {
@@ -630,6 +653,7 @@ func (c *clientQUICConnection) releaseStream(keepSession bool) {
 func (c *clientQUICConnection) releaseUDPSession(sessionID uint32) {
 	c.access.Lock()
 	delete(c.udpConnMap, sessionID)
+	c.quieted()
 	closed := c.closeIdle.Load() && c.streams == 0 && len(c.udpConnMap) == 0 && c.markClosedLocked(os.ErrClosed)
 	c.access.Unlock()
 	if closed {
@@ -685,6 +709,7 @@ type clientConn struct {
 	closeOnce         sync.Once
 	wait              streamWait // stall log (stall.go)
 	downloadTrace     *fecDownloadTrace
+	evidence          *streamEvidence
 }
 
 func (c *clientConn) NeedHandshake() bool {
@@ -695,15 +720,20 @@ func (c *clientConn) Read(p []byte) (n int, err error) {
 	if !c.responseRead {
 		status, errorMessage, err := protocol.ReadTCPResponse(c.receive)
 		if err != nil {
+			c.evidence.readError(err)
 			return 0, qtls.WrapError(err)
 		}
 		c.wait.replied(c.destination, status, errorMessage)
+		c.evidence.replied()
 		if !status {
+			c.evidence.ended("refused")
 			return 0, E.New("remote error: ", errorMessage)
 		}
 		c.responseRead = true
 	}
 	n, err = c.receive.Read(p)
+	c.evidence.moveDown(n)
+	c.evidence.readError(err)
 	if n > 0 {
 		c.receiver.activity.mark()
 		if d := c.downloadTrace; d != nil {
@@ -734,9 +764,11 @@ func (c *clientConn) Write(p []byte) (n int, err error) {
 			return 0, qtls.WrapError(err)
 		}
 		c.requestWritten.Store(true)
+		c.evidence.moveUp(len(p))
 		return len(p), nil
 	}
 	n, err = c.writeStream(p)
+	c.evidence.moveUp(n)
 	return n, qtls.WrapError(err)
 }
 
@@ -783,6 +815,7 @@ func (c *clientConn) RemoteAddr() net.Addr {
 
 func (c *clientConn) Close() error {
 	c.wait.closed(c.destination)
+	c.evidence.close()
 	c.Stream.CancelRead(0)
 	err := c.Stream.Close()
 	// quic-go's Stream.Close does not unblock a Write blocked on flow control,

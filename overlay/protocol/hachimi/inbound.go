@@ -39,6 +39,7 @@ type Inbound struct {
 	service      *hachimi.Service[int]
 	userNameList []string
 	reportListen string
+	evidence     *hachimi.Evidence // nil: none
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.HachimiInboundOptions) (adapter.Inbound, error) {
@@ -54,6 +55,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		return nil, err
 	}
 	congestionSettings, err := congestionOptions(options.MaxMbps, time.Duration(options.QueueTarget), options.ExperimentalCongestion)
+	if err != nil {
+		return nil, err
+	}
+	evidence, err := newEvidence(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +115,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		}),
 		tlsConfig:    tlsConfig,
 		reportListen: options.LogReportListen,
+		evidence:     evidence,
 	}
 	var udpTimeout time.Duration
 	if options.UDPTimeout != 0 {
@@ -139,6 +145,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		MasqueradeHandler: masqueradeHandler,
 		Congestion:        congestionSettings,
 		TakeLogs:          options.AcceptLogReport,
+		Evidence:          evidence,
 	})
 	if err != nil {
 		return nil, err
@@ -200,6 +207,12 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			return err
 		}
 		scope.Add(h.tlsConfig.Close)
+	}
+	if h.evidence != nil {
+		err := h.evidence.Open()
+		if err != nil {
+			return E.Cause(err, "evidence_file")
+		}
 	}
 	packetConn, err := h.listener.ListenUDP()
 	if err != nil {

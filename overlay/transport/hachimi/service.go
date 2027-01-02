@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,8 @@ type ServiceOptions struct {
 	Congestion congestion.Options
 	// hachimi: log what clients report (report_ut.go).
 	TakeLogs bool
+	// hachimi: where records go, with Trace (evidence_ut.go).
+	Evidence *Evidence
 }
 
 type ServerHandler interface {
@@ -72,6 +75,7 @@ type Service[U comparable] struct {
 	takeLogs          bool
 	speeds            congestion.PathSpeeds
 	reportPace        reportPace
+	evidence          *Evidence
 }
 
 func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
@@ -120,6 +124,7 @@ func NewService[U comparable](options ServiceOptions) (*Service[U], error) {
 		masqueradeHandler: options.MasqueradeHandler,
 		congestion:        options.Congestion,
 		takeLogs:          options.TakeLogs,
+		evidence:          options.Evidence,
 	}, nil
 }
 
@@ -250,7 +255,9 @@ func (s *serverSession[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			header = "" // refused, or not asked for
 		}
 		s.openWatch(header, sender)
-		if offer := r.Header.Get(protocol.HeaderLog); offer != "" {
+		if offer, ok := strings.CutSuffix(r.Header.Get(protocol.HeaderLog), " "+evidenceOffer); ok {
+			s.acceptEvidence(offer, request.Auth, w.Header())
+		} else if offer != "" {
 			s.acceptLog(offer, w.Header())
 		}
 		protocol.AuthResponseToHeader(w.Header(), protocol.AuthResponse{
@@ -325,11 +332,13 @@ func (s *serverSession[U]) handleStream(stream *quic.Stream) error {
 		pair := &splitServerConn{serverConn: serverConn{Stream: half.stream, quicConn: half.quicConn, watch: half.watch}, upload: stream}
 		pair.startup.init(half.stream, half.startup)
 		pair.target = s.watch.target(destination)
+		pair.evidence = newStreamEvidence(s.watch, half.watch, stream.StreamID(), true)
 		conn = pair
 	} else {
 		single := &serverConn{Stream: stream, quicConn: s.quicConn, watch: s.watch}
 		single.startup.init(stream, s.congestion.StreamStartup)
 		single.target = s.watch.target(destination)
+		single.evidence = newStreamEvidence(s.watch, s.watch, stream.StreamID(), true)
 		conn = single
 	}
 	s.handler.NewConnectionEx(auth.ContextWithUser(s.ctx, s.authUser), conn, M.SocksaddrFromNet(s.quicConn.RemoteAddr()).Unwrap(), destination, nil)
@@ -371,6 +380,7 @@ type serverConn struct {
 	responseWritten bool
 	target          *targetWait // stall log (event_ut.go)
 	watch           *connWatch  // of the connection it writes to
+	evidence        *streamEvidence
 }
 
 func (c *serverConn) HandshakeFailure(err error) error {
@@ -380,6 +390,7 @@ func (c *serverConn) HandshakeFailure(err error) error {
 		return os.ErrInvalid
 	}
 	c.responseWritten = true
+	c.evidence.ended("refused")
 	buffer := protocol.WriteTCPResponse(false, err.Error(), nil)
 	defer buffer.Release()
 	return common.Error(c.writeStream(buffer.Bytes()))
@@ -387,6 +398,7 @@ func (c *serverConn) HandshakeFailure(err error) error {
 
 func (c *serverConn) HandshakeSuccess() error {
 	c.target.connected()
+	c.evidence.replied()
 	c.writeAccess.Lock()
 	defer c.writeAccess.Unlock()
 	if c.responseWritten {
@@ -400,6 +412,7 @@ func (c *serverConn) HandshakeSuccess() error {
 
 func (c *serverConn) Read(p []byte) (n int, err error) {
 	n, err = c.Stream.Read(p)
+	c.evidence.moveUp(n)
 	if n > 0 {
 		c.target.asked()
 	}
@@ -431,11 +444,17 @@ func (c *serverConn) Write(p []byte) (n int, err error) {
 		defer buffer.Release()
 		_, err = c.writeStream(buffer.Bytes())
 		if err != nil {
+			c.evidence.ended("error")
 			return 0, qtls.WrapError(err)
 		}
+		c.evidence.moveDown(len(p))
 		return len(p), nil
 	}
 	n, err = c.writeStream(p)
+	c.evidence.moveDown(n)
+	if err != nil {
+		c.evidence.ended("error")
+	}
 	return n, qtls.WrapError(err)
 }
 
@@ -449,6 +468,7 @@ func (c *serverConn) RemoteAddr() net.Addr {
 
 func (c *serverConn) Close() error {
 	c.target.closed()
+	c.evidence.close()
 	c.Stream.CancelRead(0)
 	if c.interrupted.Load() {
 		return nil // the reset has ended the stream

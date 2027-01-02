@@ -27,6 +27,10 @@ type HachimiInboundOptions struct {
 	// LogReportListen is a loopback address and port where they send it by
 	// their http_client.
 	LogReportListen string `json:"log_report_listen,omitempty"`
+	// EvidenceFile takes records of the connections, with HachimiTrace: those
+	// of this inbound and those of clients with log_report.evidence. Inbounds
+	// of one process may share it; the two of a download have to.
+	EvidenceFile string `json:"evidence_file,omitempty"`
 }
 
 type HachimiOutboundOptions struct {
@@ -62,8 +66,13 @@ type HachimiOutboundOptions struct {
 // destinations of every other outbound too. While the outbound does not work
 // they go to URL by HTTPClient, whose detour is another outbound to the same
 // server; URL leads to its log_report_listen.
+//
+// With Evidence it sends records instead, with HachimiTrace, and no line of the
+// log: what happened to the connections, without addresses, destinations or
+// Name. The server needs evidence_file for it.
 type HachimiLogReport struct {
 	Name       string             `json:"name"` // names this device in the server's log
+	Evidence   bool               `json:"evidence,omitempty"`
 	All        bool               `json:"all,omitempty"`
 	HTTPClient *HTTPClientOptions `json:"http_client,omitempty"`
 	URL        string             `json:"url,omitempty"`

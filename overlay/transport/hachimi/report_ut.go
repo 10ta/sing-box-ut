@@ -86,6 +86,8 @@ type Reporter struct {
 	lines  []reportLine
 	size   int
 	number uint64 // of the last line
+
+	records *reporterEvidence // evidence_ut.go; nil: lines of the log
 }
 
 type reportLine struct {
@@ -114,17 +116,30 @@ func NewReporter(name string) *Reporter {
 // Add takes a line. It may be called while a line is being logged: it does not
 // wait for the network and logs nothing.
 func (r *Reporter) Add(at time.Time, text string) {
+	if r.records != nil {
+		return
+	}
 	text = printable(text)
 	r.access.Lock()
+	r.queue(func(number uint64) string {
+		return "#" + strconv.FormatUint(number, 10) + " " + at.Format(reportTime) + " " + text
+	})
+	r.access.Unlock()
+	r.signal()
+}
+
+// queue adds what makes of the next number, with r.access held.
+func (r *Reporter) queue(what func(number uint64) string) {
 	r.number++
-	line := reportLine{r.number, time.Now(), "#" + strconv.FormatUint(r.number, 10) + " " + at.Format(reportTime) + " " + text}
+	line := reportLine{r.number, time.Now(), what(r.number)}
 	r.lines = append(r.lines, line)
 	r.size += len(line.text) + 1
 	for r.size > reportBuffer {
 		r.dropFirst()
+		if r.records != nil {
+			r.records.dropped++
+		}
 	}
-	r.access.Unlock()
-	r.signal()
 }
 
 func (r *Reporter) dropFirst() {
@@ -160,9 +175,15 @@ func (r *Reporter) pending() bool {
 func (r *Reporter) batch() (body string, last uint64) {
 	r.access.Lock()
 	defer r.access.Unlock()
+	if len(r.lines) == 0 {
+		return "", 0
+	}
 	var b strings.Builder
+	if r.records != nil {
+		b.WriteString(r.batchHead())
+	}
 	for _, line := range r.lines {
-		if b.Len() > 0 && b.Len()+len(line.text) >= reportBatch {
+		if last != 0 && b.Len()+len(line.text) >= reportBatch {
 			break
 		}
 		b.WriteString(line.text)
@@ -179,6 +200,9 @@ func (r *Reporter) sent(last uint64) (more bool) {
 	for len(r.lines) > 0 && r.lines[0].number <= last {
 		r.dropFirst()
 	}
+	if r.records != nil {
+		r.records.acked = max(r.records.acked, last)
+	}
 	return len(r.lines) > 0
 }
 
@@ -187,6 +211,9 @@ func (r *Reporter) offer(now time.Time, attempt *attempt) string {
 	header := r.name + " " + r.run + " " + strconv.FormatInt(now.UnixMilli(), 10)
 	if attempt != nil {
 		header += " " + attempt.label
+	}
+	if r.records != nil {
+		header += " " + evidenceOffer
 	}
 	return header
 }
@@ -212,6 +239,7 @@ func (r *Reporter) serve(conn *clientQUICConnection) {
 		more, err := r.send(conn)
 		switch {
 		case err != nil:
+			r.retried()
 			wait = reportRetry
 		case more:
 			wait = reportNext
@@ -363,10 +391,11 @@ func (p *reportPace) reserve(now time.Time, size int) (wait time.Duration, ok bo
 
 // clientLog is a connection whose client sends its log.
 type clientLog struct {
-	logger logger.Logger
-	pace   *reportPace
-	client string
-	access sync.Mutex
+	logger   logger.Logger
+	pace     *reportPace
+	client   string
+	evidence *evidenceOf // evidence_ut.go; nil: lines of the log
+	access   sync.Mutex
 }
 
 func parseOffer(offer string) (client string, clock int64, there string, ok bool) {
@@ -440,6 +469,15 @@ func (l *clientLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case <-time.After(wait):
 	case <-r.Context().Done():
+		return
+	}
+	if l.evidence != nil {
+		if err = l.evidence.take(string(body), wait); err != nil {
+			l.logger.Error(E.Cause(err, "evidence_file"))
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(protocol.StatusLogOK)
 		return
 	}
 	for _, line := range strings.Split(string(body), "\n") {

@@ -776,6 +776,7 @@ func (s *pathSelector) switchTo(next *pathCandidate, currentRTT time.Duration, c
 		s.logf(true, "switch to %s: %v", next, err)
 		return
 	}
+	s.watch.evidencePath(currentRTT, next.samples.median())
 	s.watch.tracePath(next.socket.conn)
 	s.pathAddr.Store(&pathLocalAddr{next.socket.LocalAddr()})
 	// quic-go resets its own controller on migration but keeps an injected

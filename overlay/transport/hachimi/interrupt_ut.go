@@ -23,8 +23,10 @@ import (
 // was written before. It must not run at the same time as Write.
 func (c *serverConn) InterruptWrite() {
 	if !c.quicConn.ConnectionState().SupportsStreamResetPartialDelivery.Remote {
+		c.evidence.ended("interrupted_as_eof")
 		return // Close sends FIN
 	}
+	c.evidence.ended("interrupted")
 	c.interrupted.Store(true)
 	c.Stream.SetReliableBoundary()
 	c.Stream.CancelWrite(0)

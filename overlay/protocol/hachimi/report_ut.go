@@ -26,6 +26,10 @@ var reporters sync.Map // of *hachimi.Reporter
 
 type reporterKey struct {
 	tag, name, server string
+
+	// Records do not go to whom they were not made for.
+	evidence bool
+	password string
 }
 
 // newReporter has the lines of this process go to the server of an outbound;
@@ -33,6 +37,9 @@ type reporterKey struct {
 func newReporter(ctx context.Context, tag string, options option.HachimiOutboundOptions) (*hachimi.Reporter, error) {
 	if options.LogReport == nil {
 		return nil, nil
+	}
+	if options.LogReport.Evidence {
+		return newEvidenceReporter(tag, options)
 	}
 	err := hachimi.CheckReportName(options.LogReport.Name)
 	if err != nil {
@@ -42,7 +49,7 @@ func newReporter(ctx context.Context, tag string, options option.HachimiOutbound
 	if factory == nil {
 		return nil, E.New("log_report: no log to report")
 	}
-	key := reporterKey{tag, options.LogReport.Name, options.ServerOptions.Build().String()}
+	key := reporterKey{tag: tag, name: options.LogReport.Name, server: options.ServerOptions.Build().String()}
 	kept, _ := reporters.LoadOrStore(key, hachimi.NewReporter(options.LogReport.Name))
 	reporter := kept.(*hachimi.Reporter)
 	writer := newReportWriter(reporter.Add, tag, options.LogReport.All)
