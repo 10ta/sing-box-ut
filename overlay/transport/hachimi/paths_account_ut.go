@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing-box/transport/hachimi/congestion"
 )
 
@@ -30,6 +31,15 @@ func (w *pathSamples) low() time.Duration {
 	}
 	slices.Sort(recent)
 	return recent[len(recent)/4]
+}
+
+// rttMeasured is false until the path in use has been measured. Until then
+// quic-go tells its default, on a new connection and again after each move.
+// Counted three times (addReading), it takes nine samples to outweigh, which a
+// connection that only receives needs a minute for.
+func rttMeasured(stats quic.ConnectionStats) bool {
+	const byDefault = 100 * time.Millisecond // quic-go: DefaultInitialRTT
+	return stats.LatestRTT > 0 && (stats.MeanDeviation > 0 || stats.LatestRTT != byDefault)
 }
 
 // ownQueue is the part of a reading that is a queue on the way to the server.
