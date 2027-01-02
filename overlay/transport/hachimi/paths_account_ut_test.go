@@ -12,10 +12,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
+
+// quic-go's default is not a measurement, 100 ms that were measured are.
+func TestRTTMeasured(t *testing.T) {
+	const ms = time.Millisecond
+	for _, c := range []struct {
+		stats    quic.ConnectionStats
+		measured bool
+	}{
+		{quic.ConnectionStats{}, false},
+		{quic.ConnectionStats{MinRTT: 100 * ms, LatestRTT: 100 * ms, SmoothedRTT: 100 * ms}, false},
+		{quic.ConnectionStats{MinRTT: 100 * ms, LatestRTT: 100 * ms, SmoothedRTT: 100 * ms, MeanDeviation: 50 * ms}, true},
+		{quic.ConnectionStats{MinRTT: 1, LatestRTT: 1, SmoothedRTT: 1}, true}, // the deviation is kept in microseconds
+	} {
+		if rttMeasured(c.stats) != c.measured {
+			t.Errorf("%+v: not %v", c.stats, c.measured)
+		}
+	}
+}
 
 func TestPathCurrentRTT(t *testing.T) {
 	const ms = time.Millisecond

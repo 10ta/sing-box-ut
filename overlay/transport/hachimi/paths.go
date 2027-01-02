@@ -602,7 +602,7 @@ func (s *pathSelector) round(now time.Time) {
 
 	// A connection that has not switched has only ever had the RTT of the
 	// path it is on: its first samples need not wait for full rounds.
-	if stats.LatestRTT > 0 && (full || s.switches == 0 && s.curSamples.answered() < pathCurrentMin) {
+	if rttMeasured(stats) && (full || s.switches == 0 && s.curSamples.answered() < pathCurrentMin) {
 		s.curSamples.addReading(stats.LatestRTT, s.ownQueue(now, stats.LatestRTT))
 	}
 	if full {
