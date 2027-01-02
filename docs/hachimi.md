@@ -147,7 +147,7 @@ B has two ordinary hachimi inbounds: 27033 for the upload that A forwards, 27032
 - The exit sees the address of the forwarding machine. Rules, logs and limits by source IP take all clients for one; the "last speed" a reconnect starts from is kept by user and address, so several devices of one user share it.
 - Each source port has a socket of its own on the forwarding machine, so path selection works as usual. What `udp_timeout` (5 minutes by default) has ended is freed when the next new source appears; at most 1024 are kept. A client whose mapping was freed need not reconnect, the exit follows the new port.
 - When one way is cut, both connections end after about 30 seconds, and the next request makes a new pair once it is back. Nothing moves to the other machine.
-- For a connection over `mambo`, Mimic runs on its **entrance**; what goes on to the exit is plain UDP already. A TCP reverse proxy will not do.
+- For a connection over `mambo`, Mimic runs on its **entrance**; what goes on to the exit is plain UDP already. If that machine forwards, start its sing-box with the environment variable `QUIC_GO_DISABLE_GSO=true`: Mimic cannot take batches of datagrams, and with them the download gets slow and large UDP packets do not arrive. A TCP reverse proxy will not do.
 - Another exit means generating and replacing the configuration of every machine together. Before removing a forwarding machine, point the client at two ports of one process again and check that new connections work.
 
 ## Handshake from several ports

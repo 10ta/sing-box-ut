@@ -15,6 +15,7 @@ layer it is evidence for. Nothing here says anything about a public network.
 import argparse
 import collections
 import concurrent.futures
+import contextlib
 import hashlib
 import importlib.util
 import itertools
@@ -24,6 +25,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess as sp
@@ -120,7 +122,7 @@ class Wire:
     only a hash stays, to recognize a packet that a relay sends on."""
 
     def __init__(self, *nodes):
-        self.packets, self.sockets = {node: [] for node in nodes}, []
+        self.packets, self.sockets, self.fragments = {node: [] for node in nodes}, [], 0
         for node in nodes:
             s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
             s.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 32 << 20)
@@ -139,7 +141,9 @@ class Wire:
             except TimeoutError:
                 continue
             packet = parse(frame[14:])
-            if packet:
+            if packet == 'fragment':
+                self.fragments += 1
+            elif packet:
                 self.packets[node].append(packet)
 
     def stop(self):
@@ -153,13 +157,15 @@ class Wire:
 
 
 def parse(packet):
-    """(protocol, (address, port), (address, port), hash of the payload)"""
+    """(protocol, (address, port), (address, port), hash of the payload), or 'fragment'"""
     if packet[0] >> 4 == 4:
         family, protocol, start, ends = socket.AF_INET, packet[9], (packet[0] & 15) * 4, (packet[12:16], packet[16:20])
     elif packet[0] >> 4 == 6:
         family, protocol, start, ends = socket.AF_INET6, packet[6], 40, (packet[8:24], packet[24:40])
     else:
         return None
+    if family == socket.AF_INET and int.from_bytes(packet[6:8], 'big') & 0x3fff or family == socket.AF_INET6 and protocol == 44:
+        return 'fragment'
     if protocol not in (6, 17):
         return None
     ports = struct.unpack_from('!HH', packet, start)
@@ -356,8 +362,11 @@ class Layout:
 
     def start(self, name, config=None, node=None):
         node = node or name
+        # A relay behind Mimic must not send several datagrams as one.
+        relayed = {LEGS[leg][0]: self.modes['AB'.index(LEGS[leg][0])] for leg in self.relayed}
+        env = {'QUIC_GO_DISABLE_GSO': 'true'} if relayed.get(name) == 'M' else None
         process = Process(f'{name}-{len(self.processes)}', [self.options.binary, '--disable-color', 'run', '-c', self.root / f'{config or name}.json'],
-                          node, self.root)
+                          node, self.root, env)
         self.processes[name] = process
         return process.ready('sing-box started')
 
@@ -401,6 +410,11 @@ class Layout:
     def port(self, leg):
         """The client port a leg uses now."""
         return int(re.findall(r'(?:event: open .* local=|switched to #\d+ )\S+:(\d+):? ', self.of(leg))[-1])
+
+    def trouble(self):
+        """What the clients say about it: addresses of the lab, no secrets."""
+        return [f'{name}: {line[-400:]}' for name, process in self.processes.items() if name.startswith(('client', 'wrong'))
+                for line in process.log().splitlines() if re.search(r'event: (fail|close)|ERROR|FATAL|mambo:', line)][-6:]
 
     def of(self, leg):
         return '\n'.join(line for line in self.log.splitlines() if f'role={leg}' in line)
@@ -451,6 +465,7 @@ def traffic(layout, app, target):
     peers = {(end, protocol) for protocol, *ends, _ in packets for end in ends if end[0] != address('client', layout.family)}
     want = {((address(edge, layout.family), port), 6 if mode == 'M' else 17) for (edge, port), mode in zip(LEGS.values(), layout.modes)}
     check(peers == want, f'the client talks to {peers}, not to {want}')
+    check(not wire.fragments, f'{wire.fragments} IP fragments')
     return f'1 MiB up {times[0]:.2f} s, down {times[1]:.2f} s; UDP 160, 1200, 4096; the client reaches the two entrances only'
 
 
@@ -524,10 +539,12 @@ def switching(net, layout, app, leg):
     tcp.finish('the TCP session'), udp.finish('the UDP session')
     check(layout.pairs() == pairs, f'a new connection: {layout.pairs()}')
     check('event: close' not in layout.log, 'a connection was closed')
-    check(layout.switches(other) == rest, f'{other} switched too')
+    # It may move by what it measures itself, more so on a busy machine. That
+    # it is not dragged along is for TestSplitCarrierSwitch to show.
+    moved = re.findall(r'switched to #\d+ \S+ (.*?),', layout.of(other))[rest:]
     check(layout.port(leg) != old, 'the port is the same')
     check(tcp.gap < 3, f'the TCP session stood still for {tcp.gap:.1f} s')
-    detail = f'after {took:.1f} s, {other} stays; TCP gap {tcp.gap * 1000:.0f} ms; UDP {udp.lost} of {udp.lost + len(udp.times)} lost'
+    detail = f'after {took:.1f} s, {other} {"moves by itself: " + ", ".join(moved) if moved else "stays"}; TCP gap {tcp.gap * 1000:.0f} ms; UDP {udp.lost} of {udp.lost + len(udp.times)} lost'
     if leg in layout.relayed:
         ports = relay_ports(packets, layout, leg)
         taken = [port for outside in ports.values() for port in outside]
@@ -579,7 +596,8 @@ def cut(net, layout, app, leg):
         net.clear()
     back = reconnect(app)
     new = layout.pairs()
-    check(len(new) > len(pairs) and all(set(pair) == {'up', 'down'} for pair in new.values()), f'pairs: {new}')
+    # Meanwhile the leg that still works may have opened without the other.
+    check(any(c not in pairs and set(pair) == {'up', 'down'} for c, pair in new.items()), f'pairs: {new}')
     return f'both ended after {ended:.0f} s, a new pair {back:.1f} s after the repair'
 
 
@@ -636,12 +654,12 @@ def forgotten(layout, app, target):
 # What sing-box check has to refuse, all in "download".
 REFUSED = {
     'an unknown field': {'password': 'x'},
-    'a second download': {'download': {}},
+    'a second download': {'download': {'server_port': 1}},  # {} alone is dropped, as everywhere
     'mambo in two places': {'dialer': {'mambo': True}},
     'no handshake port': {'handshake_ports': 0},
     'too many handshake ports': {'handshake_ports': 5},
     'a negative cap': {'max_mbps': -1},
-    'TLS that is off': {'tls': {}},
+    'TLS that is off': {'tls': {'enabled': False}},
     'FEC with adaptive_mtu': {'obfs': {'type': 'meow', 'password': 'x', 'fec': True, 'adaptive_mtu': True}},
     'two candidates for Chrome': {'path_selection': {'enabled': True, 'candidates': 2}},
     'an unknown detour': {'dialer': {'detour': 'nobody'}},
@@ -725,7 +743,12 @@ def scenario(net, options, root, origin, modes, family, part, certificate, targe
         return f'{", ".join(layout.nodes)} and the client' + (f'; relayed: {", ".join(layout.relayed)}' if layout.relayed else '')
 
     def step(layer, name, action, *arguments):
-        return report.step(layer, name, lambda: action(*arguments))
+        if report.step(layer, name, lambda: action(*arguments)):
+            return True
+        for line in layout.trouble() if layout else ():
+            print('         ', line, flush=True)
+            report.rows[-1]['detail'] += '\n' + line
+        return False
 
     ready = step('generated', 'configuration', make)
     if ready and part == 'options' and not supported(layout):
@@ -781,6 +804,26 @@ def isolated(script, work, *arguments):
                    *map(str, arguments), '--work', str(work)]).returncode
 
 
+@contextlib.contextmanager
+def labs(count):
+    """A pool for isolated(). Told to stop, it starts no more and ends those
+    that run, so that the caller can remove what they wrote."""
+    def stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    pool = concurrent.futures.ThreadPoolExecutor(count)
+    try:
+        yield pool
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        for children in Path('/proc/self/task').glob('*/children'):
+            for child in children.read_text().split():
+                os.kill(int(child), signal.SIGKILL)  # unshare, and with it all of its namespaces
+        raise
+    finally:
+        pool.shutdown()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--binary', type=os.path.abspath, required=True)
@@ -823,13 +866,18 @@ def main():
 
     print(f'loss {options.loss}% and {DELAY} ms on each link, each way', flush=True)
     try:
-        with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        with labs(options.jobs) as pool:
             for result in pool.map(one, jobs):
                 rows += result
     finally:
         if not options.keep:
             shutil.rmtree(work, ignore_errors=True)
     counts = collections.Counter(row['result'] for row in rows)
+    if os.environ.get('GITHUB_ACTIONS'):  # can be read without a login
+        for row in rows:
+            if row['result'] == 'FAIL':
+                text = f'{row["layout"]} {row["check"]}: {row["detail"]}'.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+                print(f'::error title=split::{text[:3500]}')
     if options.json:
         version = run(options.binary, 'version').split('\n')[0]
         Path(options.json).write_text(json.dumps(dict(run=secrets.token_hex(4), binary=version, loss=options.loss, rows=rows), indent=1) + '\n')
