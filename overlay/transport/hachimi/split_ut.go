@@ -70,9 +70,9 @@ func newDownloadClient(options ClientOptions) (*Client, error) {
 	if configure := options.Download.Configure; configure != nil {
 		configure(&options)
 	}
+	options.Carrier, options.downloads = options.Download.Carrier, true
 	options.Download = nil
 	options.Report = nil // the upload connection takes it
-	options.Carrier, options.downloads = options.Download.Carrier, true
 	options.TLSConfig = options.TLSConfig.Clone()
 	if options.Logger != nil {
 		options.Logger = prefixLogger{options.Logger, "download: "}
