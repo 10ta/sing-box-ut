@@ -295,7 +295,7 @@ HACHIMI_METER=1 go test -race -count=1 -v -tags "$(cat release/DEFAULT_BUILD_TAG
 ### Lab with two entrances
 
 - `python3 -I test/hachimi-split-lab.py smoke --binary ./sing-box`: all three exits over loopback in a few seconds. Shows that the configurations work, no more.
-- `python3 -I test/hachimi-split-net.py --binary ./sing-box` (root): A, B, C, client and target in a network namespace each, over links with delay and loss. Checks the content, the source the target sees, a path switch of each connection, the port mapping of the forwarding machines, outages and restarts. `--family 6` for IPv6. Combinations with M need Mimic (`--mimic`), else they are `NOT RUN`.
+- `python3 -I test/hachimi-split-net.py --binary ./sing-box` (root): A, B, C, client and target in a network namespace each, over links with delay and loss. Checks the content, the source the target sees, a path switch of each connection, the port mapping of the forwarding machines, outages and restarts. `--family 6` for IPv6. Combinations with M need Mimic (`--mimic`), else they are `NOT RUN`. With `--complete`, whatever was asked for and could not run is a failure too, except what cannot be checked by design (`mambo` draws its own ports, so its path switch is left out). A binary from before the download had settings of its own needs `--old-binary`. `--self-test` checks the tool itself, without root.
 - `python3 -I test/hachimi-split-eval.py --binary ./sing-box --output results` (root): measures in the same lab. Without `--scenario`: the first request, 100 KiB, 1 MiB, both directions at once, and 50 UDP packets of 160 bytes a second. `--help` lists the longer ones: 32 MiB, idle, 32 streams, one connection cut, a path switch, a new client address. `--self-test` checks the tool itself, without root.
 
 They run in isolation and say nothing about public networks.
@@ -306,12 +306,12 @@ Each run has a lab and a directory of its own, named after a random run ID. `run
 
 | Result | Meaning |
 |---|---|
-| `PASS` | The content is right and the capture complete |
+| `PASS` | The content is right and the capture complete; after an outage or a path switch new packets arrive both ways, up to the last second |
 | `FAIL` | `stage` and `reason` tell where it broke |
-| `INCONCLUSIVE` | It worked, but packets were dropped, merged or of unknown origin, the machine itself stood still for more than 2 % of the time, or there are too few runs for a verdict |
+| `INCONCLUSIVE` | It worked, but packets were dropped, merged or of unknown origin, the machine itself stood still for more than 2 % of the time, there are too few runs for a verdict, or packets went on for less than 3 seconds after an outage or a path switch |
 | `NOT RUN` | Something is missing, Mimic for instance |
 
-- `full` has FEC at both ends and path selection. `--variant full no-fec` adds the control without FEC, which the limits for UDP in [NOTES](../protocol/NOTES.md) need; a verdict takes three runs of each (`--repeat 3`). A missed limit is printed and makes the command fail with `--accept` only; with `--complete` so does any run that is not `PASS`.
+- `full` has FEC at both ends and path selection. `--variant full no-fec` adds the control without FEC, which the limits for UDP in [NOTES](../protocol/NOTES.md) need; a verdict takes three runs of each (`--repeat 3`). A missed limit is printed and makes the command fail with `--accept` only; with `--complete` so does any run that is not `PASS`, and whatever was asked for and could not run.
 - The loss (`--loss`, `--udp-loss`) is on the client's link, once each way. Every link has `--rate` Mbit/s each way and 5 ms. Runs come in a random order, by `--seed`. Use `--jobs 1` for numbers to compare: runs at the same time share the CPU.
 - Business, QUIC, Meow and IP bytes are counted each by itself, all at the client. The QUIC total is that of the connection in use; ports that lost the handshake race and candidates show in the IP bytes only. Meow comes from the trace, rounded, without quiet intervals. `other_way_ip_bytes` is everything the same connection carries the other way, not acknowledgements alone.
 - UDP delays are one-way: everything runs on one machine with one clock. p99 covers the packets that arrived.

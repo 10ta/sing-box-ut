@@ -29,6 +29,7 @@ import contextlib
 import csv
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import math
@@ -70,6 +71,8 @@ MTU = 1500
 MOST_PACKETS, MOST_SECONDS = 2_000_000, 150  # of one run
 VARIANTS = {'full': (True, True), 'no-fec': (False, True), 'no-path': (True, False), 'neither': (False, False)}
 PACKET = (160, 0.02)  # bytes and interval of the UDP test: 50 a second
+WATCHED = 3  # s of packets that have to follow an event, to tell what came after it
+LONGER = 30  # s at most that the packets go on, for an event that takes its time
 Failure = net_lab.Failure
 
 
@@ -413,7 +416,8 @@ def transfer(app, target, direction, size, timeout=60):
 def paced(app, target, seconds, during=None):
     """160 bytes 50 times a second, echoed. Times of both ways, each from the
     packets that arrived; a lost one counts where it was lost. during gets
-    the time of the first packet and runs next to it."""
+    the time of the first packet and runs next to it: then the packets go on
+    until WATCHED after its end."""
     size, interval = PACKET
     control, port = app.socks(3, 0)
     with net_lab.enter(app.node):
@@ -437,7 +441,9 @@ def paced(app, target, seconds, during=None):
         side = threading.Thread(target=lambda: found.append(during(start)), daemon=True)
         side.start()
     with control, s:
-        for n in range(round(seconds / interval)):
+        least, most, rest = (round(t / interval) for t in (seconds, seconds + LONGER, WATCHED + 0.5))
+        n, end = 0, least
+        while n < end:
             time.sleep(max(0, start + n * interval - time.monotonic()))
             sent[n] = time.monotonic()
             late = max(late, sent[n] - start - n * interval)
@@ -445,6 +451,9 @@ def paced(app, target, seconds, during=None):
                 s.send(header + (name + n.to_bytes(4, 'big')).ljust(size, b'.'))
             except ConnectionRefusedError:
                 raise Failure('the client ended the UDP session') from None
+            n += 1
+            if side and side.is_alive():
+                end = max(least, min(most, n + rest))
         if side:
             side.join(60)
             check(found, 'what should happen meanwhile did not')
@@ -468,6 +477,7 @@ class Bench:
         self.options, self.job, self.directory, self.work = options, job, directory, work
         self.family, self.loss = job['family'], job['loss']
         self.stage, self.phases, self.result = 'network', [], dict(transfers=[], udp=None, extra={})
+        self.doubts = []  # why what was seen is not enough for a PASS
         self.business = dict.fromkeys(LEGS, 0)
 
     def build(self):
@@ -521,6 +531,18 @@ class Bench:
         for direction in LEGS:
             self.business[direction] += udp[direction]['sent'] * PACKET[0]
 
+    def undisturbed(self, name, seconds, during):
+        """Packets while something happens to one leg: the pair stays, and after
+        it packets pass both ways."""
+        before = net_lab.in_use(self.layout.log)
+        check(len(before) == 1, f'{len(before)} pairs in use before it')
+        self.packets(name, seconds, during)
+        check(net_lab.in_use(self.layout.log) == before and len(self.layout.pairs()) == 1, 'a new connection')
+        result, reason = judged(self.result['udp']['event']['after'])
+        check(result != 'FAIL', reason)
+        if reason:
+            self.doubts.append(reason)
+
     def resources(self):
         result = {}
         for name, process in self.layout.processes.items():
@@ -559,13 +581,15 @@ class Bench:
             for process in self.layout.processes.values():
                 if process.process.poll() is None:
                     process.process.kill()
+            if client := self.layout.processes.get('client'):
+                (self.directory / 'trace.log').write_text(redacted(client.log()))  # of a run that failed
         self.stage = 'evaluation'
+        (self.directory / 'trace.log').write_text(redacted(self.log))
         self.evaluate()
         self.stage = None
 
     def evaluate(self):
         result, expected = self.result, {leg: 'tcp' if mode == 'M' else 'udp' for leg, mode in zip(LEGS, self.job['modes'])}
-        (self.directory / 'trace.log').write_text(redacted(self.log))
         with open(self.directory / 'packets.csv', newline='') as f:
             rows = list(csv.DictReader(f))
         result['client_ip'] = metrics.packets(Rows(rows), expected)
@@ -664,10 +688,27 @@ def idle(bench):
 
 
 def after(at, sent, arrived, back):
-    """How long after at the first packet that was sent later came, each way."""
+    """What became of the packets sent from at on. Of those sent before, one that
+    came late tells nothing."""
     fresh = {n for n, t in sent.items() if t >= at}
-    return {direction: ms(min((t for n, t in times.items() if n in fresh), default=math.inf) - at) if fresh & set(times) else None
-            for direction, times in (('up', arrived), ('down', back))}
+    last = max((sent[n] for n in fresh), default=at)
+    result = dict(sent=len(fresh), watched_ms=ms(last - at))
+    for direction, times in (('up', arrived), ('down', back)):
+        came = {n for n in fresh if n in times}
+        result[direction] = dict(arrived=len(came), of_the_last_second=sum(sent[n] >= last - 1 for n in came),
+                                 first_ms=ms(min(times[n] for n in came) - at) if came else None)
+    return result
+
+
+def judged(after):
+    """(result, reason): whether packets pass both ways after an event, and still
+    at the end of what was watched."""
+    if after['watched_ms'] < WATCHED * 1000:
+        return 'INCONCLUSIVE', f'only {after["sent"]} packets were sent after it, for {after["watched_ms"] / 1000:.1f} s'
+    for direction in LEGS:
+        if not after[direction]['of_the_last_second']:
+            return 'FAIL', f'{direction}: {after[direction]["arrived"]} of {after["sent"]} packets sent after it arrived, none of the last second'
+    return 'PASS', None
 
 
 def disturb(leg):
@@ -681,28 +722,29 @@ def disturb(leg):
             bench.net.clear()
             bench.links()
             end = time.monotonic()
-            return lambda *times: dict(what=f'nothing passes on {leg} for 1 s', first_packet_after_ms=after(end, *times))
-        bench.packets(f'{leg} cut for 1 s', 12, during)
-        check(len(bench.layout.pairs()) == 1, 'a new connection')
+            return lambda *times: dict(what=f'nothing passes on {leg} for 1 s', after=after(end, *times))
+        bench.undisturbed(f'{leg} cut for 1 s', 12, during)
     return scenario
 
 
 def migrate(leg):
     def scenario(bench):
         time.sleep(3)  # a new connection may leave the port of its handshake at once
-        before, port = bench.layout.switches(leg), bench.layout.port(leg)
 
         def during(start):
             time.sleep(max(0, start + 2 - time.monotonic()))
+            before, port = bench.layout.switches(leg), bench.layout.port(leg)
             bench.net.clear()
             bench.net.put(net_lab.SLOW, leg, bench.family, port)
             bench.links()
             slow = time.monotonic()
             net_lab.wait(f'a switch of {leg}', lambda: bench.layout.switches(leg) > before, 50)
-            took = time.monotonic() - slow
-            return lambda *_: dict(what=f'the path of {leg} gets {net_lab.SLOWER} ms instead of {net_lab.DELAY}', switched_after_ms=ms(took))
-        bench.packets(f'{leg} leaves a slow path', 30, during)
-        check(len(bench.layout.pairs()) == 1, 'a new connection')
+            switched = time.monotonic()
+            left = bench.layout.left(leg)
+            check(left > 8 * net_lab.DELAY, f'left a path of {left} ms, not the slow one')
+            return lambda *times: dict(what=f'the path of {leg} gets {net_lab.SLOWER} ms instead of {net_lab.DELAY}',
+                                       switched_after_ms=ms(switched - slow), after=after(switched, *times))
+        bench.undisturbed(f'{leg} leaves a slow path', 30, during)
     return scenario
 
 
@@ -757,14 +799,18 @@ SCENARIOS = {
 SMALL = ('cold', '100k', '1m', 'both', 'udp')
 
 
+MISSING, NEVER, OUTSIDE = 'missing', 'not applicable', 'outside'  # why something is not run
+
+
 def excluded(job, mimic):
+    """(kind, reason) or None"""
     _, _, legs, selection = SCENARIOS[job['scenario']]
     if 'M' in job['modes'] and not mimic:
-        return 'needs the original Mimic (--mimic)'
+        return MISSING, 'needs the original Mimic (--mimic)'
     if any(job['modes'][list(LEGS).index(leg)] == 'M' for leg in legs):
-        return 'the path is made slow by its port, which mambo draws itself'
+        return NEVER, 'the path is made slow by its port, which mambo draws itself'
     if selection and not VARIANTS[job['variant']][1]:
-        return 'needs path selection'
+        return NEVER, 'needs path selection'
     return None
 
 
@@ -797,7 +843,7 @@ def inside(options):
     try:
         bench.build()
         bench.measure()
-        reasons = problems(bench.quality)
+        reasons = problems(bench.quality) + bench.doubts
         record |= dict(result='INCONCLUSIVE' if reasons else 'PASS', stage=None, reason='; '.join(reasons) or None)
     except Exception as error:
         where = traceback.extract_tb(error.__traceback__)[-1]
@@ -1029,16 +1075,23 @@ def plan(options):
             job = dict(family=family, exit=origin, modes=modes, scenario=scenario, variant=variant, loss=loss)
             reason = excluded(job, options.mimic)
             if reason:
-                out[f'{origin}-{modes}-v{family} {scenario} {variant}', reason] += 1
+                out[f'{origin}-{modes}-v{family} {scenario} {variant}', *reason] += 1
             else:
                 jobs += [dict(job) for _ in range(options.repeat)]
     random.Random(options.seed).shuffle(jobs)
-    return jobs, [dict(what=what, reason=reason) for what, reason in out]
+    return jobs, [dict(what=what, kind=kind, reason=reason) for what, kind, reason in out]
+
+
+def outcome(results, limits, left_out, complete, accept):
+    """(exit code, what was asked for and could not run)"""
+    missing = [row for row in left_out if row['kind'] == MISSING]
+    bad = {'FAIL', 'INCONCLUSIVE', 'NOT RUN'} if complete else {'FAIL'}
+    return int(bool(bad & set(results)) or complete and bool(missing or not results) or accept and 'FAIL' in limits), missing
 
 
 def measure_all(options):
     jobs, left_out = plan(options)
-    left_out.append(dict(what='other protocols and their clients', reason='no client is given; this tool measures hachimi only'))
+    left_out.append(dict(what='other protocols and their clients', kind=OUTSIDE, reason='no client is given; this tool measures hachimi only'))
     output = Path(options.output)
     output.mkdir(0o700)
     options.environment, batch = environment(options), secrets.token_hex(4)
@@ -1081,8 +1134,20 @@ def measure_all(options):
             if one['result'] != 'PASS':
                 text = f'{one["run"]} {one["exit"]}-{one["modes"]}-v{one["family"]} {one["scenario"]}: {one["stage"]}: {one["reason"]}'
                 print('::error title=split::' + text.replace('%', '%25').replace('\n', '%0A'))
-    bad = {'FAIL', 'INCONCLUSIVE', 'NOT RUN'} if options.complete else {'FAIL'}
-    return 1 if any(one['result'] in bad for one in runs) or (options.accept and any(row['result'] == 'FAIL' for row in result['acceptance'])) else 0
+    results, limits = ([row['result'] for row in rows] for rows in (runs, result['acceptance']))
+    code, missing = outcome(results, limits, left_out, options.complete, options.accept)
+    for row in missing if options.complete else ():
+        print(f'asked for, but not run: {row["what"]}: {row["reason"]}')
+        if os.environ.get('GITHUB_ACTIONS'):
+            print(f'::error title=split not run::{row["what"]}: {row["reason"]}')
+
+    def total(values):
+        return ', '.join(f'{n} {value}' for value, n in collections.Counter(values).items()) or 'none'
+    lines = [f'runs: {total(results)}', f'limits of protocol/NOTES.md, which {"count" if options.accept else "do not count"} for the exit code: {total(limits)}',
+             f'not run: {total(row["kind"] for row in left_out)}']
+    print('\n'.join(lines))
+    net_lab.note('split-eval', *lines, *(f'missed: {row["where"]}: {row["name"]}: {row["detail"]}' for row in result['acceptance'] if row['result'] == 'FAIL'))
+    return code
 
 
 # ---- fixtures ----
@@ -1170,7 +1235,24 @@ INFO outbound/hachimi[pair]: event: close c=ab123456 role=down by=local life=1.0
     assert layers(dict(up=1, down=1), log.replace('role=up by', 'role=x by'), {}, packets)['up']['quic_bytes'] is None
 
     assert rank([3, 1, 2], .5) == 2 and rank([], .5) is None and spread([None, 4])['n'] == 1
-    assert after(5, {1: 4, 2: 6}, {1: 7, 2: 8}, {1: 9}) == dict(up=3000, down=None)
+    # Something happens at 5 s. Packet 1 was sent before and comes after it.
+    late = after(5, {1: 4, 2: 6}, {1: 7, 2: 8}, {1: 9})
+    assert late == dict(sent=1, watched_ms=1000, up=dict(arrived=1, of_the_last_second=1, first_ms=3000), down=dict(arrived=0, of_the_last_second=0, first_ms=None))
+    sent = {n: n / 50 for n in range(12 * 50)}
+
+    def came(until, since=5, seconds=12):
+        """Echoed: what was sent before 4 s, or from since until until."""
+        load = {n: t for n, t in sent.items() if t < seconds}
+        times = {n: t + .01 for n, t in load.items() if t < 4 or since <= t < until}
+        return load, times
+    for what, (load, up), down, want in (
+            ('all passes again', came(12), came(12)[1], 'PASS'),
+            ('only the first half came', came(0), came(0)[1], 'FAIL'),
+            ('nothing comes back', came(12), came(0)[1], 'FAIL'),
+            ('it stops again', came(7), came(7)[1], 'FAIL'),
+            ('the load ends with the event', came(5, seconds=5), came(5, seconds=5)[1], 'INCONCLUSIVE'),
+            ('the load ends before one can tell', came(12, seconds=7), came(12, seconds=7)[1], 'INCONCLUSIVE')):
+        assert judged(after(5, load, up, down))[0] == want, what
     assert [verdict(*interval(lost, 10000), .005) for lost in (10, 50, 100)] == ['PASS', 'INCONCLUSIVE', 'FAIL']
     assert verdict(*interval(0, 0), .005) == 'INCONCLUSIVE'
 
@@ -1203,11 +1285,43 @@ INFO outbound/hachimi[pair]: event: close c=ab123456 role=down by=local life=1.0
     jobs, left_out = plan(options)
     assert jobs == plan(options)[0] and len(jobs) == 3 * (4 + 2) * 2 and all(job['modes'] == 'HH' for job in jobs) and len(left_out) == 3 * 5
     assert jobs != plan(parser.parse_args(['--modes', 'HH', 'HM', '--repeat', '2', '--seed', '8']))[0]
+    for result in (['--modes', 'MM'], ['--modes', 'HH', 'MM']):  # without Mimic
+        jobs, left_out = plan(parser.parse_args(result))
+        fine = ['PASS'] * len(jobs)
+        assert outcome(fine, [], left_out, False, False)[0] == 0 and outcome(fine, [], left_out, True, False)[0] == 1
+        assert len(outcome(fine, [], left_out, True, False)[1]) == 3 * 5
+    other = [dict(what='other', kind=OUTSIDE, reason=''), dict(what='M', kind=NEVER, reason='')]
+    for results, limits, complete, accept, want in (
+            (['PASS'], [], True, False, 0), ([], [], True, False, 1), (['PASS', 'INCONCLUSIVE'], [], True, False, 1), (['PASS', 'INCONCLUSIVE'], [], False, False, 0),
+            (['FAIL'], [], False, False, 1), (['PASS'], ['FAIL'], True, False, 0), (['PASS'], ['FAIL'], False, True, 1)):
+        assert outcome(results, limits, other, complete, accept)[0] == want, (results, limits, complete, accept)
+    for wrong in (['--repeat', '0'], ['--jobs', '0'], ['--jobs', '-1'], ['--udp-seconds', '0'], ['--udp-seconds', '61'], ['--rate', '0'], ['--rate', 'nan'],
+                  ['--loss', '100'], ['--loss', '-1'], ['--udp-loss', '3', 'nan']):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                parser.parse_args(wrong)
+            except SystemExit:
+                continue
+        raise AssertionError(f'accepted: {wrong}')
     job = dict(modes='MH', scenario='migrate-up', variant='full')
     assert excluded(job, 'mimic') and not excluded(job | dict(scenario='migrate-down'), 'mimic') and excluded(job | dict(modes='HH', variant='neither'), None)
     refuses('another header', lambda: metrics.packets(csv.DictReader(['t_us,leg']), dict(up='udp', down='udp')))
     print('PASS')
     return 0
+
+
+def udp_seconds(text):
+    value = net_lab.at_least_one(text)
+    if value > 60:
+        raise argparse.ArgumentTypeError('at most 60')
+    return value
+
+
+def above_zero(text):
+    value = float(text)
+    if not 0 < value < math.inf:
+        raise argparse.ArgumentTypeError(f'{text} is not above 0')
+    return value
 
 
 def arguments():
@@ -1222,16 +1336,16 @@ def arguments():
     parser.add_argument('--family', nargs='+', type=int, choices=(4, 6), default=[4])
     parser.add_argument('--scenario', nargs='+', choices=list(SCENARIOS), default=list(SMALL))
     parser.add_argument('--variant', nargs='+', choices=list(VARIANTS), default=['full'])
-    parser.add_argument('--loss', nargs='+', type=float, default=[1], help='percent on the client\'s link, each way')
-    parser.add_argument('--udp-loss', nargs='+', type=float, default=[3, 10], help='the same, for the scenario udp')
-    parser.add_argument('--udp-seconds', type=int, default=20)
-    parser.add_argument('--rate', type=float, default=50, help='Mbit/s of each link, each way')
-    parser.add_argument('--repeat', type=int, default=1)
-    parser.add_argument('--jobs', type=int, default=1, help='runs at once; they slow each other down')
+    parser.add_argument('--loss', nargs='+', type=net_lab.percent_lost, default=[1], help='percent on the client\'s link, each way')
+    parser.add_argument('--udp-loss', nargs='+', type=net_lab.percent_lost, default=[3, 10], help='the same, for the scenario udp')
+    parser.add_argument('--udp-seconds', type=udp_seconds, default=20)
+    parser.add_argument('--rate', type=above_zero, default=50, help='Mbit/s of each link, each way')
+    parser.add_argument('--repeat', type=net_lab.at_least_one, default=1)
+    parser.add_argument('--jobs', type=net_lab.at_least_one, default=1, help='runs at once; they slow each other down')
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--mimic', help='path of the original Mimic, for the modes with M')
     parser.add_argument('--accept', action='store_true', help='a missed limit of protocol/NOTES.md is a failure too')
-    parser.add_argument('--complete', action='store_true', help='a run whose packets cannot be counted on is a failure too')
+    parser.add_argument('--complete', action='store_true', help='a run that is not PASS is a failure too, and so is what was asked for and could not run')
     for hidden in ('--work', '--job', '--environment'):
         parser.add_argument(hidden, help=argparse.SUPPRESS)
     return parser
@@ -1247,8 +1361,6 @@ def main():
         return 0
     if not options.binary or not options.output:
         parser.error('needs --binary and --output')
-    if options.udp_seconds > 60:
-        parser.error('--udp-seconds: at most 60')
     if options.work:
         options.environment = json.loads(options.environment)
         return inside(options)

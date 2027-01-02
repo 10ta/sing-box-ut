@@ -1,16 +1,19 @@
 """The layouts of hachimi-split-lab.py on separate hosts: each in a network
 namespace of its own, with a router between them.
 
-usage (root): python3 -I test/hachimi-split-net.py --binary SING_BOX
+usage: python3 -I test/hachimi-split-net.py --self-test
+(root) python3 -I test/hachimi-split-net.py --binary SING_BOX
               [--exit A B C] [--modes HH HM MH MM] [--family 4 6] [--part base up down options forget]
-              [--jobs N] [--mimic PATH] [--json FILE]
+              [--jobs N] [--mimic PATH] [--json FILE] [--complete] [--old-binary]
 
 Each part of a layout is a lab of its own and takes up to a minute; --jobs of
 them run at once. Everything happens in private network, mount and process namespaces. They have
 no route to the host or the Internet and end with this process, however it
 ends. Modes with M need the original Mimic (--mimic); without it they are
 NOT RUN. Each line is one check of one layout: PASS, FAIL or NOT RUN, and the
-layer it is evidence for. Nothing here says anything about a public network.
+layer it is evidence for. With --complete a check that is NOT RUN for another
+reason than those in expected_skips() is a failure too. Nothing here says
+anything about a public network.
 """
 import argparse
 import collections
@@ -326,6 +329,34 @@ class App:
         return exchange
 
 
+# ---- what the client's log says of its connections ----
+
+def opened(log):
+    """Every label, those of half a pair too."""
+    return set(re.findall(r'event: open c=(\w+) ', log))
+
+
+def in_use(log):
+    """The pairs that are complete: both roles opened under one label, neither
+    closed. A label tells the connections of one client and one run apart, no
+    more: the protocol knows nothing of it."""
+    events = collections.defaultdict(set)
+    for what, c, role in re.findall(r'event: (open|close) c=(\w+) role=(\w+)', log):
+        events[c].add((what, role))
+    return [c for c, seen in events.items() if seen == {('open', leg) for leg in LEGS}]
+
+
+def ended(log, c):
+    return {role for role in re.findall(rf'event: close c={c} role=(\w+)', log)} >= set(LEGS)
+
+
+def replaced(log, old, known):
+    """The pair that took the place of old; None: there is none. Of those known
+    before, and of two halves with labels of their own, none counts."""
+    new = [c for c in in_use(log) if c not in known]
+    return new[-1] if new and ended(log, old) else None
+
+
 class Layout:
     """The processes of one combination."""
 
@@ -426,6 +457,10 @@ class Layout:
 
     def switches(self, leg):
         return len(re.findall('path selection: switched to', self.of(leg)))
+
+    def left(self, leg):
+        """The RTT in ms of the path that a leg left last, as it measured it."""
+        return int(re.findall(r'switched to #\d+ \S+ (\d+)ms', self.of(leg))[-1])
 
 
 class Report:
@@ -533,11 +568,13 @@ def switching(net, layout, app, leg):
         start = time.monotonic()
         wait(f'a path switch of {leg}', lambda: layout.switches(leg) > before, 80)  # down has few samples of its RTT
         took = time.monotonic() - start
-        left = int(re.findall(r'switched to #\d+ \S+ (\d+)ms', layout.of(leg))[-1])
+        left = layout.left(leg)
         # The median of before and after; a relayed path takes 4 links there and back.
         check(left > 8 * DELAY, f'left a path of {left} ms, not the slow one')
+        echoed = len(udp.times)
         app.bulk(False, 1 << 20), app.bulk(True, 1 << 20)
         time.sleep(1)
+        wait('UDP after the switch', lambda: len(udp.times) > echoed + 3)
     finally:
         packets = wire.stop()[LEGS[leg][0]]
         net.clear()
@@ -589,8 +626,9 @@ def second_client(layout, app, target):
 
 def cut(net, layout, app, leg):
     """Nothing passes on one leg: the pair ends, and the next request makes a new one."""
-    pairs = layout.pairs()
     app.bulk(True, 1000)
+    used, known = in_use(layout.log), opened(layout.log)
+    check(len(used) == 1, f'{len(used)} pairs in use before the outage')
     net.put(CUT, leg, layout.family)
     start = time.monotonic()
     try:
@@ -599,15 +637,15 @@ def cut(net, layout, app, leg):
             raise Failure('a transfer went through')
         except (OSError, Failure) as error:
             check('went through' not in str(error), error)
-        wait('the end of the pair', lambda: {'up', 'down'} <= set(re.findall(r'event: close c=\w+ role=(\w+)', layout.log)), 60)
-        ended = time.monotonic() - start
+        wait('the end of the pair', lambda: ended(layout.log, used[0]), 60)
+        after = time.monotonic() - start
     finally:
         net.clear()
     back = reconnect(app)
-    new = layout.pairs()
     # Meanwhile the leg that still works may have opened without the other.
-    check(any(c not in pairs and set(pair) == {'up', 'down'} for c, pair in new.items()), f'pairs: {new}')
-    return f'both ended after {ended:.0f} s, a new pair {back:.1f} s after the repair'
+    check(replaced(layout.log, used[0], known), f'no new pair: {layout.pairs()}, before the outage {known}')
+    app.bulk(False, 1000)
+    return f'both ended after {after:.0f} s, a new pair {back:.1f} s after the repair'
 
 
 def reconnect(app, timeout=40):
@@ -660,20 +698,29 @@ def forgotten(layout, app, target):
     return f'after 16 s TCP answers in {took:.2f} s, same connections and sessions; ports at the relay for one of the client {ports}'
 
 
-# What sing-box check has to refuse, all in "download".
+# What sing-box has to refuse, all in "download", and what it has to say: any
+# other trouble ends it with an error as well.
 REFUSED = {
-    'an unknown field': {'password': 'x'},
-    'a second download': {'download': {'server_port': 1}},  # {} alone is dropped, as everywhere
-    'mambo in two places': {'dialer': {'mambo': True}},
-    'no handshake port': {'handshake_ports': 0},
-    'too many handshake ports': {'handshake_ports': 5},
-    'a negative cap': {'max_mbps': -1},
-    'TLS that is off': {'tls': {'enabled': False}},
-    'FEC with adaptive_mtu': {'obfs': {'type': 'meow', 'password': 'x', 'fec': True, 'adaptive_mtu': True}},
-    'two candidates for Chrome': {'path_selection': {'enabled': True, 'candidates': 2}},
-    'an unknown detour': {'dialer': {'detour': 'nobody'}},
-    'itself as detour': {'dialer': {'detour': 'pair'}},
+    'an unknown field': ({'password': 'x'}, r'download\.password: .*unknown field "password"'),
+    # {} alone is dropped, as everywhere.
+    'a second download': ({'download': {'server_port': 1}}, r'download\.download: .*unknown field "download"'),
+    'mambo in two places': ({'dialer': {'mambo': True}}, r'use download\.mambo, not download\.dialer\.mambo'),
+    'no handshake port': ({'handshake_ports': 0}, 'download: handshake_ports must be between'),
+    'too many handshake ports': ({'handshake_ports': 5}, 'download: handshake_ports must be between'),
+    'a negative cap': ({'max_mbps': -1}, 'download: max_mbps: must not be negative'),
+    'TLS that is off': ({'tls': {'enabled': False}}, r'download: tls\.enabled required'),
+    'FEC with adaptive_mtu': ({'obfs': {'type': 'meow', 'password': 'x', 'fec': True, 'adaptive_mtu': True}}, 'fec cannot be combined with adaptive_mtu'),
+    'two candidates for Chrome': ({'path_selection': {'enabled': True, 'candidates': 2}}, 'path_selection: candidates must be 1 with the Chrome parrot'),
+    'an unknown detour': ({'dialer': {'detour': 'nobody'}}, r'dependency\[nobody\] not found'),
+    'itself as detour': ({'dialer': {'detour': 'pair'}}, 'circular outbound dependency'),
 }
+
+
+def refused_for(code, output, reason):
+    """Why this is no refusal for that reason; None: it is one."""
+    if not code:
+        return 'accepted'
+    return None if re.search(reason, output) else f'refused for another reason: {output.strip()[-300:]}'
 
 
 def own_settings(name, config):
@@ -689,24 +736,31 @@ def own_settings(name, config):
                                   'dialer': {'connect_timeout': '5s'}}
 
 
+OWN = ('obfs', 'tls', 'handshake_ports', 'max_mbps', 'queue_target', 'path_selection', 'dialer')
+
+
+def unknown_settings(output):
+    """Whether a binary from before these settings refuses them, by name."""
+    return bool(re.search(rf'outbounds\[\d+\]\.download\.({"|".join(OWN)}): .*unknown field "\1"', output))
+
+
 def supported(layout):
-    """Whether the binary knows the settings; an older one refuses them by name."""
-    result = sp.run([layout.options.binary, 'check', '-c', layout.root / 'client.json'], text=True, capture_output=True)
-    return 'unknown field' not in result.stderr
+    return not unknown_settings(sp.run([layout.options.binary, 'check', '-c', layout.root / 'client.json'], text=True, capture_output=True).stderr)
 
 
 def refusals(layout):
-    for what, settings in REFUSED.items():
+    for what, (settings, reason) in REFUSED.items():
         config = layout.config('client')
         config['outbounds'][0]['download'] |= settings
         layout.write('bad', config)
         # A circle of outbounds shows at the start only.
         command = [layout.options.binary, 'run' if 'detour' in what else 'check', '-c', str(layout.root / 'bad.json')]
         try:
-            code = sp.run(['ip', 'netns', 'exec', 'target', *command], capture_output=True, timeout=5).returncode
+            result = sp.run(['ip', 'netns', 'exec', 'target', *command], text=True, capture_output=True, timeout=5)
+            wrong = refused_for(result.returncode, result.stderr, reason)
         except sp.TimeoutExpired:
-            code = 0
-        check(code, f'accepted: {what}')
+            wrong = 'accepted'
+        check(not wrong, f'{what}: {wrong}')
     return ', '.join(REFUSED)
 
 
@@ -741,6 +795,28 @@ def relay_cost(layout):
 
 
 PARTS = (*LEGS, 'base', 'options', 'forget')  # the long ones first
+BY_MAMBO = 'by port, which mambo draws itself; test/mambo/e2e.py --split has it'
+NO_STRANGER = 'Mimic lets no stranger through'
+
+
+def expected_skips(layouts, parts):
+    """{(layout, check, reason)} of what cannot be checked here, whatever is
+    installed. Kept apart from where a check decides to skip: one that skips
+    more than this is noticed."""
+    skips = set()
+    for family, origin, modes in layouts:
+        mode, name = dict(zip('AB', modes)), f'{origin}-{modes}-v{family}'
+        skips |= {(name, f'switch of {leg}', BY_MAMBO) for leg, (edge, _) in LEGS.items() if leg in parts and mode[edge] == 'M'}
+        if 'forget' in parts and all(mode[edge] == 'M' for edge in 'AB' if edge != origin):
+            skips.add((name, 'relay forgets', NO_STRANGER))
+    return skips
+
+
+def outcome(rows, skips, complete):
+    """(exit code, the rows that were not run and should have been)"""
+    missing = [row for row in rows if row['result'] == 'NOT RUN' and (row['layout'], row['check'], row['detail']) not in skips]
+    nothing = not any(row['result'] in ('PASS', 'FAIL') for row in rows)
+    return int(any(row['result'] == 'FAIL' for row in rows) or complete and bool(missing or nothing)), missing
 
 
 def scenario(net, options, root, origin, modes, family, part, certificate, target):
@@ -761,7 +837,7 @@ def scenario(net, options, root, origin, modes, family, part, certificate, targe
 
     ready = step('generated', 'configuration', make)
     if ready and part == 'options' and not supported(layout):
-        report.add('accepted', 'settings of the download', 'NOT RUN', 'this binary does not know them')
+        report.add('accepted', 'settings of the download', 'NOT RUN' if options.old_binary else 'FAIL', 'this binary does not know them')
         return report.rows
     ready = (ready and step('accepted', 'sing-box check', lambda: layout.check())
              and step('traffic', f'start ({part})', lambda: layout.up() and None))
@@ -780,7 +856,7 @@ def scenario(net, options, root, origin, modes, family, part, certificate, targe
         if modes[list(LEGS).index(part)] == 'H':
             step('paths', f'switch of {part}', switching, net, layout, app, part)
         else:
-            report.add('paths', f'switch of {part}', 'NOT RUN', 'by port, which mambo draws itself; test/mambo/e2e.py --split has it')
+            report.add('paths', f'switch of {part}', 'NOT RUN', BY_MAMBO)
         step('recovery', f'{part} unreachable', cut, net, layout, app, part)
     elif ready and part == 'options':
         step('traffic', 'download with settings of its own', traffic, layout, app, target)
@@ -788,7 +864,7 @@ def scenario(net, options, root, origin, modes, family, part, certificate, targe
         step('recovery', 'wrong key', wrong, layout, 'key', {'obfs': {'password': 'another'}}, 'stage=quic')
         step('recovery', 'wrong name', wrong, layout, 'name', {'tls': {'server_name': 'other.test'}}, 'certificate')
     elif ready and part == 'forget' and all(modes['AB'.index(LEGS[leg][0])] == 'M' for leg in layout.relayed):
-        report.add('recovery', 'relay forgets', 'NOT RUN', 'Mimic lets no stranger through')
+        report.add('recovery', 'relay forgets', 'NOT RUN', NO_STRANGER)
     elif ready and part == 'forget':
         step('recovery', 'relay forgets', forgotten, layout, app, target)
     if layout:
@@ -833,26 +909,103 @@ def labs(count):
         pool.shutdown()
 
 
+def self_test():
+    def log(*events):
+        return ''.join(f'INFO outbound/hachimi[pair]: event: {what} c={c} role={role} local=10.77.1.2:7 peer=10.77.2.2:8 quic=0.1s\n' for what, c, role in events)
+
+    def both(what, c):
+        return [(what, c, 'up'), (what, c, 'down')]
+    first, second = both('open', 'aa'), both('open', 'bb')
+    assert in_use('') == [] and in_use(log(*first)) == ['aa'] and in_use(log(*first, ('close', 'aa', 'up'))) == []
+    gone = both('close', 'aa')
+    for what, events, want in (
+            ('a new pair', [*first, *gone, *second], 'bb'),
+            ('a new pair after a half that failed', [*first, *gone, ('open', 'cc', 'up'), ('close', 'cc', 'up'), *second], 'bb'),
+            ('the first pair of all', first, None),
+            ('the old pair is still there', [*first, *second], None),
+            ('only one of its connections closed', [*first, gone[0], *second], None),
+            ('closed: one connection each of two pairs', [*first, gone[0], ('close', 'zz', 'down'), *second], None),
+            ('only half open', [*first, *gone, ('open', 'bb', 'up')], None),
+            ('two halves of different pairs', [*first, *gone, ('open', 'bb', 'up'), ('open', 'cc', 'down')], None),
+            ('a new pair that ended too', [*first, *gone, *second, ('close', 'bb', 'down')], None),
+            ('one from before the outage', [*both('open', 'old'), *first, *gone], None)):
+        assert replaced(log(*events), 'aa', {'aa', 'old'}) == want, what
+
+    old = 'FATAL[0000] decode config at bad.json: outbounds[0].download.{0}: json: unknown field "{0}"'
+    for what, (settings, reason) in REFUSED.items():
+        assert refused_for(0, '', reason) == 'accepted'
+        for other in (*map(old.format, OWN), 'FATAL[0000] start service: listen udp :1: bind: address already in use'):
+            assert refused_for(1, other, reason), (what, other)
+    assert refused_for(1, old.format('password'), REFUSED['an unknown field'][1]) is None
+    assert all(unknown_settings(old.format(name)) for name in OWN)
+    assert not unknown_settings(old.format('password')) and not unknown_settings('outbounds[0].tls: json: unknown field "tls"')
+
+    every = [(4, origin, modes) for origin in 'ABC' for modes in ('HM', 'MH', 'MM')]
+    skips = expected_skips(every, PARTS)
+    assert {row[:2] for row in skips if row[0].startswith('C')} == {
+        ('C-HM-v4', 'switch of down'), ('C-MH-v4', 'switch of up'), ('C-MM-v4', 'switch of up'), ('C-MM-v4', 'switch of down'), ('C-MM-v4', 'relay forgets')}
+    assert {row[0] for row in skips if row[1] == 'relay forgets'} == {'A-HM-v4', 'A-MM-v4', 'B-MH-v4', 'B-MM-v4', 'C-MM-v4'}
+    assert not expected_skips([(6, 'C', 'HH')], PARTS) and not expected_skips(every, ['base', 'options'])
+
+    def row(result, layout='C-MM-v4', name='switch of up', detail=BY_MAMBO):
+        return dict(layout=layout, layer='paths', check=name, result=result, detail=detail)
+    good, skipped = row('PASS'), row('NOT RUN')
+    for rows, lax, strict in (([good, skipped], 0, 0), ([good, row('FAIL')], 1, 1), ([], 0, 1), ([skipped], 0, 1),
+                              ([good, row('NOT RUN', detail='needs the original Mimic (--mimic)')], 0, 1),
+                              ([good, row('NOT RUN', layout='C-HM-v4')], 0, 1), ([good, row('NOT RUN', name='transfers')], 0, 1)):
+        assert (outcome(rows, skips, False)[0], outcome(rows, skips, True)[0]) == (lax, strict), rows
+    print('PASS')
+    return 0
+
+
+def at_least_one(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f'{text} is less than 1')
+    return value
+
+
+def percent_lost(text):
+    value = float(text)
+    if not 0 <= value < 100:
+        raise argparse.ArgumentTypeError(f'{text} is not from 0 to below 100')
+    return value
+
+
+def note(*lines):
+    """For the summary page of a workflow's run."""
+    if path := os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(path, 'a') as f:
+            f.write(''.join(f'- {line}\n' for line in lines) + '\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--binary', type=os.path.abspath, required=True)
+    parser.add_argument('--self-test', action='store_true')
+    parser.add_argument('--binary', type=os.path.abspath)
     parser.add_argument('--exit', nargs='+', choices=list('ABC'), default=list('ABC'))
     parser.add_argument('--modes', nargs='+', choices=('HH', 'HM', 'MH', 'MM'), default=['HH', 'HM', 'MH', 'MM'])
     parser.add_argument('--family', nargs='+', type=int, choices=(4, 6), default=[4])
     parser.add_argument('--part', nargs='+', choices=PARTS, default=list(PARTS))
-    parser.add_argument('--jobs', type=int, default=2, help='parts at once; each is about 4 processes')
-    parser.add_argument('--loss', type=float, default=1, help='percent, on each link and each way')
+    parser.add_argument('--jobs', type=at_least_one, default=2, help='parts at once; each is about 4 processes')
+    parser.add_argument('--loss', type=percent_lost, default=1, help='percent, on each link and each way')
     parser.add_argument('--mimic', help='path of the original Mimic, for the modes with M')
+    parser.add_argument('--complete', action='store_true', help='what is NOT RUN without need is a failure too')
+    parser.add_argument('--old-binary', action='store_true', help='the binary may be from before the download had settings of its own')
     parser.add_argument('--json', type=os.path.abspath)
     parser.add_argument('--keep', type=os.path.abspath, help='a new directory for configurations and logs, keys included')
     parser.add_argument('--work', help=argparse.SUPPRESS)
     options = parser.parse_args()
+    if options.self_test:
+        return self_test()
+    if not options.binary:
+        parser.error('needs --binary')
     if options.work:
         return inside(options)
     if os.geteuid():
         raise SystemExit('needs root: it makes network namespaces')
-    rows, jobs = [], []
-    for family, origin, modes in itertools.product(options.family, options.exit, options.modes):
+    rows, jobs, layouts = [], [], list(itertools.product(options.family, options.exit, options.modes))
+    for family, origin, modes in layouts:
         if 'M' in modes and not options.mimic:
             report = Report(f'{origin}-{modes}-v{family}')
             report.add('traffic', 'all', 'NOT RUN', 'needs the original Mimic (--mimic)')
@@ -867,7 +1020,7 @@ def main():
         root = work / f'{origin}-{modes}-v{family}-{part}'
         root.mkdir(0o700)
         code = isolated(__file__, root, '--binary', options.binary, '--exit', origin, '--modes', modes, '--family', family, '--part', part,
-                        '--loss', options.loss, *(['--mimic', options.mimic] if options.mimic else []))
+                        '--loss', options.loss, *(['--mimic', options.mimic] if options.mimic else []), *(['--old-binary'] if options.old_binary else []))
         try:
             return json.loads((root / 'rows.json').read_text())
         except OSError:
@@ -890,8 +1043,15 @@ def main():
     if options.json:
         version = run(options.binary, 'version').split('\n')[0]
         Path(options.json).write_text(json.dumps(dict(run=secrets.token_hex(4), binary=version, loss=options.loss, rows=rows), indent=1) + '\n')
-    print(', '.join(f'{n} {result}' for result, n in counts.items()))
-    return 1 if counts['FAIL'] else 0
+    code, missing = outcome(rows, expected_skips(layouts, options.part), options.complete)
+    for row in missing:
+        print(f'not checked, though it could be: {row["layout"]} {row["check"]}: {row["detail"]}')
+        if options.complete and os.environ.get('GITHUB_ACTIONS'):
+            print(f'::error title=split not run::{row["layout"]} {row["check"]}: {row["detail"]}')
+    total = ', '.join(f'{n} {result}' for result, n in counts.items()) or 'nothing was checked'
+    print(total)
+    note(f'split-net: {total} (checks, not layouts)', *(f'not run: {row["layout"]} {row["check"]}: {row["detail"]}' for row in rows if row['result'] == 'NOT RUN'))
+    return code
 
 
 if __name__ == '__main__':

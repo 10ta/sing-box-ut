@@ -186,14 +186,14 @@ jobs:
         env:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'relay' }}
-        run: sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3
+        run: sudo --preserve-env=GITHUB_ACTIONS,GITHUB_STEP_SUMMARY python3 -I test/hachimi-split-net.py --binary "$PWD/dist/sing-box" --modes HM MH MM --mimic mimic --jobs 3 --complete
       # Numbers of every combination. Only what does not work is a failure.
       - name: Two entrances, measured
         env:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'measure' }}
         run: |
-          sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-eval.py --binary "$PWD/dist/sing-box" --output "$PWD/split-eval" --mimic "$(command -v mimic)" --jobs 2 --complete || failed=$?
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_STEP_SUMMARY python3 -I test/hachimi-split-eval.py --binary "$PWD/dist/sing-box" --output "$PWD/split-eval" --mimic "$(command -v mimic)" --jobs 2 --complete || failed=$?
           sudo chown -R "$USER" split-eval
           exit "${failed:-0}"
       - name: Two entrances, UDP with and without FEC
@@ -201,7 +201,7 @@ jobs:
           REPORT: 1
         if: ${{ !cancelled() && matrix.part == 'measure' }}
         run: |
-          sudo --preserve-env=GITHUB_ACTIONS python3 -I test/hachimi-split-eval.py --binary "$PWD/dist/sing-box" --output "$PWD/split-udp" --mimic "$(command -v mimic)" --exit B --modes HH MM --scenario udp --udp-loss 3 --variant full no-fec --repeat 5 --jobs 2 --complete || failed=$?
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_STEP_SUMMARY python3 -I test/hachimi-split-eval.py --binary "$PWD/dist/sing-box" --output "$PWD/split-udp" --mimic "$(command -v mimic)" --exit B --modes HH MM --scenario udp --udp-loss 3 --variant full no-fec --repeat 5 --jobs 2 --complete || failed=$?
           sudo chown -R "$USER" split-udp
           exit "${failed:-0}"
       # Numbers, not limits: compare them with those of an earlier run.
