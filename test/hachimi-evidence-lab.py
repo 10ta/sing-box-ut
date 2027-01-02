@@ -101,7 +101,7 @@ class Lab:
         """Waits for what the client sends at the end of a phase. Whether it
         came is for the report to say."""
         def tail():
-            clients = tool.Run(self.file).report('wait')['coverage']['clients']
+            clients = tool.Run(str(self.file)).report('wait')['coverage']['clients']
             return clients and clients[-1]['tail'] == 'sealed'
         try:
             wait('the end of the phase', tail, 25)
