@@ -77,6 +77,16 @@ type HachimiDownloadOptions struct {
 	Server     string `json:"server,omitempty"` // default: that of the upload
 	ServerPort uint16 `json:"server_port,omitempty"`
 	Mambo      bool   `json:"mambo,omitempty"` // not taken over from the upload
+
+	// Optional replacements, not merges. Omission preserves the shared defaults.
+	TLS                    *OutboundTLSOptions            `json:"tls,omitempty"`
+	Obfs                   *HachimiObfs                   `json:"obfs,omitempty"`
+	PathSelection          *HachimiPathSelection          `json:"path_selection,omitempty"`
+	HandshakePorts         *int                           `json:"handshake_ports,omitempty"`
+	MaxMbps                *int                           `json:"max_mbps,omitempty"`
+	QueueTarget            *badoption.Duration            `json:"queue_target,omitempty"`
+	ExperimentalCongestion *HachimiExperimentalCongestion `json:"experimental_congestion,omitempty"`
+	Dialer                 *DialerOptions                 `json:"dialer,omitempty"`
 }
 
 // HachimiPathSelection keeps candidate sockets (new source ports) open,

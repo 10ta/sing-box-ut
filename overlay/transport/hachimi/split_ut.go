@@ -52,6 +52,10 @@ const (
 type DownloadOptions struct {
 	Dialer        N.Dialer
 	ServerAddress M.Socksaddr
+	// Applied synchronously to a private options copy, before NewClient
+	// validates it. The upload owns identity, session pairing and reporting.
+	// Nil preserves the original API for callers outside the outbound.
+	Configure func(*ClientOptions)
 }
 
 // newDownloadClient makes the client whose offerNew opens the download
@@ -62,6 +66,9 @@ func newDownloadClient(options ClientOptions) (*Client, error) {
 	}
 	options.Dialer = options.Download.Dialer
 	options.ServerAddress = options.Download.ServerAddress
+	if configure := options.Download.Configure; configure != nil {
+		configure(&options)
+	}
 	options.Download = nil
 	options.Report = nil // the upload connection takes it
 	options.TLSConfig = options.TLSConfig.Clone()
