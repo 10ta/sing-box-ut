@@ -10,6 +10,8 @@
 # Windows' emoji font has no flags: it shows a flag as two small letters. The
 # client gets Twemoji instead (windows/, made by windows-font.py), listed after
 # the usual text font wherever an outbound's name is shown.
+# A double click on the tray icon opens the window without showing the menu first
+# (windows/overlay/SFW/Tray/TrayIcon.UT.cs, called from upstream's TrayIcon.cs).
 # Fails when upstream's file no longer has the lines edited here.
 #
 # usage: scripts/windows-update.sh CLIENT_DIR REPOSITORY   (work/clients/windows 10ta/sing-box-ut)
@@ -76,7 +78,23 @@ edit("SFW/Tools/Diagnostics.cs", [
 edit("SFW/Tray/TrayMenu.cs", [
     ("new RadioMenuFlyoutItem { Text = text, GroupName = group }", f'new RadioMenuFlyoutItem {{ Text = text, GroupName = group, FontFamily = {resource("TextEmojiFontUT")} }}'),
 ])
+edit("SFW/Tray/TrayIcon.cs", [
+    ("                case Select or KeySelect or ContextMenu:\n", """                case Select:
+                    tray.PostClickUT();
+                    break;
+                case KeySelect or ContextMenu:
+                    tray.CancelClickUT();
+"""),
+    ("                case DoubleClick:\n", """                case DoubleClick:
+                    tray.NoteDoubleClickUT();
+"""),
+    ("        _open();\n", """        AllowForegroundUT();
+        _open();
+        BringToFrontUT();
+"""),
+])
 PY
+cp -R "$fonts/overlay/." "$client/"
 # SFW.csproj ships everything in Assets.
 grep -qF 'Include="Assets\**"' "$client/SFW/SFW.csproj" || { echo "windows-update: SFW.csproj no longer ships Assets/**; add the font another way" >&2; exit 1; }
 cp "$fonts/Twemoji.ttf" "$fonts/Twemoji-LICENSE.txt" "$client/SFW/Assets/"

@@ -12,7 +12,7 @@ Android 应用沿用官方的 application id，所以不能和官方 SFA 同时�
 
 ## Windows（SFW）
 
-Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW先卸载。检查更新（**设置 → 应用 → 检查更新**）查的是本仓库的 release，不管选的是哪个通道，`-ut.N` 更大就算新版本。更新时提示**签名不符**，说明安装包和已装服务的签名者不同；仓库配了固定的[签名证书](maintenance.zh-CN.md#secrets)，各个 release 的签名者才一致。如果已装的客户端查的是官方 release，先手动安装一次新的 `SFW_windows_<架构>.exe`。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。Windows 自带的 emoji 字体没有国旗，会显示成两个字母（US、KR）；客户端为此带了 [Twemoji](https://github.com/10ta/twemoji-color-font)（在 `windows/`），分组、连接、日志、提示气泡和托盘菜单里的 emoji 都用它画；文字和别处的 emoji 仍用系统字体。Twemoji 出新版时由[每日更新](maintenance.zh-CN.md#更新是怎么发生的)跟进。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
+Windows 客户端用自签名证书签名，首次运行 SmartScreen 会拦（点**更多信息 → 仍要运行**）。安装后替换已装的官方 SFW；旧的 Electron 版 SFW先卸载。检查更新（**设置 → 应用 → 检查更新**）查的是本仓库的 release，不管选的是哪个通道，`-ut.N` 更大就算新版本。更新时提示**签名不符**，说明安装包和已装服务的签名者不同；仓库配了固定的[签名证书](maintenance.zh-CN.md#secrets)，各个 release 的签名者才一致。如果已装的客户端查的是官方 release，先手动安装一次新的 `SFW_windows_<架构>.exe`。原生客户端用自己的界面，不是网页面板：面板上的新增功能（质量徽标、右键测速、测试 URL、背景图）只在浏览器里有；内核的功能（`ut_quality`、`ut_balance`、`ut_reroute`、XHTTP、WARP）在 SFW 里照样生效。Windows 自带的 emoji 字体没有国旗，会显示成两个字母（US、KR）；客户端为此带了 [Twemoji](https://github.com/10ta/twemoji-color-font)（在 `windows/`），分组、连接、日志、提示气泡和托盘菜单里的 emoji 都用它画；文字和别处的 emoji 仍用系统字体。Twemoji 出新版时由[每日更新](maintenance.zh-CN.md#更新是怎么发生的)跟进。双击托盘图标直接打开窗口并显示在最前；左键单击要等最多 0.3 秒，确认不是双击才弹出托盘菜单，右键则立刻弹出。某个 release 没编出安装包时，等 Windows 客户端跟上，每日更新会补上。
 
 ## macOS
 
