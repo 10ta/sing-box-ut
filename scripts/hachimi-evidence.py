@@ -107,6 +107,7 @@ class Epoch:
     def __init__(self, name):
         self.name, self.records, self.facts = name, {}, {}
         self.duplicates, self.conflicts, self.expected, self.heads = 0, [], 0, []
+        self.index = None
 
     def add(self, line):
         record = line['rec']
@@ -117,7 +118,7 @@ class Epoch:
             return
         known = self.records.get(seq)
         if known is None:
-            self.records[seq] = line
+            self.records[seq], self.index = line, None
         elif known['rec'] == record:
             self.duplicates += 1
         elif seq not in self.conflicts:
@@ -128,7 +129,14 @@ class Epoch:
         return ranges(set(range(1, self.expected + 1)) - set(self.records))
 
     def of(self, kind, c=None):
-        return [line for _, line in sorted(self.records.items()) if line['rec']['kind'] == kind and (c is None or line['rec'].get('c') == c)]
+        if self.index is None:
+            self.index = collections.defaultdict(list)
+            for _, line in sorted(self.records.items()):
+                record = line['rec']
+                self.index[record['kind'], None].append(line)
+                if 'c' in record:
+                    self.index[record['kind'], record['c']].append(line)
+        return self.index.get((kind, c), [])
 
 
 def number(line, name):
@@ -184,6 +192,7 @@ class Run:
                     client, there = who.pop()
                     pair |= dict(client=self.clients.get(client), there=there, clear=pair['clear'] and client not in self.ambiguous)
                 self.pairs.append(pair)
+        self.by_name = {(pair['epoch'], pair['c']): pair for pair in self.pairs}
         taken = collections.Counter((id(pair['client']), pair['there']) for pair in self.pairs if pair['client'])
         for pair in self.pairs:
             if pair['client'] and taken[id(pair['client']), pair['there']] > 1:
@@ -200,7 +209,7 @@ class Run:
         entry = dict(id=f'e{len(self.facts) + 1}', source=line['source'], epoch=epoch.name, seq=record['seq'], t_us=record['t_us'], received_us=line['t_us'],
                      pair=pair['name'] if pair else None, leg=record.get('leg'), kind=record['kind'])
         if line['source'] == CLIENT:
-            entry['brought_by'] = next((other['name'] for other in self.pairs if other['c'] == line.get('via') and other['epoch'] == line['epoch']), None)
+            entry['brought_by'] = self.by_name.get((line['epoch'], line.get('via')), {}).get('name')
         entry |= dict(numbers=record.get('n', {}), words={name: value for name, value in record.get('s', {}).items() if name != 'there'})
         self.facts.append(entry)
         epoch.facts[record['seq']] = entry['id']
@@ -376,23 +385,24 @@ class Run:
             lost = [close for close in closes if close['by'] in ('timeout', 'network') or close['reason'] in ('idle_timeout', 'silent')]
             if not lost:
                 continue
-            after = [other for other in pairs[i + 1:] if other['client'] == pair['client'] and other['client']]
-            good = [other for other in after if other['complete'] and other['streams']['both'] and (other['streams']['down_delivered_bytes'] or other['streams']['up_delivered_bytes'])]
+            good = next((other for other in pairs[i + 1:] if other['client'] and other['client'] == pair['client'] and other['complete'] and other['streams']['both']
+                         and (other['streams']['down_delivered_bytes'] or other['streams']['up_delivered_bytes'])), None)
             facts = [close['fact'] for close in lost]
             reasons = '、'.join(sorted({f'{close["by"]}/{close["reason"]}' for close in lost}))
             if good:
-                opened = [leg[key] for leg in good[0]['legs'].values() for key in ('client_open', 'server_open') if key in leg]
-                self.finding(good[0]['pair'], f'{pair["pair"]} 中断（{reasons}）后，{good[0]["pair"]} 两条腿都重新建立，并有两端都记下的新业务', 'corroborated', facts + opened)
+                opened = [leg[key] for leg in good['legs'].values() for key in ('client_open', 'server_open') if key in leg]
+                self.finding(good['pair'], f'{pair["pair"]} 中断（{reasons}）后，{good["pair"]} 两条腿都重新建立，并有两端都记下的新业务', 'corroborated', facts + opened)
             else:
                 self.finding(pair['pair'], f'{pair["pair"]} 中断（{reasons}），之后没有证据证明业务恢复', 'unknown', facts, ['client_records'] if not pair['client'] else [])
 
     def report(self, name):
         self.broken = False
         pairs = [self.describe(pair) for pair in self.pairs]
+        theirs = {(id(pair['client']), pair['there']): pair for pair in self.pairs if pair['client']}
         for epoch in (*self.servers.values(), *self.clients.values()):
             for kind in ('start', 'config', 'fail'):
                 for line in epoch.of(kind):
-                    self.fact(line, next((pair for pair in self.pairs if pair['client'] is epoch and pair['there'] == line['rec'].get('c')), None))
+                    self.fact(line, theirs.get((id(epoch), line['rec'].get('c'))))
         failed = [fact for fact in self.facts if fact['kind'] == 'fail']
         if failed:
             self.finding('connect', f'{len(failed)} 次连接尝试失败：' + '、'.join(sorted({f'{fact["leg"]} {fact["words"]["stage"]}/{fact["words"]["reason"]}' for fact in failed})), 'direct',
