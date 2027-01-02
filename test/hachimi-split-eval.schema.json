@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "run.json of hachimi-split-eval.py",
+  "description": "One run in the lab: one client, one point of observation (its link), one clock. Times in ms unless the name says otherwise. What could not be measured is null or absent, never 0.",
+  "type": "object",
+  "required": [
+    "schema",
+    "run",
+    "set",
+    "seed",
+    "order",
+    "exit",
+    "modes",
+    "family",
+    "variant",
+    "scenario",
+    "link",
+    "environment",
+    "result",
+    "stage",
+    "reason"
+  ],
+  "properties": {
+    "schema": {"type": "integer", "enum": [1]},
+    "run": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "Random. Names the directory and every number taken from it."},
+    "set": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The runs of one call."},
+    "seed": {"type": "integer", "description": "Gave the order of the set."},
+    "order": {"type": "integer", "minimum": 0},
+    "exit": {"type": "string", "enum": ["A", "B", "C"]},
+    "modes": {"type": "string", "enum": ["HH", "HM", "MH", "MM"], "description": "Upload, download. H: UDP, M: Mimic."},
+    "family": {"type": "integer", "enum": [4, 6]},
+    "variant": {
+      "type": "string",
+      "enum": ["full", "no-fec", "no-path", "neither"],
+      "description": "full: FEC at both ends and path selection. The others are controls."
+    },
+    "scenario": {"type": "string"},
+    "link": {
+      "type": "object",
+      "required": ["delay_ms", "rate_mbit", "queue_ms", "mtu", "client_link_loss_percent"],
+      "properties": {
+        "delay_ms": {"type": "number", "minimum": 0},
+        "rate_mbit": {"type": "number", "minimum": 0},
+        "queue_ms": {"type": "number", "minimum": 0},
+        "mtu": {"type": "integer", "minimum": 0},
+        "client_link_loss_percent": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "description": "Of every link and direction; the loss on the client's link only."
+    },
+    "environment": {
+      "type": "object",
+      "required": ["binary", "binary_sha256", "system", "cpus", "jobs", "mimic", "tcpdump"],
+      "properties": {
+        "binary": {"type": "string"},
+        "binary_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "system": {"type": "string"},
+        "cpus": {"type": "integer", "minimum": 0},
+        "jobs": {"type": "integer", "minimum": 0},
+        "mimic": {"type": "boolean"},
+        "tcpdump": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "result": {"type": "string", "enum": ["PASS", "FAIL", "NOT RUN", "INCONCLUSIVE"]},
+    "stage": {"type": ["string", "null"], "description": "Where a run failed."},
+    "reason": {"type": ["string", "null"]},
+    "connect": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [],
+        "properties": {"up": {"$ref": "#/$defs/connect"}, "down": {"$ref": "#/$defs/connect"}},
+        "additionalProperties": false
+      },
+      "description": "By number of the pair, from the client's event: open. In s, rounded to 0.01."
+    },
+    "pair": {
+      "type": "object",
+      "required": ["pairs", "first_packet_down_after_up_us"],
+      "properties": {"pairs": {"type": "integer", "minimum": 0}, "first_packet_down_after_up_us": {"type": ["integer", "null"]}},
+      "additionalProperties": false,
+      "description": "How many connections the client itself names as pairs, and how far apart the first packets of the two legs are on the link."
+    },
+    "transfers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["direction", "bytes", "socks_ms", "first_byte_ms", "complete_ms", "goodput_mbit", "stall_ms"],
+        "properties": {
+          "direction": {"$ref": "#/$defs/direction"},
+          "bytes": {"type": "integer", "minimum": 0},
+          "socks_ms": {"type": "number", "minimum": 0},
+          "first_byte_ms": {"type": "number", "minimum": 0},
+          "complete_ms": {"type": "number", "minimum": 0},
+          "goodput_mbit": {"type": "number", "minimum": 0},
+          "stall_ms": {"type": "number", "minimum": 0}
+        },
+        "additionalProperties": false
+      },
+      "description": "From the start of the SOCKS connection. First byte and stall of an upload are those at the target."
+    },
+    "udp": {
+      "type": "object",
+      "required": ["up", "down", "sender_late_ms"],
+      "properties": {
+        "up": {"$ref": "#/$defs/udp"},
+        "down": {"$ref": "#/$defs/udp"},
+        "sender_late_ms": {"type": "number", "minimum": 0},
+        "event": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "extra": {"type": "object"},
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "direction", "from_us", "to_us", "client_ip"],
+        "properties": {
+          "name": {"type": "string"},
+          "direction": {"type": "string", "enum": ["up", "down", "both"]},
+          "from_us": {"type": "integer", "minimum": 0},
+          "to_us": {"type": "integer", "minimum": 0},
+          "client_ip": {
+            "type": "object",
+            "required": ["up.tx", "up.rx", "down.tx", "down.rx"],
+            "properties": {
+              "up.tx": {"$ref": "#/$defs/packets"},
+              "up.rx": {"$ref": "#/$defs/packets"},
+              "down.tx": {"$ref": "#/$defs/packets"},
+              "down.rx": {"$ref": "#/$defs/packets"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "client_ip": {
+      "type": "object",
+      "required": ["up.tx", "up.rx", "down.tx", "down.rx"],
+      "properties": {
+        "up.tx": {"$ref": "#/$defs/packets"},
+        "up.rx": {"$ref": "#/$defs/packets"},
+        "down.tx": {"$ref": "#/$defs/packets"},
+        "down.rx": {"$ref": "#/$defs/packets"}
+      },
+      "additionalProperties": false,
+      "description": "Whole run."
+    },
+    "client_trace": {
+      "type": "object",
+      "description": "logs() of hachimi-split-metrics.py. Windows that the client logged: rounded, quiet ones missing."
+    },
+    "layers": {
+      "type": "object",
+      "required": ["up", "down"],
+      "properties": {"up": {"$ref": "#/$defs/layers"}, "down": {"$ref": "#/$defs/layers"}},
+      "additionalProperties": false
+    },
+    "quality": {
+      "type": "object",
+      "required": [
+        "clock",
+        "clock_step_us", "machine_stalled_percent", "machine_longest_stall_ms",
+        "packets",
+        "dropped",
+        "unstamped",
+        "error",
+        "offload",
+        "parser_packets",
+        "not_ip",
+        "other_protocol",
+        "unknown_role",
+        "fragments",
+        "truncated",
+        "oversize",
+        "duplicates",
+        "out_of_order",
+        "over_limit"
+      ],
+      "properties": {
+        "clock": {"type": "string"},
+        "clock_step_us": {"type": "integer"},
+      "machine_stalled_percent": {"type": "number", "minimum": 0},
+      "machine_longest_stall_ms": {"type": "number", "minimum": 0},
+        "packets": {"type": "integer", "minimum": 0},
+        "dropped": {"type": "integer", "minimum": 0},
+        "unstamped": {"type": "integer", "minimum": 0},
+        "error": {"type": ["string", "null"]},
+        "offload": {"type": "array", "items": {"type": "string"}},
+        "parser_packets": {"type": ["integer", "null"]},
+        "not_ip": {"type": "integer", "minimum": 0},
+        "other_protocol": {"type": "integer", "minimum": 0},
+        "unknown_role": {"type": "integer", "minimum": 0},
+        "fragments": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "integer", "minimum": 0},
+        "oversize": {"type": "integer", "minimum": 0},
+        "duplicates": {"type": "integer", "minimum": 0},
+        "out_of_order": {"type": "integer", "minimum": 0},
+        "over_limit": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "description": "Of the capture. oversize: longer than the MTU, by GSO or GRO."
+    },
+    "outer": {
+      "type": "object",
+      "required": ["up", "down"],
+      "properties": {"up": {"$ref": "#/$defs/outer"}, "down": {"$ref": "#/$defs/outer"}},
+      "additionalProperties": false
+    },
+    "processes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["cpu_ms", "peak_rss_kib"],
+        "properties": {"cpu_ms": {"type": "integer", "minimum": 0}, "peak_rss_kib": {"type": "integer", "minimum": 0}},
+        "additionalProperties": false
+      },
+      "description": "CPU during the measurement, memory since the start."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "direction": {"type": "string", "enum": ["up", "down"]},
+    "connect": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "outer": {"type": "number", "minimum": 0},
+        "quic": {"type": "number", "minimum": 0},
+        "auth": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "stats": {
+      "type": "object",
+      "required": ["n", "p50", "p95", "p99"],
+      "properties": {
+        "n": {"type": "integer", "minimum": 0},
+        "p50": {"type": ["integer", "null"]},
+        "p95": {"type": ["integer", "null"]},
+        "p99": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "packets": {
+      "type": ["object", "null"],
+      "required": ["ip_bytes", "span_us", "length", "gap_us_clipped_1s", "transport_mismatch"],
+      "properties": {
+        "ip_bytes": {"type": "integer", "minimum": 0},
+        "span_us": {"type": "integer", "minimum": 0},
+        "length": {"$ref": "#/$defs/stats"},
+        "gap_us_clipped_1s": {"$ref": "#/$defs/stats"},
+        "transport_mismatch": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "udp": {
+      "type": "object",
+      "required": ["sent", "lost", "delay_us", "longest_gap_ms"],
+      "properties": {
+        "sent": {"type": "integer", "minimum": 0},
+        "lost": {"type": "integer", "minimum": 0},
+        "delay_us": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "longest_gap_ms": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "description": "One way, of 160 bytes 50 times a second. sent of down: what the target echoed."
+    },
+    "layers": {
+      "type": "object",
+      "required": [
+        "business_bytes",
+        "quic_bytes",
+        "outer_ip_bytes",
+        "quic_packets",
+        "outer_ip_packets",
+        "meow_kib",
+        "quic_minus_business",
+        "outer_ip_minus_quic",
+        "other_way_ip_bytes"
+      ],
+      "properties": {
+        "business_bytes": {"type": "integer", "minimum": 0},
+        "quic_bytes": {"type": ["integer", "null"]},
+        "outer_ip_bytes": {"type": ["integer", "null"]},
+        "quic_packets": {"type": ["integer", "null"]},
+        "outer_ip_packets": {"type": ["integer", "null"]},
+        "meow_kib": {
+          "type": "object",
+          "required": ["source", "repair", "other"],
+          "properties": {
+            "source": {"type": ["integer", "null"]},
+            "repair": {"type": ["integer", "null"]},
+            "other": {"type": ["integer", "null"]}
+          },
+          "additionalProperties": false
+        },
+        "quic_minus_business": {"type": ["integer", "null"]},
+        "outer_ip_minus_quic": {"type": ["integer", "null"]},
+        "other_way_ip_bytes": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": false,
+      "description": "Of a direction of the data, over the whole run, all from the client. Each layer counts by itself. other_way_ip_bytes: the packets of the same leg the other way, not acknowledgements alone."
+    },
+    "outer": {
+      "type": "object",
+      "required": ["udp", "tcp", "syn", "syn_ack", "reset", "fin", "repeated_segments", "handshake"],
+      "properties": {
+        "udp": {"type": "integer", "minimum": 0},
+        "tcp": {"type": "integer", "minimum": 0},
+        "syn": {"type": "integer", "minimum": 0},
+        "syn_ack": {"type": "integer", "minimum": 0},
+        "reset": {"type": "integer", "minimum": 0},
+        "fin": {"type": "integer", "minimum": 0},
+        "repeated_segments": {"type": "integer", "minimum": 0},
+        "handshake": {"type": ["boolean", "null"]}
+      },
+      "additionalProperties": false,
+      "description": "Packets as tcpdump parses them, both ways. handshake: null without TCP."
+    }
+  }
+}

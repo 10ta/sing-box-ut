@@ -54,8 +54,9 @@ split_lab = load('hachimi-split-lab')
 NODES = ('client', 'A', 'B', 'C', 'target')
 NAME, BASE, SOCKS, TARGET = 'split.test', 27031, 10808, 8000
 LEGS = {'up': ('A', BASE), 'down': ('B', BASE + 1)}
-NORMAL, SLOW, CUT = 1, 2, 3  # the bands of each queue in the router
+NORMAL, SLOW, CUT, LOSSY = 1, 2, 3, 4  # the bands of each queue in the router
 DELAY, SLOWER = 5, 80  # ms, once per link and direction
+QUEUE = 50  # ms that a link with a rate holds back, before it drops
 BLOCK = hashlib.shake_128(b'split').digest(1 << 18)
 
 
@@ -67,7 +68,9 @@ def address(node, family=4, last=2):
 class Net:
     """The router is the namespace this runs in; r-<node> leads to <node>."""
 
-    def __init__(self, loss=0):
+    def __init__(self, loss=0, rate=0, lossy=0):
+        """loss in percent and rate in Mbit/s (0: no limit) hold for every
+        link and direction, lossy for what put() sends to that band."""
         run('mount', '-t', 'tmpfs', 'tmpfs', '/run')
         for node in NODES:
             far = f'r-{node}'
@@ -84,18 +87,20 @@ class Net:
                 extra = ['nodad'] if family == 6 else []
                 run('ip', 'addr', 'add', f'{address(node, family)}/{bits}', 'dev', 'eth0', *extra, ns=node)
                 run('ip', 'addr', 'add', f'{address(node, family, 1)}/{bits}', 'dev', far, *extra)
-            # Captures then see packets as they are on a wire.
-            run('ethtool', '-K', 'eth0', 'tx', 'off', 'gso', 'off', 'gro', 'off', ns=node)
-            run('ethtool', '-K', far, 'tx', 'off', 'gso', 'off', 'gro', 'off')
             run('ip', 'link', 'set', 'lo', 'up', ns=node)
             run('ip', 'link', 'set', 'eth0', 'up', ns=node)
             run('ip', 'link', 'set', far, 'up')
+            # Captures then see packets as they are on a wire. Once they are
+            # up: some kernels turn GRO on with the link.
+            for name, at in (('eth0', node), (far, None)):
+                run('ethtool', '-K', name, 'tx', 'off', 'tso', 'off', 'gso', 'off', 'gro', 'off', ns=at)
             for family in (4, 6):
                 run('ip', f'-{family}', 'route', 'add', 'default', 'via', address(node, family, 1), ns=node)
-            run('tc', 'qdisc', 'add', 'dev', far, 'root', 'handle', '1:', 'prio', 'bands', 3, 'priomap', *[NORMAL - 1] * 16)
-            for band, delay, lost in ((NORMAL, DELAY, loss), (SLOW, SLOWER, loss), (CUT, DELAY, 100)):
+            run('tc', 'qdisc', 'add', 'dev', far, 'root', 'handle', '1:', 'prio', 'bands', 4, 'priomap', *[NORMAL - 1] * 16)
+            for band, delay, lost in ((NORMAL, DELAY, loss), (SLOW, SLOWER, loss or lossy), (CUT, DELAY, 100), (LOSSY, DELAY, lossy)):
+                speed = ['rate', f'{rate}mbit'] if rate else []
                 run('tc', 'qdisc', 'add', 'dev', far, 'parent', f'1:{band}', 'handle', f'1{band}:', 'netem',
-                    'limit', 20000, 'delay', f'{delay}ms', 'loss', f'{lost}%')
+                    'limit', int(rate * (delay + QUEUE) / 12) if rate else 20000, 'delay', f'{delay}ms', 'loss', f'{lost}%', *speed)
         run('sysctl', '-qw', 'net.ipv4.ip_forward=1', 'net.ipv6.conf.all.forwarding=1')
         self.filters = []
 
@@ -802,10 +807,10 @@ def inside(options):
     return 0
 
 
-def isolated(script, work, *arguments):
+def isolated(script, work, *arguments, **options):
     """Runs a script again with --work, in namespaces that end with it."""
     return sp.run(['unshare', '-n', '-m', '-p', '-f', '--kill-child', '--mount-proc', sys.executable, '-I', os.path.abspath(script),
-                   *map(str, arguments), '--work', str(work)]).returncode
+                   *map(str, arguments), '--work', str(work)], **options).returncode
 
 
 @contextlib.contextmanager
